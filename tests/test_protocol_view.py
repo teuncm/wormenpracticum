@@ -12,6 +12,7 @@ from app.app_model import AppModel
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.acquisition.protocol_controller import ProtocolController
 from app.feature.acquisition.protocol_view import PinStateButton, ProtocolView
+from app.feature.stimulus.stimulus_config import StimulusConfig
 
 
 def test_sample_rate_dropdown_updates_rate_and_protocol():
@@ -21,21 +22,81 @@ def test_sample_rate_dropdown_updates_rate_and_protocol():
     controller = ProtocolController(model, view)
 
     try:
-        view.set_max_sample_rate(20000)
         combo = view.ui.sampleRateDividerComboBox
+        cover = view.stimulus_deck.toggle_button
+        full_rate = cover.icon().pixmap(cover.iconSize()).toImage()
+        combo.setCurrentIndex(combo.findData(4))
+        divided = cover.icon().pixmap(cover.iconSize()).toImage()
+        assert divided != full_rate
+        rate = view.actual_sample_rate_hz
+        assert rate is not None
+        assert not np.count_nonzero(model.stim_generator.sample_all(rate)[0])
+
+        model.update_protocol_config(ProtocolConfig(0, 1, [3, 5, 7, 9], 1))
         expected_dividers = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         combo.setCurrentIndex(combo.findData(4))
         assert model.protocol_config.sample_rate_divider == 4
-        assert view.ui.maxSampleRateLabel.text() == "20000 Hz"
-        assert view.ui.actualSampleRateLabel.text() == "5000 Hz"
+        assert view.ui.maxSampleRateLabel.text() == "62500 Hz"
+        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
 
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 200))
         assert combo.currentData() == 256
-        assert view.ui.actualSampleRateLabel.text() == "78.125 Hz"
+        assert view.actual_sample_rate_hz == 250_000 / 256
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         controller.update_ui_from_model()
         assert view.to_config() == model.protocol_config
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_stimulus_deck_retains_selection_across_expansion_and_edits(monkeypatch):
+    monkeypatch.setitem(pg.CONFIG_OPTIONS, "useOpenGL", False)
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = ProtocolView()
+    _controller = ProtocolController(model, view)
+
+    try:
+        view.resize(1000, 500)
+        view.show()
+        app.processEvents()
+        deck = view.stimulus_deck
+        toggle = deck.toggle_button
+        assert not deck.cards.isVisible()
+        assert "Stimulus 1 of 10" in toggle.text()
+        assert not toggle.icon().isNull()
+
+        QTest.keyClick(toggle, Qt.Key.Key_Space)
+        app.processEvents()
+        assert deck.cards.isVisible()
+        QTest.keyClick(deck.cards, Qt.Key.Key_Right)
+        QTest.keyClick(deck.cards, Qt.Key.Key_Right)
+        assert deck.cards.current_step == 2
+
+        toggle.click()
+        assert not deck.cards.isVisible()
+        assert "Stimulus 3 of 10" in toggle.text()
+        assert not toggle.icon().isNull()
+
+        combo = view.ui.sampleRateDividerComboBox
+        combo.setCurrentIndex(combo.findData(4))
+        assert not deck.cards.isVisible()
+        assert deck.cards.current_step == 2
+
+        toggle.click()
+        assert deck.cards.isVisible()
+        assert deck.cards.current_step == 2
+
+        config = model.stim_config
+        model.update_stim_config(
+            StimulusConfig(config.stim.dur_s, config.limit_v, config.stim.pulses, 2)
+        )
+        assert deck.cards.isVisible()
+        assert deck.cards.current_step == 1
+        assert "Stimulus 2 of 2" in toggle.text()
     finally:
         view.close()
         view.deleteLater()
@@ -64,56 +125,83 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
             assert button.pin_color() == color
             assert bar.opts["pen"].color() == pg.mkColor(color)
 
-        for state, color in (
-            (PinStateButton.GREEN_STATE, "#2f9e44"),
-            (PinStateButton.RED_STATE, "#c92a2a"),
-            (PinStateButton.BLUE_STATE, "#1971c2"),
-            (PinStateButton.DEFAULT_STATE, "gray"),
-        ):
-            view.pinButtons[0].set_pin_state(state)
-            app.processEvents()
-            assert bars[0].opts["pen"].color() == pg.mkColor(color)
-            assert view.plotWidget.listDataItems() == bars
-            np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
+        # Cycle one pin through both polarities without changing the existing pair.
+        run_requests = QSignalSpy(view.run_requested)
+        extra_pin = view.pinButtons[4]
+        QTest.mouseClick(extra_pin, Qt.MouseButton.LeftButton)
+        assert model.protocol_config.positive_channel == [0, 4]
+        assert view.get_selected_stim_channels() is None
+        assert bars[4].opts["pen"].color() == pg.mkColor("#c92a2a")
+        assert bars[0].opts["pen"].color() == pg.mkColor("#c92a2a")
+        assert not view.ui.pushButton.isEnabled()
+        view.request_run()
+        assert run_requests.count() == 0
 
-        view.pinButtons[1].set_pin_state(PinStateButton.DEFAULT_STATE)
-        for name, color in (
-            ("selectAllPinsButton", "#2f9e44"),
-            ("deselectAllPinsButton", "gray"),
-        ):
-            view.findChild(QPushButton, name).click()
-            app.processEvents()
-            assert all(bar.opts["pen"].color() == pg.mkColor(color) for bar in bars)
-            np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
+        QTest.mouseClick(extra_pin, Qt.MouseButton.LeftButton)
+        assert model.protocol_config.positive_channel == 0
+        assert model.protocol_config.negative_channel == [1, 4]
+        assert not view.ui.pushButton.isEnabled()
+
+        QTest.mouseClick(extra_pin, Qt.MouseButton.LeftButton)
+        assert extra_pin.pin_state == PinStateButton.DEFAULT_STATE
+        assert view.get_selected_stim_channels() == (1, 2)
+        assert view.ui.pushButton.isEnabled()
+
+        # Removing a stimulation pin disables Record until the pair is restored.
+        QTest.mouseClick(view.pinButtons[1], Qt.MouseButton.LeftButton)
+        assert model.protocol_config.negative_channel == []
+        assert view.pinButtons[1].pin_state == PinStateButton.DEFAULT_STATE
+        assert not view.ui.pushButton.isEnabled()
+        assert view.plotWidget.listDataItems() == bars
+        np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
         # Select All preserves input/output colors and fills unused pins in green.
-        view.pinButtons[0].set_pin_state(PinStateButton.RED_STATE)
-        view.pinButtons[1].set_pin_state(PinStateButton.BLUE_STATE)
-        view.pinButtons[2].set_pin_state(PinStateButton.GREEN_STATE)
-        view.findChild(QPushButton, "selectAllPinsButton").click()
+        model.update_protocol_config(ProtocolConfig(0, 1, [3], 1))
+        select_all = view.findChild(QPushButton, "selectAllPinsButton")
+        assert select_all is not None
+        select_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
         for button, bar, color in zip(view.pinButtons, bars, expected_colors):
             assert button.pin_color() == color
             assert bar.opts["pen"].color() == pg.mkColor(color)
         assert model.protocol_config.selected_pins == list(range(3, 17))
+        assert view.actual_sample_rate_hz == 250_000 / 14
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
         # Deselect All clears green pins while keeping input/output assignments.
-        view.findChild(QPushButton, "deselectAllPinsButton").click()
+        deselect_all = view.findChild(QPushButton, "deselectAllPinsButton")
+        assert deselect_all is not None
+        deselect_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["gray"] * 14
         for button, bar, color in zip(view.pinButtons, bars, expected_colors):
             assert button.pin_color() == color
             assert bar.opts["pen"].color() == pg.mkColor(color)
         assert model.protocol_config.selected_pins == []
+        assert view.actual_sample_rate_hz is None
+        assert view.ui.actualSampleRateLabel.text() == "—"
+        assert not view.ui.pushButton.isEnabled()
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
+        # Individual clicks accumulate Record pins and recalculate the per-pin rate.
+        for pin, selected, rate in ((3, [3], 250_000), (7, [3, 7], 125_000)):
+            button = view.pinButtons[pin - 1]
+            assert button.isEnabled()
+            QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+            assert model.protocol_config.selected_pins == selected
+            assert all(
+                view.pinButtons[number - 1].pin_state == PinStateButton.GREEN_STATE
+                for number in selected
+            )
+            assert view.actual_sample_rate_hz == rate
+            assert view.ui.pushButton.isEnabled()
+
         # Model-driven refreshes must update colors as well as the buttons.
-        view.pinButtons[0].set_pin_state(PinStateButton.BLUE_STATE)
-        controller.update_ui_from_model()
+        model.update_protocol_config(ProtocolConfig(1, 0, [], 1))
         app.processEvents()
-        assert bars[0].opts["pen"].color() == pg.mkColor("#c92a2a")
+        assert bars[0].opts["pen"].color() == pg.mkColor("#1971c2")
+        assert view.to_config() is controller.app_model.protocol_config
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
     finally:
         view.close()
@@ -137,7 +225,7 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
         bars = view.plotWidget.listDataItems()
         original_pens = [bar.opts["pen"] for bar in bars]
         original_range = view.plotWidget.viewRange()
-        protocol_changes = QSignalSpy(view.protocolChanged)
+        protocol_changes = QSignalSpy(view.pin_role_requested)
         outline = view._pin_outline
         assert not outline.isVisible()
 

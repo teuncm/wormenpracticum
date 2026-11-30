@@ -12,9 +12,10 @@ from app.shared.data_io import (
 def gen_dummy_data(
     t_max, sample_rate, num_i_chan, num_o_chan, num_stims, num_reps=1
 ) -> pd.DataFrame:
-    """Generate matrix with 16 sine waves for testing."""
-    # Total number of samples
+    """Generate synthetic input and output channels for each stimulus."""
     N = sgn.quantize_time_point(time_s=t_max, sr_hz=sample_rate)
+
+    # Generate the signals from the same rounded timestamps that are written to CSV.
     timestamps = np.round(np.linspace(0, t_max, num=N, endpoint=False), 5)
 
     print(timestamps)
@@ -23,6 +24,7 @@ def gen_dummy_data(
 
     dummy_idx = 0
     stim_list = []
+
     for i in range(num_stims):
         for j in range(num_i_chan):
             dummy_idx += 1

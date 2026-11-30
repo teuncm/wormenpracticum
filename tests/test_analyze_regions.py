@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
+from app.app_controller import AppController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
@@ -14,6 +15,7 @@ from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     bounded_extrema,
 )
+from app.feature.filter.filter_config import SmoothingMethod
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -36,7 +38,7 @@ def make_artifact_recording():
             data.loc[data.index[start], column] = 100.0
             data.loc[data.index[start + in_region[0]], column] = -2.0
             data.loc[data.index[start + in_region[-1]], column] = 3.0
-    return data[["t_(s)", "ai0_(V)", "ai1_(V)"]], payload
+    return data.reindex(columns=["t_(s)", "ai0_(V)", "ai1_(V)"]), payload
 
 
 def apply_bounds(view, lower="5", upper="8"):
@@ -142,6 +144,62 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
     finally:
         view.close()
         view.deleteLater()
+        qt_app.processEvents()
+
+
+def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
+    controller = AppController()
+    window = controller.app_view
+    model = controller.app_model
+    views = (
+        controller.analyze_io_view,
+        controller.analyze_speed_view,
+        controller.analyze_tetanus_view,
+        controller.analyze_yolo_view,
+    )
+    data, payload = make_artifact_recording()
+    metadata = payload["metadata"]
+    config = payload["experiment_config"]
+    ranges = []
+    markers = []
+
+    def peak_positions(view):
+        return [
+            (point.pos().x(), point.pos().y()) for point in view.peak_markers.points()
+        ]
+
+    try:
+        model.update_recording(data, metadata, config)
+        for view in views:
+            window.set_current_tab(view)
+            view.plot_widget.getViewBox().setRange(
+                xRange=(0.001, 0.012), yRange=(-5, 5), padding=0
+            )
+            ranges.append(np.array(view.plot_widget.viewRange()))
+            markers.append(peak_positions(view))
+
+        # Apply an actual filter while only Yolo is active, then open the deferred views.
+        controls = controller.filter_view.filter_controls
+        controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
+        controls.gaussian_sigma.setValue(0.6)
+        controller.filter_controller.apply_filters(controls)
+        assert model.filtered_data_df is not data
+        for view, expected_range, old_markers in zip(
+            views, ranges, markers, strict=True
+        ):
+            window.set_current_tab(view)
+            assert old_markers and peak_positions(view) != old_markers
+            np.testing.assert_array_equal(view.plot_widget.viewRange(), expected_range)
+
+        # A newly loaded recording still gets fitted even if it is filtered before drawing.
+        window.set_current_tab(controller.protocol_view)
+        model.update_recording(data.copy(), metadata, config)
+        controller.filter_controller.apply_filters(controls)
+        for view, old_range in zip(views, ranges, strict=True):
+            window.set_current_tab(view)
+            assert not np.array_equal(view.plot_widget.viewRange(), old_range)
+    finally:
+        window.close()
         qt_app.processEvents()
 
 

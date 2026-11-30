@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.feature.stimulus.pulse_tab_view import PulseTabView
+from app.feature.stimulus.stimulus_cards import StimulusCards
 from app.shared.constants import (
     DEFAULT_DUR_S,
     DEFAULT_PULSE_GAP_S,
@@ -15,6 +16,7 @@ from app.shared.constants import (
     SEGMENT_VIEW_STIMULUS_HIGHLIGHT_DEFAULT,
 )
 from app.shared.view_helpers import (
+    active_plot_item,
     create_guide_line,
     create_plot_widget,
     double_spin_helper,
@@ -63,28 +65,28 @@ class StimulusPreviewViewBox(pg.ViewBox):
             self.setCursor(Qt.CursorShape.PointingHandCursor)
         super().hoverMoveEvent(event)
 
-    def mouseClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            event.accept()
-            index = self._pulse_at(event.scenePos())
+    def mouseClickEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton:
+            ev.accept()
+            index = self._pulse_at(ev.scenePos())
             if index is not None:
                 self.pulse_clicked.emit(index)
         else:
-            super().mouseClickEvent(event)
+            super().mouseClickEvent(ev)
 
-    def wheelEvent(self, event, axis=None):
+    def wheelEvent(self, ev, axis=None):
         if axis == pg.ViewBox.XAxis or not self.mouseEnabled()[1]:
-            event.ignore()
+            ev.ignore()
             return
 
         # Keep pyqtgraph's wheel sensitivity and anchor scaling to the zero line.
-        factor = 1.02 ** (event.delta() * self.state["wheelScaleFactor"])
+        factor = 1.02 ** (ev.delta() * self.state["wheelScaleFactor"])
         self.scaleBy(y=factor, center=(0, 0))
-        event.accept()
+        ev.accept()
         self.sigRangeChangedManually.emit([False, True])
 
-    def mouseDragEvent(self, event, axis=None):
-        event.ignore()
+    def mouseDragEvent(self, ev, axis=None):
+        ev.ignore()
 
 
 class PulseHandle(pg.TargetItem):
@@ -101,19 +103,22 @@ class PulseHandle(pg.TargetItem):
         """Use a 24-pixel grab area at every zoom level."""
         transform = self.deviceTransform_()
         if transform is None:
-            return super().shape()
+            return super().shape() or QPainterPath()
         inverse, invertible = transform.inverted()
         if not invertible:
-            return super().shape()
+            return super().shape() or QPainterPath()
         hitbox = QPainterPath()
         hitbox.addEllipse(transform.map(QPointF()), 12, 12)
         return inverse.map(hitbox)
 
-    def paint(self, painter, *_):
+    def paint(self, p, *_):
         # TargetItem normally paints its hitbox. Paint only the original symbol.
-        painter.setPen(self.currentPen)
-        painter.setBrush(self.currentBrush)
-        painter.drawPath(super().shape())
+        symbol = super().shape()
+        if symbol is None:
+            return
+        p.setPen(self.currentPen)
+        p.setBrush(self.currentBrush)
+        p.drawPath(symbol)
 
     def mousePressEvent(self, event):
         # Accept the press so Qt keeps delivering moves and the cursor during the drag.
@@ -156,7 +161,7 @@ class StimulusView(QDialog):
     def connect_data_signals(self):
 
         self.ui.nSpinBox.valueChanged.connect(self.stimulusChanged)
-        self.ui.stepSlider.valueChanged.connect(self.stepChanged)
+        self.stimulus_cards.step_selected.connect(self.stepChanged)
         self.ui.durSpinBox.valueChanged.connect(self.stimulusChanged)
         self.ui.highlight_selected_pulse_checkbox.toggled.connect(
             self.stimulusHighlightChanged.emit
@@ -170,6 +175,9 @@ class StimulusView(QDialog):
         )
 
     def setup_widgets(self):
+        self.stimulus_cards = StimulusCards()
+        self.ui.rightLayout.addWidget(self.stimulus_cards)
+
         self.ui.highlight_selected_pulse_checkbox.setChecked(
             SEGMENT_VIEW_STIMULUS_HIGHLIGHT_DEFAULT
         )
@@ -191,9 +199,6 @@ class StimulusView(QDialog):
         # Reserve room for signed tick labels so vertical zoom cannot move the plot sideways.
         tick_label_width = plot.fontMetrics().horizontalAdvance("-000.000")
         plot.getAxis("left").setWidth(tick_label_width + 12)
-        self.ui.stepSlider.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
-        )
 
         self.ui.waveformLayout.addWidget(frame)
         self.ui.rightLayout.setStretchFactor(self.ui.waveformLayout, 1)
@@ -210,7 +215,7 @@ class StimulusView(QDialog):
         ):
             handle.setToolTip(tooltip)
             handle.setZValue(10)
-            plot.addItem(handle, ignoreBounds=True)
+            active_plot_item(plot).addItem(handle, ignoreBounds=True)
             handle.hide()
 
         double_spin_helper(
@@ -251,8 +256,17 @@ class StimulusView(QDialog):
         self.renumber_tabs()
 
     def handle_close_tab(self, index):
-        self.ui.segmentTabWidget.removeTab(index)
+        self.remove_pulse_tab(index)
         self.renumber_tabs()
+
+    def remove_pulse_tab(self, index: int) -> None:
+        """Remove the tab and dispose of the pulse editor owned by it."""
+        tabs = self.ui.segmentTabWidget
+        editor = tabs.widget(index)
+        if editor is None:
+            return
+        tabs.removeTab(index)
+        editor.deleteLater()
 
     def add_segment_tab(self):
         """Add a pulse after the latest endpoint, keeping a gap between pulses."""
@@ -278,17 +292,13 @@ class StimulusView(QDialog):
         segment.segmentChanged.connect(self.stimulusChanged)
         self.renumber_tabs()
 
-    def update_step_slider(self, n_steps: int) -> None:
-        """Update the slider range before the controller redraws the preview."""
-        self.ui.stepSlider.setMaximum(n_steps - 1)
-
     def show_step_position(self, step: int, n_steps: int) -> None:
         """Display the one-based position of the preview within the sequence."""
         self.ui.stimulusPositionLabel.setText(f"Stimulus {step + 1} of {n_steps}")
 
     def clear_plot(self):
         # Keep the handle items attached so the scene can finish an active drag.
-        for item in list(self.plotWidget.getPlotItem().items):
+        for item in list(active_plot_item(self.plotWidget).items):
             if item not in (self.start_handle, self.end_handle):
                 self.plotWidget.removeItem(item)
 

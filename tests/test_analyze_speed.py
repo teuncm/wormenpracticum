@@ -58,7 +58,7 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
 def test_speed_uses_physical_pin_order_and_saved_sample_boundaries(speed_analysis):
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.0137, 2, 4)
-    data = data[["t_(s)", "ai15_(V)", "ai2_(V)", "ai0_(V)"]]
+    data = data.reindex(columns=["t_(s)", "ai15_(V)", "ai2_(V)", "ai0_(V)"])
     data["t_(s)"] += 5
     model.update_recording(data, payload["metadata"], {})
     assert [label.toPlainText() for label in view.pin_labels] == [

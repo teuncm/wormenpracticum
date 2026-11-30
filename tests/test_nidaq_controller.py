@@ -13,7 +13,8 @@ from app.feature.stimulus.stimulus_generator import StimulusGenerator
 
 @pytest.mark.parametrize("duration", [0.5, 0.0])
 @pytest.mark.parametrize("divider", [1, 4])
-def test_execute_concatenated_buffer(monkeypatch, duration, divider):
+@pytest.mark.parametrize("pins", [[], [2], [2, 11, 16]])
+def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     generator = StimulusGenerator(
         StimulusConfig(
             dur_s=duration,
@@ -35,7 +36,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider):
         protocol_config=ProtocolConfig(
             positive_channel=4,
             negative_channel=8,
-            selected_pins=[2, 3],
+            selected_pins=pins,
             sample_rate_divider=divider,
         ),
         update_recording=MagicMock(),
@@ -56,14 +57,17 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider):
     tasks[2].start.side_effect = lambda: events.append("start_ao")
 
     def read_samples(data, **kwargs):
-        data[:] = np.arange(16)[:, None] * 100000 + np.arange(data.shape[1])
+        assert data.shape[0] == len(pins)
+        for row, pin in enumerate(pins):
+            data[row] = pin * 100000 + np.arange(data.shape[1])
         events.append("read")
 
     reader.read_many_sample.side_effect = read_samples
     controller = module.NidaqController(SimpleNamespace(device_name="Dev1"), model)
 
-    if duration == 0:
-        with pytest.raises(ValueError, match="must contain samples"):
+    if not pins or duration == 0:
+        error = "at least one recording pin" if not pins else "must contain samples"
+        with pytest.raises(ValueError, match=error):
             controller.execute()
         task_factory.assert_not_called()
         model.update_recording.assert_not_called()
@@ -73,16 +77,22 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider):
 
     digital, ai, ao = tasks
     assert events == ["preload", "start_ai", "start_ao", "read"]
-    writer_factory.assert_called_once_with(ao.out_stream, auto_start=False)
+    writer_factory.assert_called_once_with(ao.out_stream)
+    assert writer.auto_start is False
     digital.write.assert_called_once_with([132, 144])
+    ai.ai_channels.add_ai_voltage_chan.assert_called_once_with(
+        ",".join(f"Dev1/ai{pin - 1}" for pin in pins),
+        terminal_config=module.TerminalConfiguration.RSE,
+    )
     writer.write_many_sample.assert_called_once()
     output = writer.write_many_sample.call_args.args[0]
-    rate = 15600 / divider
+    rate = 250_000 / (len(pins) * divider)
     step_samples = int(0.5 * rate)
     pulse_samples = int(0.25 * rate)
     n_samples = step_samples * 10
     assert output.shape == (2, n_samples)
-    assert writer.write_many_sample.call_args.kwargs == {"timeout": 7.0}
+    timeout = n_samples / rate + 2.0
+    assert writer.write_many_sample.call_args.kwargs == {"timeout": timeout}
     for step in range(10):
         np.testing.assert_allclose(
             output[0, step * step_samples : step * step_samples + pulse_samples],
@@ -107,17 +117,18 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider):
     )
     assert reader.read_many_sample.call_args.kwargs == {
         "number_of_samples_per_channel": n_samples,
-        "timeout": 7.0,
+        "timeout": timeout,
     }
-    ao.wait_until_done.assert_called_once_with(timeout=7.0)
+    ao.wait_until_done.assert_called_once_with(timeout=timeout)
     model.update_recording.assert_called_once()
     data, metadata, config = model.update_recording.call_args.args
-    assert data.shape == (n_samples, 17)
-    assert list(data.columns) == ["t_(s)", *[f"ai{i}_(V)" for i in range(16)]]
+    channels = {f"ai{pin - 1}_(V)": pin for pin in pins}
+    assert data.shape == (n_samples, len(pins) + 1)
+    assert list(data.columns) == ["t_(s)", *channels]
     np.testing.assert_array_equal(data["t_(s)"], np.arange(n_samples) / rate)
-    for channel in range(16):
+    for channel, pin in channels.items():
         np.testing.assert_array_equal(
-            data[f"ai{channel}_(V)"], channel * 100000 + np.arange(n_samples)
+            data[channel], pin * 100000 + np.arange(n_samples)
         )
     assert metadata == {
         "device_name": "Dev1",
@@ -125,10 +136,27 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider):
         "stimulus_size_samples": step_samples,
         "stimulus_count": 10,
         "sample_count": n_samples,
-        "pin_channels": {f"ai{i}_(V)": i + 1 for i in range(16)},
+        "pin_channels": channels,
     }
     assert config["stim_config"] == generator.config.to_dict()
     assert config["protocol_config"]["sample_rate_divider"] == divider
+
+
+@pytest.mark.parametrize(
+    ("positive", "negative"), [([], 1), ([0, 2], 1), (0, []), (0, [1, 2]), (0, 0)]
+)
+def test_execute_rejects_invalid_stimulation_pair_before_opening_tasks(
+    monkeypatch, positive, negative
+):
+    tasks = MagicMock()
+    monkeypatch.setattr(module, "Task", tasks)
+    model = SimpleNamespace(protocol_config=ProtocolConfig(positive, negative, [4]))
+    controller = module.NidaqController(SimpleNamespace(device_name="Dev1"), model)
+
+    with pytest.raises(ValueError, match="exactly one"):
+        controller.execute()
+
+    tasks.assert_not_called()
 
 
 @pytest.mark.parametrize("available", [False, True])

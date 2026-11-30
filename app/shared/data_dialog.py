@@ -2,11 +2,7 @@ from PySide6.QtWidgets import QFileDialog
 
 
 def show_save_dialog() -> str | None:
-    """Show a save file dialog
-
-    Returns:
-        str: The selected file path.
-    """
+    """Choose a recording CSV destination."""
     dialog = QFileDialog()
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
     dialog.setNameFilter("CSV Files (*.csv)")
@@ -15,18 +11,13 @@ def show_save_dialog() -> str | None:
 
     if dialog.exec():
         file_path = dialog.selectedFiles()[0]
-
         return file_path
 
     return None
 
 
 def show_load_dialog() -> str | None:
-    """Show a load file dialog
-
-    Returns:
-        str: The selected file path.
-    """
+    """Choose a recording CSV to open."""
     file_path, _ = QFileDialog.getOpenFileName(
         caption="Open CSV File", filter="CSV Files (*.csv)"
     )

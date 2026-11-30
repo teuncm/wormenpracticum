@@ -15,13 +15,15 @@ import numpy as np
 import pandas as pd
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, ProtocolConfig
-from app.feature.nidaq.nidaq_constants import NI_DAQ_BASE_SAMPLE_RATE_HZ
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared import data_io
 from app.shared.constants import DEFAULT_LIMIT_V
 from app.shared.recording_metadata import build_recording_metadata
+
+# Keep the timing of the synthetic example recordings stable.
+EXAMPLE_SAMPLE_RATE_HZ = 15_600
 
 
 def gen_dummy_recording(
@@ -43,7 +45,7 @@ def gen_dummy_recording(
         raise ValueError("sample_rate_divider must be a supported power of two")
 
     protocol = ProtocolConfig(0, 1, list(range(3, 17)), sample_rate_divider)
-    rate = NI_DAQ_BASE_SAMPLE_RATE_HZ / sample_rate_divider
+    rate = EXAMPLE_SAMPLE_RATE_HZ / sample_rate_divider
     stim_config = StimulusConfig(
         dur_s=duration_s,
         limit_v=DEFAULT_LIMIT_V,

@@ -17,8 +17,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSlider, QSpacerItem, QSpinBox,
-    QTabWidget, QVBoxLayout, QWidget)
+    QSizePolicy, QSpacerItem, QSpinBox, QTabWidget,
+    QVBoxLayout, QWidget)
 
 class Ui_StimulusWindow(object):
     def setupUi(self, StimulusWindow):
@@ -116,12 +116,6 @@ class Ui_StimulusWindow(object):
         self.stimulusPositionLabel.setObjectName(u"stimulusPositionLabel")
 
         self.rightLayout.addWidget(self.stimulusPositionLabel)
-
-        self.stepSlider = QSlider(StimulusWindow)
-        self.stepSlider.setObjectName(u"stepSlider")
-        self.stepSlider.setOrientation(Qt.Orientation.Horizontal)
-
-        self.rightLayout.addWidget(self.stepSlider)
 
 
         self.flowLayout.addLayout(self.rightLayout)

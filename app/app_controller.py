@@ -6,7 +6,7 @@ from pprint import pprint
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from app.app_model import AppModel
@@ -24,7 +24,6 @@ from app.feature.filter.filter_controller import FilterController
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filter_view import FilterView
 from app.feature.nidaq.nidaq_constants import (
-    NI_DAQ_BASE_SAMPLE_RATE_HZ,
     NI_DAQ_DISCOVERY_POLL_INTERVAL_MS,
 )
 from app.feature.nidaq.nidaq_controller import NidaqController
@@ -49,14 +48,8 @@ class AppController:
         self.init_mvc()
         self.connect_data_signals()
 
-        # self.save_state(.json")
-
-        # self.init_nidaq()
-
         state = self.app_model.export_state()
-
         pprint(state)
-
         self.app_model.import_state(state)
 
         self.restore_preferences()
@@ -69,11 +62,12 @@ class AppController:
         self.nidaq_controller = NidaqController(self.nidaq_model, self.app_model)
 
         self.app_view = AppView()
+
         self.stimulus_view = StimulusView()
         self.protocol_view = ProtocolView()
         self.filter_view = FilterView()
-        self.protocol_view.set_max_sample_rate(NI_DAQ_BASE_SAMPLE_RATE_HZ)
         self.about_view = AboutView()
+
         self.analyze_io_view = AnalyzeIOView()
         self.analyze_speed_view = AnalyzeSpeedView()
         self.analyze_tetanus_view = AnalyzeTetanusView()
@@ -81,17 +75,22 @@ class AppController:
         self.debug_view = DebugView(self.app_model)
         self.preferences_view = PreferencesView()
 
+        # Keep these views as separate windows while tying their lifetime to the main window.
+        for window in (self.about_view, self.debug_view, self.preferences_view):
+            window.setParent(self.app_view, window.windowFlags() | Qt.WindowType.Window)
+
         self.app_view.clear_tabs()
         self.app_view.add_tab(self.stimulus_view, "1. Stimulus")
         self.app_view.add_tab(self.protocol_view, "2. Record")
-        self.app_view.add_tab(self.filter_view, "3. Filter")
+        filter_index = self.app_view.add_tab(self.filter_view, "3. Filter")
         self.app_view.add_tab(self.analyze_io_view, "3a. IO")
         self.app_view.add_tab(self.analyze_speed_view, "3b. Speed")
         self.app_view.add_tab(self.analyze_tetanus_view, "3c. Tetanus")
         self.app_view.add_tab(self.analyze_yolo_view, "3d. Yolo")
 
         tabs = self.app_view.ui.tabWidget
-        tabs.setTabVisible(tabs.indexOf(self.filter_view.parentWidget()), False)
+        # Keep the standalone filter view registered for its shared controller and preview.
+        tabs.setTabVisible(filter_index, False)
         self.app_view.set_current_tab(self.protocol_view)
 
         self.stimulus_controller = StimulusController(
@@ -103,6 +102,7 @@ class AppController:
         self.filter_controller = FilterController(
             self.app_model, self.filter_view, tabs=tabs
         )
+
         for view in (
             self.analyze_io_view,
             self.analyze_speed_view,
@@ -136,25 +136,28 @@ class AppController:
         set_font_size(point_size)
 
     def connect_data_signals(self):
-        """Connect signals for loading and saving data."""
+        """Connect menu actions, recording controls, and device status updates."""
         self.app_view.data_load_requested.connect(self.load_experiment_data)
+        self.app_view.data_save_requested.connect(self.save_experiment_data)
         self.app_view.metadata_load_requested.connect(self.load_experiment_metadata)
         self.app_view.metadata_save_requested.connect(self.save_recording_metadata)
+
         self.app_view.new_experiment_requested.connect(self.new_experiment)
         self.app_view.data_clear_requested.connect(self.clear_experiment_data)
-        self.app_view.data_save_requested.connect(self.save_experiment_data)
         self.app_view.stimulus_load_requested.connect(self.load_stimulus_state)
         self.app_view.stimulus_save_requested.connect(self.save_stimulus_state)
         self.app_view.protocol_load_requested.connect(self.load_protocol_state)
         self.app_view.protocol_save_requested.connect(self.save_protocol_state)
         self.app_view.stimulus_reset_requested.connect(self.reset_stimulus_state)
         self.app_view.protocol_reset_requested.connect(self.reset_protocol_state)
+
         self.app_view.debug_requested.connect(self.show_debug_view)
         self.app_view.about_requested.connect(self.show_about_view)
         self.app_view.preferences_requested.connect(self.show_preferences_view)
         self.preferences_view.font_size_changed.connect(
             self.update_font_size_preference
         )
+
         self.protocol_view.run_requested.connect(self.run_protocol)
         self.nidaq_model.discovery_state_changed.connect(self.update_nidaq_label)
 
@@ -168,24 +171,15 @@ class AppController:
             ).exec()
 
     def init_nidaq(self):
-        """Initialize nidaq connection polling."""
+        """Initialize NI-DAQ connection polling."""
         self.nidaq_status_timer = QTimer(self.app_view)
         self.nidaq_status_timer.setInterval(NI_DAQ_DISCOVERY_POLL_INTERVAL_MS)
         self.nidaq_status_timer.timeout.connect(self.discover_nidaq_device)
         self.nidaq_status_timer.start()
 
-        app = QApplication.instance()
-        if app is not None:
-            app.aboutToQuit.connect(self.cleanup)
-
     def start(self):
         """Start the application by showing the main view."""
         self.app_view.show()
-        # self.app_view.showMaximized()
-
-    def cleanup(self):
-        """Clean up resources on application shutdown."""
-        self.nidaq_status_timer.stop()
 
     def discover_nidaq_device(self):
         """Refresh the nidaq discovery status."""
@@ -224,19 +218,22 @@ class AppController:
             info_box(message="There is no data to save.").exec()
             return
 
-        msg = data_io.write_data(filename, self.app_model.raw_data_df)
+        msg = data_io.write_recording(
+            filename,
+            self.app_model.raw_data_df,
+            self._recording_metadata_payload(filename),
+        )
         if msg:
             info_box(message=f"Error saving data: {msg}").exec()
-        else:
-            if self.save_experiment_metadata(filename):
-                return
-            success_box = info_box(
-                message="Data saved successfully. File location has been copied to the clipboard.",
-            )
-            success_box.setDetailedText(filename)
-            success_box.exec()
+            return
 
-            QApplication.clipboard().setText(filename)
+        success_box = info_box(
+            message="Data saved successfully. File location has been copied to the clipboard.",
+        )
+        success_box.setDetailedText(filename)
+        success_box.exec()
+
+        QApplication.clipboard().setText(filename)
 
     def load_experiment_data(self, filename: str | None = None):
         """Load a supplied recording or choose one, including its JSON sidecar."""
@@ -323,7 +320,7 @@ class AppController:
         if dialog.exec() != QMessageBox.StandardButton.Yes:
             return
 
-        self.stimulus_view.ui.stepSlider.setValue(0)
+        self.stimulus_view.stimulus_cards.select_step(0)
         self.app_model.clear_experiment_data()
         self.app_model.import_state(
             {
@@ -345,7 +342,7 @@ class AppController:
             != QMessageBox.StandardButton.Yes
         ):
             return
-        self.stimulus_view.ui.stepSlider.setValue(0)
+        self.stimulus_view.stimulus_cards.select_step(0)
         self.app_model.import_state({"stim_config": DEFAULT_STIMULUS_CONFIG.to_dict()})
         info_box(message="Stimulus has been reset.", title="Reset complete").exec()
 
@@ -427,10 +424,18 @@ class AppController:
         return str(base_path.with_name(f"{base_path.name}.{state_name}.json"))
 
     def save_experiment_metadata(self, filename):
-        """Save experiment metadata to a file.
-        Automatically called when saving experiment data."""
+        """Save the recording metadata on its own."""
+        metadata_filename = Path(filename).with_suffix(".json")
+        msg = data_io.write_metadata(
+            metadata_filename, self._recording_metadata_payload(filename)
+        )
+        if msg:
+            info_box(message=f"Error saving metadata: {msg}").exec()
+        return msg
+
+    def _recording_metadata_payload(self, filename) -> dict:
+        """Build the shared JSON payload for paired and standalone metadata saves."""
         base_filename = Path(filename).stem
-        metadata_filename = str(Path(filename).with_suffix(".json"))
         now = datetime.now().astimezone()
         save_metadata = {
             "file": base_filename,
@@ -439,14 +444,10 @@ class AppController:
             "save_time": now.timetz().isoformat(),
         }
         experiment_metadata = self.app_model.experiment_metadata or {}
-        metadata_aggregate = {
+        return {
             "metadata": experiment_metadata | save_metadata,
             "experiment_config": self.app_model.experiment_config,
             "stim_config": self.app_model.experiment_config.get(
                 "stim_config", self.app_model.stim_config.to_dict()
             ),
         }
-        msg = data_io.write_metadata(metadata_filename, metadata_aggregate)
-        if msg:
-            info_box(message=f"Error saving metadata: {msg}").exec()
-        return msg

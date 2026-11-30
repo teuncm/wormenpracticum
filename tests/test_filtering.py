@@ -10,9 +10,109 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.app_model import AppModel
+from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
 from app.feature.filter.filter_controller import FilterController
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filter_view import FilterView
+from app.feature.filter.filters import filter_recording, gaussian_filter, lowpass_filter
+
+
+def test_gaussian_smoothing_is_centered_and_respects_recording_gaps():
+    impulse = np.zeros(15)
+    impulse[7] = 1.0
+    raw = pd.DataFrame(
+        {
+            "t_(s)": np.arange(20) / 1000,
+            "pin1": np.r_[impulse, np.nan, np.full(4, 3.0)],
+            "pin2": np.full(20, 2.0),
+        }
+    )
+    original = raw.copy()
+    config = FilterConfig(0, False, False, gaussian_sigma_ms=1.0)
+    filtered = filter_recording(raw, config, None)
+
+    samples = filtered["pin1"].to_numpy()
+    np.testing.assert_allclose(samples[:15], gaussian_filter(1000, 0.001)(impulse))
+    np.testing.assert_allclose(samples[:15], samples[:15][::-1])
+    assert samples[:15].argmax() == 7
+    assert 0.39 < samples[7] < 0.41
+    assert np.isnan(samples[15])
+    np.testing.assert_allclose(samples[16:], 3.0)
+    np.testing.assert_allclose(filtered["pin2"], 2.0)
+    np.testing.assert_array_equal(filtered["t_(s)"], raw["t_(s)"])
+    pd.testing.assert_frame_equal(raw, original)
+
+    butterworth = filter_recording(raw, FilterConfig(100, False, False), None)
+    np.testing.assert_allclose(
+        butterworth["pin1"].iloc[:15], lowpass_filter(1000, 100)(impulse)
+    )
+
+    # Protocols from the version that supported both now use Gaussian alone.
+    old_config = FilterConfig(100, False, False, gaussian_sigma_ms=1.0)
+    assert old_config.low_pass_cutoff_hz == 0
+    pd.testing.assert_frame_equal(filter_recording(raw, old_config, None), filtered)
+
+
+def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = FilterView()
+    controller = FilterController(model, view)
+    controls = view.filter_controls
+    peer = FilterControls()
+    controller.register_controls(peer)
+
+    try:
+        impulse = np.zeros(31)
+        impulse[15] = 1.0
+        raw = pd.DataFrame({"t_(s)": np.arange(31) / 1000, "pin1": impulse})
+        model.update_recording(raw, {}, {})
+        assert controls.selected_method == SmoothingMethod.BUTTERWORTH
+        assert controls.gaussian_sigma.value() == 0.025
+        assert not controls.gaussian_slider.isEnabled()
+
+        controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
+        controls.gaussian_slider.setSliderDown(True)
+        update = QEventLoop()
+        model.experiment_data_changed.connect(update.quit)
+        controls.gaussian_slider.setSliderPosition(1000)
+        QTimer.singleShot(3000, update.quit)
+        update.exec()
+        model.experiment_data_changed.disconnect(update.quit)
+
+        assert controls.gaussian_slider.isSliderDown()
+        assert model.filter_config.gaussian_sigma_ms == 1.0
+        assert model.filter_config.low_pass_cutoff_hz == 0
+        assert peer.selected_method == SmoothingMethod.GAUSSIAN
+        assert peer.smoothing_enabled.isChecked()
+        assert not peer.cutoff_slider.isEnabled()
+        assert peer.gaussian_sigma.value() == 1.0
+        assert model.filtered_data_df is not None
+        assert np.max(model.filtered_data_df["pin1"].to_numpy()) < 0.5
+        controls.gaussian_slider.setSliderDown(False)
+
+        peer.smoothing_enabled.setChecked(False)
+        controller.apply_filters(peer)
+        assert model.filter_config.gaussian_sigma_ms == 0
+        assert not controls.smoothing_enabled.isChecked()
+        assert controls.selected_method == SmoothingMethod.GAUSSIAN
+        assert controls.gaussian_sigma.value() == 1.0
+        assert model.filtered_data_df is not None
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw)
+
+        peer.smoothing_type.setCurrentIndex(SmoothingMethod.BUTTERWORTH)
+        controller.apply_filters(peer)
+        assert controls.selected_method == SmoothingMethod.BUTTERWORTH
+        assert not controls.smoothing_enabled.isChecked()
+
+        controls.set_sample_rate(20)
+        controls.gaussian_slider.setValue(controls.gaussian_slider.maximum())
+        assert controls.gaussian_sigma.value() == 50.0
+    finally:
+        peer.deleteLater()
+        view.close()
+        view.deleteLater()
+        app.processEvents()
 
 
 def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
@@ -22,7 +122,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
     controller = FilterController(model, view)
     controls = view.filter_controls
     try:
-        assert not controls.low_pass.isEnabled()
+        assert not controls.smoothing_enabled.isEnabled()
         assert not controls.suppress_50hz.isChecked()
         assert not controls.remove_dc.isChecked()
         times = np.arange(2000) / 1000
@@ -36,16 +136,18 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
             }
         )
         controller.app_model.update_recording(raw, {"sample_rate_hz": 1000}, {})
-        assert controls.low_pass.isEnabled()
+        assert controls.smoothing_enabled.isEnabled()
         original = raw.copy()
         controls.cutoff.setValue(100)
         controls.suppress_50hz.setChecked(True)
         controls.remove_dc.setChecked(True)
         controller.apply_filters(controls)
+        assert model.filtered_data_df is not None
         first_result = model.filtered_data_df.copy()
+        assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
         np.testing.assert_array_equal(first_result["t_(s)"], times)
-        assert abs(first_result["pin1"].mean()) < 1e-10
+        assert abs(np.mean(first_result["pin1"].to_numpy())) < 1e-10
         for frequency in (50, 200):
             tone = np.sin(2 * np.pi * frequency * times)
             assert abs(first_result["pin1"].to_numpy() @ tone) < 0.2 * (
@@ -53,29 +155,33 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
             )
 
         controller.apply_filters(controls)
+        assert model.filtered_data_df is not None
         pd.testing.assert_frame_equal(model.filtered_data_df, first_result)
         controls.cutoff.setValue(600)
         controller.apply_filters(controls)
         assert "below 500 Hz" in controls.status.text()
+        assert model.filtered_data_df is not None
         pd.testing.assert_frame_equal(model.filtered_data_df, first_result)
 
-        controls.low_pass.setChecked(False)
+        controls.smoothing_enabled.setChecked(False)
         controls.suppress_50hz.setChecked(False)
         controls.remove_dc.setChecked(False)
         controller.apply_filters(controls)
+        assert model.filtered_data_df is not None
         pd.testing.assert_frame_equal(model.filtered_data_df, original)
         assert model.filter_config.low_pass_cutoff_hz == 0
         assert controls.cutoff.value() == 100
         assert not controls.cutoff_slider.isEnabled()
 
-        controls.low_pass.setChecked(True)
+        controls.smoothing_enabled.setChecked(True)
         controller.apply_filters(controls)
         assert model.filter_config.low_pass_cutoff_hz == 100
         assert controls.cutoff_slider.isEnabled()
+        assert model.filtered_data_df is not None
         assert not model.filtered_data_df.equals(original)
 
         model.clear_experiment_data()
-        assert not controls.low_pass.isEnabled()
+        assert not controls.smoothing_enabled.isEnabled()
     finally:
         view.close()
         view.deleteLater()
@@ -135,23 +241,27 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_update):
         assert controls.cutoff_slider.isSliderDown() == auto_update
         assert controls.status.isHidden()
         assert model.filtered_data_df is not raw
-        assert model.filtered_data_df["pin1"].std() < raw["pin1"].std() / 5
+        filtered = model.filtered_data_df
+        assert filtered is not None
+        assert filtered["pin1"].to_numpy().std() < raw["pin1"].to_numpy().std() / 5
         x, y = view.preview_curve.getOriginalDataset()
         np.testing.assert_array_equal(x, times)
-        np.testing.assert_array_equal(y, model.filtered_data_df["pin1"])
+        np.testing.assert_array_equal(y, filtered["pin1"])
 
         controls.cutoff_slider.setValue(0)
         controller.apply_filters(controls)
-        assert controls.low_pass.isChecked()
+        assert controls.smoothing_enabled.isChecked()
         assert controls.cutoff_slider.isEnabled()
         assert model.filter_config.low_pass_cutoff_hz == controls.cutoff.minimum()
 
         filtered = model.filtered_data_df
+        assert filtered is not None
         view.channel_selector.setCurrentIndex(1)
         assert model.filtered_data_df is filtered
         np.testing.assert_array_equal(
             view.preview_curve.getOriginalDataset()[1], filtered["pin2"]
         )
+        assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
         model.clear_experiment_data()
         assert view.preview_curve.getOriginalDataset() == (None, None)

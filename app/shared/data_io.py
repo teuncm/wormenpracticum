@@ -1,8 +1,64 @@
 import json
+from pathlib import Path
+from shutil import copy2, rmtree
+from tempfile import mkdtemp
 
 import pandas as pd
 
 from app.shared.recording_metadata import validate_recording_metadata
+
+
+def write_recording(
+    file_path: str | Path, data: pd.DataFrame, metadata: dict
+) -> str | None:
+    """Stage a CSV and its sidecar, and recover the originals if publication fails."""
+    destination = Path(file_path)
+    sidecar = destination.with_suffix(".json")
+    if destination == sidecar:
+        return "The recording CSV and its JSON metadata require different filenames."
+
+    try:
+        staging = Path(mkdtemp(prefix=".recording-", dir=destination.parent))
+    except OSError as exc:
+        return str(exc)
+
+    preserve_staging = False
+    try:
+        staged_csv = staging / "recording.csv"
+        staged_json = staging / "recording.json"
+        if error := write_data(staged_csv, data):
+            return error
+        if error := write_metadata(staged_json, metadata):
+            return error
+
+        # Publish the sidecar first so only the smaller file needs a rollback copy.
+        backup = staging / "previous.json"
+        if sidecar.exists():
+            copy2(sidecar, backup)
+        staged_json.replace(sidecar)
+
+        try:
+            staged_csv.replace(destination)
+        except OSError as exc:
+            try:
+                if backup.exists():
+                    backup.replace(sidecar)
+                else:
+                    sidecar.unlink()
+            except OSError as rollback_error:
+                preserve_staging = True
+                return (
+                    f"{exc}. Metadata recovery failed ({rollback_error}). "
+                    f"Recovery files are in {staging}."
+                )
+            return str(exc)
+    except OSError as exc:
+        return str(exc)
+    finally:
+        if not preserve_staging:
+            rmtree(staging, ignore_errors=True)
+
+    return None
 
 
 def write_data(file_path, df) -> None | str:
@@ -17,7 +73,7 @@ def write_data(file_path, df) -> None | str:
     """
     try:
         df.to_csv(file_path, index=False, float_format="%.9g")
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         return str(e)
 
 
@@ -32,7 +88,7 @@ def read_data(file_path) -> pd.DataFrame | str:
     """
     try:
         return pd.read_csv(file_path)
-    except Exception as e:
+    except (OSError, TypeError, ValueError) as e:
         return str(e)
 
 
@@ -49,7 +105,7 @@ def write_metadata(file_path, metadata) -> None | str:
     try:
         with open(file_path, "w") as f:
             json.dump(metadata, f, indent=4)
-    except Exception as e:
+    except (OSError, TypeError, ValueError, RecursionError) as e:
         return str(e)
 
 
@@ -58,7 +114,7 @@ def read_metadata(file_path) -> dict | str:
     try:
         with open(file_path) as f:
             return json.load(f)
-    except Exception as e:
+    except (OSError, TypeError, ValueError, RecursionError) as e:
         return str(e)
 
 

@@ -3,12 +3,50 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from app.shared import data_io
 from app.shared.data_io import (
     read_data,
     read_recording_metadata,
     write_data,
     write_metadata,
 )
+
+
+@pytest.mark.parametrize("failed_step", ["stage_sidecar", "publish_csv"])
+@pytest.mark.parametrize("has_sidecar", [False, True])
+def test_save_recording_preserves_existing_pair_on_failure(
+    monkeypatch, tmp_path, failed_step, has_sidecar
+):
+    csv = tmp_path / "recording.csv"
+    sidecar = csv.with_suffix(".json")
+    csv.write_text("original samples")
+    if has_sidecar:
+        sidecar.write_text("original metadata")
+
+    if failed_step == "stage_sidecar":
+        monkeypatch.setattr(
+            data_io, "write_metadata", lambda *_args: "simulated failure"
+        )
+    else:
+        replace = Path.replace
+
+        def fail_csv_replace(source, target):
+            if target == csv:
+                raise PermissionError("simulated failure")
+            return replace(source, target)
+
+        monkeypatch.setattr(Path, "replace", fail_csv_replace)
+
+    data = pd.DataFrame({"t_(s)": [0.0], "ai0_(V)": [0.5]})
+    error = data_io.write_recording(csv, data, {"metadata": {"sample_count": 1}})
+
+    assert error == "simulated failure"
+    assert csv.read_text() == "original samples"
+    if has_sidecar:
+        assert sidecar.read_text() == "original metadata"
+    else:
+        assert not sidecar.exists()
+    assert not list(tmp_path.glob(".recording-*"))
 
 
 def test_save_load_data(tmp_path):
@@ -21,6 +59,7 @@ def test_save_load_data(tmp_path):
 
     write_data(file_path, test_df)
     loaded_df = read_data(file_path)
+    assert isinstance(loaded_df, pd.DataFrame), loaded_df
 
     pd.testing.assert_frame_equal(test_df, loaded_df)
 

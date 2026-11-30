@@ -1,6 +1,7 @@
 """Check artifact timing without changing the propagated response."""
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from app.feature.analysis.io_recording import split_stimulus_responses
@@ -43,7 +44,10 @@ def test_artifact_csv_and_metadata_load_into_analysis(tmp_path):
         tmp_path / "artifact.csv", stimulus_count=2
     )
     data = data_io.read_data(csv_path)
-    metadata, config = data_io.read_recording_metadata(json_path)
+    assert isinstance(data, pd.DataFrame), data
+    recording = data_io.read_recording_metadata(json_path)
+    assert isinstance(recording, tuple), recording
+    metadata, config = recording
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     assert len(responses) == 2
     assert metadata["stimulation_artifact"]["amplitude_v"] == 0.05

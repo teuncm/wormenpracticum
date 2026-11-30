@@ -165,6 +165,7 @@ class AppView(QMainWindow):
 
     def __init__(self):
         super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         self.ui = Ui_AppWindow()
         self.ui.setupUi(self)
@@ -218,9 +219,10 @@ class AppView(QMainWindow):
             tabs.tabBar().setShape(QTabBar.Shape.RoundedNorth)
             tabs.setDocumentMode(False)
 
-    def add_tab(self, widget: QWidget, label: str):
-        self.ui.tabWidget.addTab(self._create_tab_page_frame(widget), label)
+    def add_tab(self, widget: QWidget, label: str) -> int:
+        index = self.ui.tabWidget.addTab(self._create_tab_page_frame(widget), label)
         self._update_window_title()
+        return index
 
     def _create_tab_page_frame(self, widget: QWidget) -> QFrame:
         frame = QFrame()
@@ -241,7 +243,9 @@ class AppView(QMainWindow):
     def set_current_tab(self, widget: QWidget) -> None:
         """Select a tab by its content widget, independent of tab order."""
         # add_tab wraps each content widget in the frame owned by QTabWidget.
-        self.ui.tabWidget.setCurrentWidget(widget.parentWidget())
+        page = widget.parentWidget()
+        if page is not None and self.ui.tabWidget.indexOf(page) >= 0:
+            self.ui.tabWidget.setCurrentWidget(page)
 
     def _update_window_title(self, index: int | None = None):
         if index is None:

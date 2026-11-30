@@ -20,7 +20,9 @@ def get_logical_measurement_channel_labels():
     return get_logical_channel_labels()
 
 
-def encode_stim_channel_pair(positive_channel: int, negative_channel: int) -> dict[str, int]:
+def encode_stim_channel_pair(
+    positive_channel: int, negative_channel: int
+) -> dict[str, int]:
     """Encode the logical 1..16 stim selections the way the MATLAB app did.
 
     The original MATLAB code packed the two selected channels into a byte for

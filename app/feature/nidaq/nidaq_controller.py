@@ -9,10 +9,7 @@ from nidaqmx.stream_writers import AnalogMultiChannelWriter
 from nidaqmx.system import System
 from nidaqmx.task import Task
 
-from app.feature.nidaq.nidaq_constants import (
-    NI_DAQ_BASE_SAMPLE_RATE_HZ,
-    NI_DAQ_UNAVAILABLE_STATUS,
-)
+from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
 from app.shared.recording_metadata import build_recording_metadata
 
 
@@ -45,14 +42,21 @@ class NidaqController:
             raise RuntimeError(NI_DAQ_UNAVAILABLE_STATUS)
 
         protocol = self.app_model.protocol_config
-        sr = NI_DAQ_BASE_SAMPLE_RATE_HZ / protocol.sample_rate_divider
+        sr = protocol.sample_rate_hz
+        pair = protocol.stimulation_pair
+        if pair is None or sr is None:
+            raise ValueError(protocol.recording_error)
+
+        recorded_pins = protocol.selected_pins
         waveform, ts = self.app_model.stim_generator.sample_all(sr_hz=sr)
 
         waveform = np.ascontiguousarray(np.ravel(waveform), dtype=np.float64)
         n_samples = waveform.size
         if n_samples == 0:
             raise ValueError("The stimulus buffer must contain samples.")
+
         timeout = n_samples / sr + 2.0
+
         generator = self.app_model.stim_generator
         recording_config = {
             "stim_config": generator.config.to_dict(),
@@ -64,12 +68,10 @@ class NidaqController:
             stimulus_size_samples=generator.config.stim.n_samples(sr),
             stimulus_count=len(generator.stims),
             sample_count=n_samples,
+            recorded_pins=recorded_pins,
         )
 
-        routing_word, routing_flags = self.generate_routing_mask(
-            positive_channel=protocol.positive_channel + 1,
-            negative_channel=protocol.negative_channel + 1,
-        )
+        routing_word, routing_flags = self.generate_routing_mask(*pair)
 
         with Task() as digital_output_task, Task() as ai_task, Task() as ao_task:
             digital_output_task.do_channels.add_do_chan(
@@ -81,13 +83,16 @@ class NidaqController:
 
             digital_output_task.write([routing_word, routing_flags])
 
-            # Measurement is mapped 1:1 to ai
+            # Scan only Record pins. The DAQ buffer and CSV use this same channel order.
+            input_channels = ",".join(
+                f"{self.nidaq_model.device_name}/ai{pin - 1}" for pin in recorded_pins
+            )
             ai_task.ai_channels.add_ai_voltage_chan(
-                f"{self.nidaq_model.device_name}/ai0:15",
+                input_channels,
                 terminal_config=TerminalConfiguration.RSE,
             )
 
-            # Stimulation goes to ao0 and ao1, matching the MATLAB app's use of two channels for differential output.
+            # The two analog outputs carry opposite voltages for differential stimulation.
             ao_task.ao_channels.add_ao_voltage_chan(
                 f"{self.nidaq_model.device_name}/ao0:1", min_val=-5, max_val=5
             )
@@ -96,34 +101,34 @@ class NidaqController:
             ao_data[0, :] = waveform
             ao_data[1, :] = -waveform
 
-            ai_data = np.zeros((16, n_samples))
+            ai_data = np.zeros((len(recorded_pins), n_samples))
 
-            # AO = master
+            # Analog output provides the clock for both tasks.
             ao_task.timing.cfg_samp_clk_timing(
                 rate=sr,
                 sample_mode=AcquisitionType.FINITE,
                 samps_per_chan=n_samples,
             )
 
-            # AI follows AO sample clock
             ai_task.timing.cfg_samp_clk_timing(
-                rate=sr,  # with external clock, this is the expected max rate
+                # NI-DAQ interprets this rate as an upper bound for an external clock.
+                rate=sr,
                 source=f"/{self.nidaq_model.device_name}/ao/SampleClock",
                 sample_mode=AcquisitionType.FINITE,
                 samps_per_chan=n_samples,
             )
 
-            # shared start trigger
             ai_task.triggers.start_trigger.cfg_dig_edge_start_trig(
                 f"/{self.nidaq_model.device_name}/ao/StartTrigger"
             )
 
-            # preload AO data
-            writer = AnalogMultiChannelWriter(ao_task.out_stream, auto_start=False)
+            writer = AnalogMultiChannelWriter(ao_task.out_stream)
+            writer.auto_start = False
             reader = AnalogMultiChannelReader(ai_task.in_stream)
 
             writer.write_many_sample(ao_data, timeout=timeout)
 
+            # Arm the input before starting output so it catches the shared start trigger.
             ai_task.start()
             ao_task.start()
 
@@ -135,7 +140,6 @@ class NidaqController:
 
             ao_task.wait_until_done(timeout=timeout)
 
-        # Rows follow the entire sequence in time; columns separate pins only.
         df = pd.DataFrame(ai_data.T, columns=list(recording_metadata["pin_channels"]))
         df.insert(0, "t_(s)", ts)
         self.app_model.update_recording(df, recording_metadata, recording_config)

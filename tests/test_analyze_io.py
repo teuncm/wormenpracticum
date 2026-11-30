@@ -219,9 +219,9 @@ def test_stimulation_voltages_use_recorded_clipped_samples():
     config["stim_config"]["pulses"][0]["amp_v"] = -0.2
     config["stim_config"]["pulses"][0]["step_amp_v"] = -0.1
     responses = split_stimulus_responses(data, "ai0_(V)", payload["metadata"], config)
-    np.testing.assert_allclose(
-        [response.stimulus_voltage_v for response in responses], [0.2, 0.25, 0.25]
-    )
+    voltages = [response.stimulus_voltage_v for response in responses]
+    assert all(voltage is not None for voltage in voltages)
+    np.testing.assert_allclose(np.asarray(voltages, dtype=float), [0.2, 0.25, 0.25])
 
 
 @pytest.mark.parametrize(

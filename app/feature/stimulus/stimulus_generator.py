@@ -8,6 +8,8 @@ from app.feature.stimulus.stimulus_config import StimulusConfig
 
 
 class StimulusGenerator:
+    """Expand the stimulus design into a sequence of steps that can be sampled."""
+
     config: StimulusConfig
     stims: list[Stimulus]
 
@@ -20,6 +22,7 @@ class StimulusGenerator:
         """Voltage bounds of the stimulus generator."""
         v_mins = []
         v_maxs = []
+
         for stim in self.stims:
             for pulse in stim.pulses:
                 v_min, v_max = pulse.v_bounds()
@@ -35,38 +38,29 @@ class StimulusGenerator:
     def sample_at_idx(
         self, sr_hz: float, stim_idx: int, pulse_idx: int = -1
     ) -> tuple[np.ndarray, np.ndarray]:
-        """Sample and clip stimulus or pulse at specified index.
-        samples are supplied with timeframe.
+        """Return clipped voltage samples and their times for a stimulus or pulse.
 
         Args:
             sr_hz: Sample rate in Hz.
-            stimulus_idx: Index of the stimulus to sample. Must be in [0, n_steps).
-            pulse_idx: Index of the pulse to sample. Must be in [-1, n_pulses), where -1 indicates the entire stimulus.
-
-            Returns:
-            Tuple of (samples, timeframe_s), where samples is a 1D array of voltage samples, and timeframe_s is a 1D array of time points corresponding to each sample.
+            stim_idx: Zero-based stimulus index.
+            pulse_idx: Zero-based pulse index, or -1 for the whole stimulus.
         """
         if pulse_idx >= len(self.config.stim.pulses):
             raise ValueError("Pulse index out of range.")
         if stim_idx >= self.config.n_steps:
             raise ValueError("Stimulus index out of range.")
 
-        # Get stimulus at index.
         stim = self.stims[stim_idx]
 
         if pulse_idx == -1:
-            # Sample this stimulus.
             samples_stim = self.clip_samples(stim.sample(sr_hz=sr_hz))
             timeframe_stim = sgn.get_time_frame_s(len(samples_stim), sr_hz)
-
             return samples_stim, timeframe_stim
 
-        # Get pulse at requested index within the stimulus.
         pulse = stim.pulses[pulse_idx]
-
         pulse_start_idx, stim_start_idx, n_overlap = stim.pulse_overlap(pulse, sr_hz)
 
-        # Sample this pulse.
+        # Keep the pulse's original phase boundaries when trimming it to the stimulus.
         samples_pulse = self.clip_samples(pulse.sample(sr_hz=sr_hz))
         timeframe_pulse = sgn.get_time_frame_s(
             n_overlap, sr_hz, sample_offset=stim_start_idx
@@ -91,7 +85,7 @@ class StimulusGenerator:
 
     def _expand(self) -> None:
         """Expand the stimulus for each step."""
-        # Since _step() is in-place, we need to deepcopy the base stimulus to avoid modifying it.
+        # Advance a copy because stepping mutates the pulse fields in place.
         cur_stim = copy.deepcopy(self.config.stim)
         expanded_stims = []
 

@@ -27,12 +27,15 @@ $appWindows = @(
 if ($appWindows.Count -gt 1) {
     throw 'Multiple Wormenpracticum windows are open. Close the extra instances and try again.'
 }
+
 if (-not $PSCmdlet.ShouldProcess($entryPoint, 'Restart Wormenpracticum')) {
     return
 }
 
 if ($appWindows.Count -eq 1) {
     $windowProcess = $appWindows[0]
+
+    # Wait for a normal shutdown before opening another window.
     if (-not $windowProcess.HasExited) {
         $closeRequested = $windowProcess.CloseMainWindow()
         if (-not $windowProcess.HasExited -and

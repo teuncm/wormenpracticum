@@ -8,6 +8,7 @@ from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     bounded_extrema,
     clear_region_guides,
+    create_peak_markers,
     draw_region_guides,
 )
 from app.feature.analysis.vertical_scale import (
@@ -17,7 +18,13 @@ from app.feature.analysis.vertical_scale import (
     vertical_pin_layout,
 )
 from app.shared.recording_metadata import recording_pin_channels
-from app.shared.view_helpers import Blocker, create_plot_widget, setup_ui_custom
+from app.shared.view_helpers import (
+    Blocker,
+    active_plot_item,
+    create_plot_widget,
+    plot_scene,
+    setup_ui_custom,
+)
 from app.ui.generated.analyze_tetanus_window import Ui_AnalyzeTetanusWindow
 
 
@@ -42,16 +49,7 @@ class AnalyzeTetanusView(QWidget):
         self.vertical_zoom = add_vertical_zoom(self.ui.rightLayout, frame)
         self.plot_widget.setMouseEnabled(x=True, y=True)
         self.plot_widget.getAxis("left").enableAutoSIPrefix(False)
-        self.peak_markers = pg.ScatterPlotItem(
-            size=11,
-            symbol="o",
-            hoverable=True,
-            hoverSize=15,
-            hoverPen=pg.mkPen("k", width=2),
-            tip=self._peak_tooltip,
-        )
-        self.peak_markers.setZValue(10)
-        self.plot_widget.addItem(self.peak_markers)
+        self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.curves = []
         self.pin_labels = []
         self._data = None
@@ -71,9 +69,11 @@ class AnalyzeTetanusView(QWidget):
         self.ui.showStimulusStartsCheckBox.toggled.connect(self.update_guide_lines)
         self.ui.showDetectionStartCheckBox.toggled.connect(self.update_guide_lines)
         self.ui.showDetectionEndCheckBox.toggled.connect(self.update_guide_lines)
-        self.plot_widget.getPlotItem().getViewBox().setMenuEnabled(False)
+        self.plot_widget.getViewBox().setMenuEnabled(False)
         self.plot_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self.plot_widget.scene().sigMouseClicked.connect(self._set_region_from_click)
+        plot_scene(self.plot_widget).sigMouseClicked.connect(
+            self._set_region_from_click
+        )
         self.set_data(None)
 
     def set_data(
@@ -81,6 +81,8 @@ class AnalyzeTetanusView(QWidget):
         data: pd.DataFrame | None,
         metadata: dict | None = None,
         config: dict | None = None,
+        *,
+        preserve_range: bool = False,
     ) -> None:
         """Replace the current recording and use its saved boundaries for detection."""
         self._data = data
@@ -88,6 +90,7 @@ class AnalyzeTetanusView(QWidget):
         self._channels = []
         self._responses = []
         self._marker_error = ""
+
         if data is not None and not data.empty and "t_(s)" in data:
             mapping = recording_pin_channels(self._metadata)
             self._channels = [column for column in data if column != "t_(s)"]
@@ -111,13 +114,16 @@ class AnalyzeTetanusView(QWidget):
                             default_total_amplitude(values, len(self._channels))
                         )
                     self._amplitude_initialized = True
-        self.plot_recording()
+
+        self.plot_recording(preserve_range=preserve_range)
 
     def _amplitude_changed(self, *_args) -> None:
         """Redraw with new vertical spacing while preserving the time zoom."""
         self.plot_recording(preserve_x=True)
 
-    def plot_recording(self, preserve_x: bool = False) -> None:
+    def plot_recording(
+        self, preserve_x: bool = False, *, preserve_range: bool = False
+    ) -> None:
         """Read each complete pin column directly and add a display-only offset."""
         previous_x_range = self.plot_widget.viewRange()[0] if preserve_x else None
         for item in [*self.curves, *self.pin_labels]:
@@ -129,15 +135,17 @@ class AnalyzeTetanusView(QWidget):
         clear_region_guides(self.plot_widget, self.guide_lines)
         self.vertical_zoom.setEnabled(bool(self._channels))
         self.ui.amplitudeSpinBox.setEnabled(bool(self._channels))
+
         self.ui.minCheckBox.setEnabled(bool(self._responses))
         self.ui.maxCheckBox.setEnabled(bool(self._responses))
-        if not self._channels:
+        data = self._data
+        if data is None or not self._channels:
             self.plot_widget.setTitle("No recording available")
             self.ui.recordingStatusLabel.setText(
                 "Load a recording to compare responses across all pins."
             )
             return
-        times = self._data["t_(s)"].to_numpy()
+        times = data["t_(s)"].to_numpy()
         amplitude = self.vertical_zoom.visible_amplitude(
             self.ui.amplitudeSpinBox.value()
         )
@@ -145,7 +153,7 @@ class AnalyzeTetanusView(QWidget):
         mapping = recording_pin_channels(self._metadata)
         for rank, column in enumerate(self._channels):
             offset = offsets[rank]
-            samples = self._data[column].to_numpy()
+            samples = data[column].to_numpy()
             self.curves.append(
                 self.plot_widget.plot(
                     times,
@@ -157,7 +165,7 @@ class AnalyzeTetanusView(QWidget):
             pin = f"Pin {mapping[column]}" if column in mapping else column
             label = pg.TextItem(pin, color="k", anchor=(1, 0.5))
             label.setPos(float(times[0]), offset)
-            self.plot_widget.addItem(label, ignoreBounds=True)
+            active_plot_item(self.plot_widget).addItem(label, ignoreBounds=True)
             self.pin_labels.append(label)
             # Segment only for detection; the plotted line remains the entire CSV column.
             for step, template in enumerate(self._responses):
@@ -181,15 +189,19 @@ class AnalyzeTetanusView(QWidget):
         if self._marker_error:
             status += f" {self._marker_error}"
         self.ui.recordingStatusLabel.setText(status)
+        if preserve_range:
+            return
+
         self.plot_widget.autoRange()
         apply_vertical_range(self.plot_widget, amplitude, len(self._channels))
         duration = max(float(times[-1] - times[0]), 1e-6)
         if previous_x_range is None:
-            self.plot_widget.setXRange(
+            self.plot_widget.getViewBox().setXRange(
                 float(times[0]) - duration * 0.1, float(times[-1]), padding=0.02
             )
         else:
-            self.plot_widget.setXRange(*previous_x_range, padding=0)
+            left, right = previous_x_range
+            self.plot_widget.getViewBox().setXRange(left, right, padding=0)
 
     @staticmethod
     def _peak_tooltip(x: float, y: float, data: dict) -> str:

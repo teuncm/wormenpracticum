@@ -5,6 +5,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel
+from app.feature.filter.filter_config import DEFAULT_GAUSSIAN_SIGMA_MS, SmoothingMethod
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filter_view import FilterView
 from app.feature.filter.filters import filter_recording, recording_sample_rate
@@ -24,10 +25,20 @@ class FilterController:
         self._recording = None
         self._metadata = None
         self._sample_rate = None
+
+        # Disabled filters store zero in the protocol. Keep the editor values for re-enabling.
         self._last_low_pass_cutoff = (
             app_model.filter_config.low_pass_cutoff_hz
             or DEFAULT_FILTER_CONFIG.low_pass_cutoff_hz
         )
+        self._last_gaussian_sigma = (
+            app_model.filter_config.gaussian_sigma_ms or DEFAULT_GAUSSIAN_SIGMA_MS
+        )
+        method = app_model.filter_config.smoothing_method
+        self._smoothing_method = (
+            method if method is not None else SmoothingMethod.BUTTERWORTH
+        )
+
         self._auto_update = True
         self._editors: list[FilterControls] = []
         self._pending_editor: FilterControls | None = None
@@ -54,10 +65,14 @@ class FilterController:
         """Connect another editor to the same model and live filter pass."""
         self._editors.append(controls)
         controls.set_config(
-            self.app_model.filter_config, inactive_cutoff=self._last_low_pass_cutoff
+            self.app_model.filter_config,
+            inactive_cutoff=self._last_low_pass_cutoff,
+            inactive_gaussian_sigma=self._last_gaussian_sigma,
+            inactive_method=self._smoothing_method,
         )
         controls.set_auto_update(self._auto_update)
         self._set_recording_state(controls)
+
         controls.settings_changed.connect(
             partial(self.schedule_filter_update, controls)
         )
@@ -153,6 +168,17 @@ class FilterController:
             return
 
         config = controls.to_config()
+
+        # Choosing a method while smoothing is off only changes the shared dropdown selection.
+        if (
+            config.smoothing_method is None
+            and config == self.app_model.filter_config
+            and controls.selected_method != self._smoothing_method
+        ):
+            self._smoothing_method = controls.selected_method
+            self.update_ui_from_model()
+            return
+
         try:
             filtered = filter_recording(
                 raw,
@@ -165,20 +191,40 @@ class FilterController:
             controls.show_status(f"Could not apply filters. {error}")
             return
 
+        self._smoothing_method = controls.selected_method
         if self.app_model.filter_config == config:
             self.update_ui_from_model()
         else:
             self.app_model.update_filter_config(config)
+
         self.app_model.update_filtered_data(filtered)
         for editor in self._editors:
             editor.show_status("")
 
-    def update_ui_from_model(self):
+    def update_ui_from_model(self) -> None:
+        """Synchronize the editors after filter settings are applied or loaded."""
         self._cancel_pending_update()
         config = self.app_model.filter_config
+
+        method = config.smoothing_method
+        if method is not None:
+            self._smoothing_method = method
         if config.low_pass_cutoff_hz:
             self._last_low_pass_cutoff = config.low_pass_cutoff_hz
+        if config.gaussian_sigma_ms:
+            self._last_gaussian_sigma = config.gaussian_sigma_ms
+
+        # Skip matching editors so a live update does not reposition the slider being dragged.
         for controls in self._editors:
-            # Keep the last applied cutoff while storing Off as zero in saved protocols.
-            if not config.low_pass_cutoff_hz or controls.to_config() != config:
-                controls.set_config(config, inactive_cutoff=self._last_low_pass_cutoff)
+            if (
+                controls.to_config() != config
+                or controls.selected_method != self._smoothing_method
+                or controls.cutoff.value() != self._last_low_pass_cutoff
+                or controls.gaussian_sigma.value() != self._last_gaussian_sigma
+            ):
+                controls.set_config(
+                    config,
+                    inactive_cutoff=self._last_low_pass_cutoff,
+                    inactive_gaussian_sigma=self._last_gaussian_sigma,
+                    inactive_method=self._smoothing_method,
+                )

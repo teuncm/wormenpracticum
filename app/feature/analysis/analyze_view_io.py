@@ -8,6 +8,7 @@ from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     bounded_extrema,
     clear_region_guides,
+    create_peak_markers,
     draw_region_guides,
 )
 from app.feature.analysis.vertical_scale import (
@@ -16,7 +17,12 @@ from app.feature.analysis.vertical_scale import (
     default_total_amplitude,
 )
 from app.shared.recording_metadata import recording_pin_channels
-from app.shared.view_helpers import Blocker, create_plot_widget, setup_ui_custom
+from app.shared.view_helpers import (
+    Blocker,
+    create_plot_widget,
+    plot_scene,
+    setup_ui_custom,
+)
 from app.ui.generated.analyze_io_window import Ui_AnalyzeIOWindow
 
 
@@ -53,16 +59,7 @@ class AnalyzeIOView(QWidget):
         self.vertical_zoom = add_vertical_zoom(self.ui.rightLayout, frame)
         self.plot_widget.getAxis("left").enableAutoSIPrefix(False)
         self.curve = self.plot_widget.plot(pen=pg.mkPen("k", width=1), connect="finite")
-        self.peak_markers = pg.ScatterPlotItem(
-            size=11,
-            symbol="o",
-            hoverable=True,
-            hoverSize=15,
-            hoverPen=pg.mkPen("k", width=2),
-            tip=self._peak_tooltip,
-        )
-        self.plot_widget.addItem(self.peak_markers)
-        self.peak_markers.setZValue(10)
+        self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.responses = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
         self.boundary_lines = self.guide_lines["start"]
@@ -73,6 +70,7 @@ class AnalyzeIOView(QWidget):
         self._pin_channels = {}
         self._config = {}
         self._amplitude_initialized = False
+
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
         self.ui.channelSlider.valueChanged.connect(self.plot_channel)
         self.ui.amplitudeSpinBox.valueChanged.connect(self._apply_amplitude_range)
@@ -83,9 +81,11 @@ class AnalyzeIOView(QWidget):
         self.ui.showDetectionEndCheckBox.toggled.connect(self.update_guide_lines)
         self.ui.minCheckBox.toggled.connect(self.update_peak_markers)
         self.ui.maxCheckBox.toggled.connect(self.update_peak_markers)
-        self.plot_widget.getPlotItem().getViewBox().setMenuEnabled(False)
+        self.plot_widget.getViewBox().setMenuEnabled(False)
         self.plot_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self.plot_widget.scene().sigMouseClicked.connect(self._set_region_from_click)
+        plot_scene(self.plot_widget).sigMouseClicked.connect(
+            self._set_region_from_click
+        )
         self.set_data(None)
 
     @staticmethod
@@ -105,10 +105,13 @@ class AnalyzeIOView(QWidget):
         data: pd.DataFrame | None,
         metadata: dict | None = None,
         config: dict | None = None,
+        *,
+        preserve_range: bool = False,
     ) -> None:
         """Update the continuous recording, preserving the selected pin."""
         index = self.ui.channelSlider.value() - 1
         selected = self._channels[index] if self._channels else None
+
         self._data = data
         self._metadata = metadata or {}
         self._pin_channels = recording_pin_channels(self._metadata)
@@ -118,6 +121,7 @@ class AnalyzeIOView(QWidget):
             if data is not None and not data.empty and "t_(s)" in data.columns
             else []
         )
+
         # Keep the same column selected when a filter refreshes the recording.
         with Blocker(self.ui.channelSlider, self.pin_selector):
             self.ui.channelSlider.setRange(1, max(1, len(self._channels)))
@@ -125,27 +129,30 @@ class AnalyzeIOView(QWidget):
                 self._channels.index(selected) + 1 if selected in self._channels else 1
             )
             self.ui.channelSlider.setEnabled(len(self._channels) > 1)
+
             self.pin_selector.clear()
             for column in self._channels:
                 pin = self._pin_channels.get(column)
                 self.pin_selector.addItem(f"Pin {pin}: {column}" if pin else column)
             self.pin_selector.setCurrentIndex(self.ui.channelSlider.value() - 1)
             self.pin_selector.setEnabled(bool(self._channels))
-            if self._channels and not self._amplitude_initialized:
+
+            if data is not None and self._channels and not self._amplitude_initialized:
                 amplitude = default_total_amplitude(
-                    self._data[self._channels].to_numpy(dtype=float), 1
+                    data[self._channels].to_numpy(dtype=float), 1
                 )
                 with Blocker(self.ui.amplitudeSpinBox):
                     self.ui.amplitudeSpinBox.setValue(amplitude)
                 self._amplitude_initialized = True
-        self.plot_channel()
+
+        self.plot_channel(preserve_range=preserve_range)
 
     def _select_pin(self, index: int) -> None:
         """Keep pin selection and the channel index synchronized."""
         if index >= 0:
             self.ui.channelSlider.setValue(index + 1)
 
-    def plot_channel(self) -> None:
+    def plot_channel(self, *, preserve_range: bool = False) -> None:
         """Update the same line with all samples and refresh its peak markers."""
         clear_region_guides(self.plot_widget, self.guide_lines)
         self.responses = []
@@ -155,6 +162,7 @@ class AnalyzeIOView(QWidget):
         self.ui.maxCheckBox.setEnabled(False)
         self.vertical_zoom.setEnabled(bool(self._channels))
         self.ui.amplitudeSpinBox.setEnabled(bool(self._channels))
+
         if self._data is None or not self._channels:
             self.curve.clear()
             self.ui.channelLabel.setText("Channel: no data")
@@ -165,6 +173,7 @@ class AnalyzeIOView(QWidget):
         column = self._channels[index]
         with Blocker(self.pin_selector):
             self.pin_selector.setCurrentIndex(index)
+
         pin = self._pin_channels.get(column)
         self.ui.channelLabel.setText(
             f"Pin {pin}: {column}" if pin else f"Channel {index + 1:02d}: {column}"
@@ -174,10 +183,12 @@ class AnalyzeIOView(QWidget):
             if pin
             else f"Complete recording — {column}"
         )
+
         # All stimuli are already concatenated along the saved recording timeline.
         self.curve.setData(
             self._data["t_(s)"].to_numpy(), self._data[column].to_numpy()
         )
+
         if self._metadata:
             try:
                 self.responses = split_stimulus_responses(
@@ -187,6 +198,7 @@ class AnalyzeIOView(QWidget):
                 self.recording_status.setText(f"Peak markers unavailable: {exc}")
         else:
             self.recording_status.setText("All recorded samples for the selected pin.")
+
         if self.responses:
             self.ui.minCheckBox.setEnabled(True)
             self.ui.maxCheckBox.setEnabled(True)
@@ -199,9 +211,11 @@ class AnalyzeIOView(QWidget):
                 self.recording_status.setText(
                     self.recording_status.text() + " Synthetic signals: test recording."
                 )
-        self.plot_widget.autoRange()
+
         self.update_guide_lines()
-        self._apply_amplitude_range()
+        if not preserve_range:
+            self.plot_widget.autoRange()
+            self._apply_amplitude_range()
 
     def _apply_detection_region(self) -> None:
         """Validate region edits through the shared editor."""

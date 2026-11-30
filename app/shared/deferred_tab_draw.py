@@ -30,5 +30,6 @@ class DeferredTabDraw:
         if self._tabs is not None and self._tabs.currentWidget() is not self._page:
             return
 
+        # Mark this request handled before calling code that can request another draw.
         self._pending = False
         self._draw()

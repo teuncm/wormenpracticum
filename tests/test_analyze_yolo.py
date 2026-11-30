@@ -33,7 +33,7 @@ def test_yolo_mouse_and_keyboard_cannot_change_plot_range(yolo_analysis):
     data, payload = gen_dummy_recording(0.02, 2, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
     view.show()
-    QApplication.instance().processEvents()
+    QApplication.processEvents()
     plot = view.plot_widget
     view_box = plot.getViewBox()
     assert view_box.mouseEnabled() == [False, False]
@@ -318,7 +318,7 @@ def test_yolo_region_bounds_filter_extrema_and_clicks_use_local_time(yolo_analys
             )
 
     view.show()
-    QApplication.instance().processEvents()
+    QApplication.processEvents()
     before_click = view.ui.detectionStartLineEdit.text()
     gap_click = SceneClick(Qt.MouseButton.LeftButton, float(times[size] + 0.006), 0.0)
     view._set_region_from_click(gap_click)

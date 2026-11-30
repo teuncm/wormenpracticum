@@ -77,7 +77,9 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         tmp_path / "input" / "synthetic.csv", 0.01, 3, 4
     )
     expected_data = data_io.read_data(csv_path)
+    assert isinstance(expected_data, pd.DataFrame), expected_data
     expected_payload = data_io.read_metadata(json_path)
+    assert isinstance(expected_payload, dict), expected_payload
     assert set(expected_payload) == {"metadata", "experiment_config", "stim_config"}
     assert expected_payload["metadata"]["file"] == "synthetic"
     for key in ("save_user", "save_date", "save_time"):
@@ -90,6 +92,7 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     controller = AppController()
     try:
         controller.load_experiment_data()
+        assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, expected_data)
         assert controller.app_model.experiment_metadata == expected_payload["metadata"]
         assert (
@@ -100,8 +103,11 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         output_path = tmp_path / "resaved.csv"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(output_path))
         controller.save_experiment_data()
-        pd.testing.assert_frame_equal(data_io.read_data(output_path), expected_data)
+        saved_data = data_io.read_data(output_path)
+        assert isinstance(saved_data, pd.DataFrame), saved_data
+        pd.testing.assert_frame_equal(saved_data, expected_data)
         saved = data_io.read_metadata(output_path.with_suffix(".json"))
+        assert isinstance(saved, dict), saved
         assert saved["stim_config"] == expected_payload["stim_config"]
         assert saved["experiment_config"] == expected_payload["experiment_config"]
         for key, value in expected_payload["metadata"].items():
@@ -117,8 +123,13 @@ def test_csv_precision_round_trip(tmp_path):
     expected, _ = gen_dummy_recording(0.05, 4, 1)
     csv_path, json_path = write_dummy_recording(tmp_path / "precision.csv", 0.05, 4, 1)
     actual = data_io.read_data(csv_path)
-    np.testing.assert_allclose(actual, expected, rtol=1e-8, atol=1e-10)
-    assert data_io.read_metadata(json_path)["metadata"]["sample_count"] == len(actual)
+    assert isinstance(actual, pd.DataFrame), actual
+    np.testing.assert_allclose(
+        actual.to_numpy(), expected.to_numpy(), rtol=1e-8, atol=1e-10
+    )
+    payload = data_io.read_metadata(json_path)
+    assert isinstance(payload, dict), payload
+    assert payload["metadata"]["sample_count"] == len(actual)
 
 
 def test_generator_cli(tmp_path):
@@ -143,10 +154,8 @@ def test_generator_cli(tmp_path):
     )
     assert "Wrote" in result.stdout
     data = data_io.read_data(output_path)
+    assert isinstance(data, pd.DataFrame), data
     assert data.shape == (156, 17)
-    assert (
-        data_io.read_metadata(output_path.with_suffix(".json"))["metadata"][
-            "stimulus_count"
-        ]
-        == 2
-    )
+    payload = data_io.read_metadata(output_path.with_suffix(".json"))
+    assert isinstance(payload, dict), payload
+    assert payload["metadata"]["stimulus_count"] == 2

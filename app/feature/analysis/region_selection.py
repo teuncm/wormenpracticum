@@ -8,6 +8,24 @@ from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QLineEdit
 
 from app.feature.analysis.io_recording import StimulusResponse
+from app.shared.view_helpers import active_plot_item
+
+
+def create_peak_markers(
+    plot: pg.PlotWidget, tooltip: Callable[[float, float, dict], str]
+) -> pg.ScatterPlotItem:
+    """Overlay extrema without letting marker positions or hover sizes affect zoom."""
+    markers = pg.ScatterPlotItem(
+        size=11,
+        symbol="o",
+        hoverable=True,
+        hoverSize=15,
+        hoverPen=pg.mkPen("k", width=2),
+        tip=tooltip,
+    )
+    markers.setZValue(10)
+    active_plot_item(plot).addItem(markers, ignoreBounds=True)
+    return markers
 
 
 def parse_region_bound(text: str) -> float | None:
@@ -176,5 +194,5 @@ def draw_region_guides(
                 pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DotLine),
             )
             line.setZValue(-10 if kind == "start" else -5)
-            plot_widget.addItem(line, ignoreBounds=True)
+            active_plot_item(plot_widget).addItem(line, ignoreBounds=True)
             guides[kind].append(line)

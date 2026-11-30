@@ -19,6 +19,7 @@ class Stimulus(sgn.Signal):
         """Voltage bounds of the stimulus."""
         v_mins = []
         v_maxs = []
+
         for pulse in self.pulses:
             v_min, v_max = pulse.v_bounds()
             v_mins.append(v_min)
@@ -42,9 +43,7 @@ class Stimulus(sgn.Signal):
         return max(n_samples, 0)
 
     def pulse_overlap(self, pulse: Pulse, sr_hz: float):
-        """Find where the pulse overlaps with the stimulus in terms of sample indices.
-        Return the start index within the pulse, the start index within the stimulus, and the number of samples in the overlap.
-        """
+        """Return the pulse offset, stimulus offset, and length of their overlap."""
         stim_start_idx = 0
         pulse_start_idx = 0
         n_overlap = 0
@@ -54,6 +53,7 @@ class Stimulus(sgn.Signal):
         pulse_lt = sgn.quantize_time_point(time_s=pulse.start_s, sr_hz=sr_hz)
         pulse_rt = pulse_lt + pulse.n_samples(sr_hz=sr_hz) - 1
 
+        # Each interval includes its final sample.
         max_lt = max(pulse_lt, stim_lt)
         min_rt = min(pulse_rt, stim_rt)
 
@@ -73,17 +73,15 @@ class Stimulus(sgn.Signal):
 
     def sample(self, sr_hz: float) -> np.ndarray:
         """Sample the stimulus."""
-        # Initialize the sample array.
         n_samples_stim = self.n_samples(sr_hz=sr_hz)
         samples_stim = np.zeros(n_samples_stim)
 
-        # Sample each pulse and add it to the overall stimulus.
+        # Later pulses overwrite any samples they share with earlier pulses.
         for pulse in self.pulses:
             pulse_start_idx, stim_start_idx, n_overlap = self.pulse_overlap(
                 pulse, sr_hz
             )
 
-            # Sample the pulse.
             pulse_samples = pulse.sample(sr_hz=sr_hz)
 
             samples_stim[stim_start_idx : stim_start_idx + n_overlap] = pulse_samples[

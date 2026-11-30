@@ -7,8 +7,15 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pandas as pd
 import pytest
-from PySide6.QtCore import QEventLoop, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton, QToolButton
+from PySide6.QtCore import QEvent, QEventLoop, QTimer
+from PySide6.QtTest import QSignalSpy
+from PySide6.QtWidgets import (
+    QApplication,
+    QMessageBox,
+    QPushButton,
+    QToolButton,
+    QWidgetAction,
+)
 
 from app.app_controller import AppController
 from app.feature.acquisition.protocol_config import ProtocolConfig
@@ -25,6 +32,30 @@ from app.shared.constants import (
     TITLE_LABEL_POINT_SIZE_INCREASE,
 )
 from tools.worm_recording_gen import gen_dummy_recording
+
+
+def test_closing_main_window_destroys_owned_windows():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    windows = (
+        controller.app_view,
+        controller.about_view,
+        controller.debug_view,
+        controller.preferences_view,
+    )
+    destroyed = [QSignalSpy(window.destroyed) for window in windows]
+
+    controller.start()
+    controller.show_debug_view()
+    controller.debug_view.close()
+    controller.show_debug_view()
+    assert controller.debug_view.isVisible()
+
+    controller.app_view.close()
+    # Tests outside app.exec() need to deliver the close-triggered deletion explicitly.
+    app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+    assert all(spy.count() == 1 for spy in destroyed)
 
 
 def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
@@ -45,6 +76,7 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
     try:
         controller.app_view.ui.actionSave_metadata.trigger()
         saved = data_io.read_metadata(filename)
+        assert isinstance(saved, dict), saved
         assert set(saved) == {"metadata", "experiment_config", "stim_config"}
         assert saved["stim_config"] == payload["stim_config"]
         assert saved["experiment_config"] == payload["experiment_config"]
@@ -90,11 +122,26 @@ def test_debug_snapshot_and_timestamp_only_change_on_manual_refresh(monkeypatch)
         controller.app_view.ui.actionDebug.trigger()
         assert debug.debugTextEdit.toPlainText() == ""
         assert debug.last_refresh_label.text() == ""
+        assert all(not button.isEnabled() for button in debug.section_buttons.values())
 
         refresh.click()
         snapshot = debug.debugTextEdit.toPlainText()
         timestamp = debug.last_refresh_label.text()
         assert timestamp == "Last refresh: 12:00:01"
+
+        assert set(debug.section_buttons) == set(json.loads(snapshot))
+        for section, button in debug.section_buttons.items():
+            assert button.isEnabled()
+            button.click()
+            assert debug.searchLineEdit.text() == section
+            assert (
+                debug.debugTextEdit.textCursor()
+                .block()
+                .text()
+                .startswith(f'  "{section}":')
+            )
+        assert debug.debugTextEdit.toPlainText() == snapshot
+        assert debug.last_refresh_label.text() == timestamp
 
         controller.app_model.update_protocol_config(ProtocolConfig(2, 3, [5], 4))
         app.processEvents()
@@ -150,11 +197,11 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         controller.app_view.set_current_tab(views[-1])
         model.clear_experiment_data()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
-        draws[-1].assert_called_with(None, {}, {})
+        draws[-1].assert_called_with(None, {}, {}, preserve_range=False)
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
-        draws[0].assert_called_with(None, {}, {})
+        draws[0].assert_called_with(None, {}, {}, preserve_range=False)
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -172,10 +219,16 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         controller.analyze_tetanus_view,
         controller.analyze_yolo_view,
     )
-    editors = [view.findChild(FilterControls) for view in views]
+    editors = []
+    for view in views:
+        editor = view.findChild(FilterControls)
+        assert editor is not None
+        editors.append(editor)
     main_editor = controller.filter_view.filter_controls
     tabs = controller.app_view.ui.tabWidget
-    filter_index = tabs.indexOf(controller.filter_view.parentWidget())
+    filter_page = controller.filter_view.parentWidget()
+    assert filter_page is not None
+    filter_index = tabs.indexOf(filter_page)
     draws = [MagicMock() for _ in views]
     for view, draw in zip(views, draws, strict=True):
         monkeypatch.setattr(view, "set_data", draw)
@@ -186,15 +239,19 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         assert filter_index >= 0
         assert not tabs.isTabVisible(filter_index)
         for view, editor in zip(views, editors, strict=True):
-            assert editor is not None
             plot_layout = view.ui.rightLayout
-            assert plot_layout.itemAt(plot_layout.count() - 1).widget() is editor
+            editor_item = plot_layout.itemAt(plot_layout.count() - 1)
+            assert editor_item is not None and editor_item.widget() is editor
+
             toggle = editor.findChild(QToolButton)
-            assert (
-                toggle.menu().actions()[0].defaultWidget().isAncestorOf(editor.cutoff)
-            )
-            assert not toggle.menu().isVisible()
-            assert not editor.low_pass.isEnabled()
+            assert toggle is not None
+            menu = toggle.menu()
+            assert menu is not None
+            action = menu.actions()[0]
+            assert isinstance(action, QWidgetAction)
+            assert action.defaultWidget().isAncestorOf(editor.cutoff)
+            assert not menu.isVisible()
+            assert not editor.smoothing_enabled.isEnabled()
 
         raw, payload = gen_dummy_recording(0.01, 3, 4)
         original = raw.copy()
@@ -213,8 +270,10 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         model.experiment_data_changed.disconnect(update.quit)
 
         assert yolo_editor.cutoff_slider.isSliderDown()
+        assert model.filtered_data_df is not None
         assert model.filtered_data_df is not raw
         assert not model.filtered_data_df.equals(raw)
+        assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
         assert all(
             editor.to_config() == model.filter_config
@@ -229,13 +288,14 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         controller.app_view.set_current_tab(controller.filter_view)
         preview.assert_called_once()
         last_cutoff = model.filter_config.low_pass_cutoff_hz
-        main_editor.low_pass.setChecked(False)
+        main_editor.smoothing_enabled.setChecked(False)
         main_editor.suppress_50hz.setChecked(False)
         main_editor.remove_dc.setChecked(False)
         controller.filter_controller.apply_filters(main_editor)
+        assert model.filtered_data_df is not None
         pd.testing.assert_frame_equal(model.filtered_data_df, original)
         assert all(editor.to_config() == model.filter_config for editor in editors)
-        assert all(not editor.low_pass.isChecked() for editor in editors)
+        assert all(not editor.smoothing_enabled.isChecked() for editor in editors)
         assert all(editor.cutoff.value() == last_cutoff for editor in editors)
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
 
@@ -257,7 +317,7 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
 
         model.clear_experiment_data()
         assert all(editor.to_config() == model.filter_config for editor in editors)
-        assert all(not editor.low_pass.isEnabled() for editor in editors)
+        assert all(not editor.smoothing_enabled.isEnabled() for editor in editors)
 
         editors[-1].auto_update.setChecked(False)
         assert all(
@@ -337,7 +397,7 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         controller.protocol_view.ui.pushButton.click()
         controller.nidaq_controller.run.assert_called_once_with()
         assert messages == ([] if error is None else [f"Recording failed: {error}"])
-        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "15600 Hz"
+        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "17857.1 Hz"
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -388,6 +448,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         controller.app_model.update_stim_config(StimulusConfig(0.1, 3.0, [], n_steps=5))
         controller.save_experiment_data()
         saved = data_io.read_metadata(tmp_path / "recording.json")
+        assert isinstance(saved, dict), saved
         assert set(saved) == {"metadata", "experiment_config", "stim_config"}
         assert saved["stim_config"] == config["stim_config"]
         assert saved["experiment_config"] == config
@@ -396,6 +457,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert saved["metadata"]["file"] == "recording"
         controller.app_model.clear_experiment_data()
         controller.load_experiment_data()
+        assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
         assert controller.app_model.experiment_metadata == saved["metadata"]
         assert controller.app_model.experiment_config == config
@@ -418,6 +480,7 @@ def test_load_csv_without_json_clears_previous_recording_metadata(
     controller.app_model.experiment_config = {"stim_config": {"n_steps": 10}}
     try:
         controller.load_experiment_data()
+        assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
         assert controller.app_model.experiment_metadata == {}
         assert controller.app_model.experiment_config == {}
@@ -654,7 +717,9 @@ def test_save_protocol_and_filter_state_write_typed_json(monkeypatch):
     app.processEvents()
 
 
-@pytest.mark.parametrize("file_kind", ["combined", "legacy", "unwrapped"])
+@pytest.mark.parametrize(
+    "file_kind", ["combined", "older_combined", "legacy", "unwrapped", "draft"]
+)
 def test_load_protocol_restores_settings(monkeypatch, file_kind):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
@@ -663,8 +728,15 @@ def test_load_protocol_restores_settings(monkeypatch, file_kind):
     state["filter_config"]["low_pass_cutoff_hz"] = 250.0
     state["filter_config"]["suppress_50hz"] = True
     state["filter_config"]["remove_dc_offset"] = True
+    state["filter_config"]["gaussian_sigma_ms"] = 0.025
     expected_filter = controller.app_model.filter_config
-    if file_kind == "combined":
+    if file_kind in ("combined", "older_combined", "draft"):
+        if file_kind == "older_combined":
+            state["filter_config"].pop("gaussian_sigma_ms")
+        if file_kind == "draft":
+            state["protocol_config"]["positive_channel"] = [0, 4]
+            state["protocol_config"]["negative_channel"] = []
+            state["protocol_config"]["selected_pins"].remove(5)
         payload = {key: state[key] for key in ("protocol_config", "filter_config")}
         expected_filter = FilterConfig(**state["filter_config"])
     elif file_kind == "legacy":
@@ -681,9 +753,13 @@ def test_load_protocol_restores_settings(monkeypatch, file_kind):
         assert controller.app_model.protocol_config.sample_rate_divider == 8
         assert controller.protocol_view.ui.sampleRateDividerComboBox.currentData() == 8
         assert controller.app_model.filter_config == expected_filter
+        assert controller.filter_view.filter_controls.to_config() == expected_filter
         assert (
-            controller.filter_view.filter_controls.cutoff.value()
-            == expected_filter.low_pass_cutoff_hz
+            controller.app_model.export_state()["protocol_config"]
+            == state["protocol_config"]
+        )
+        assert controller.protocol_view.ui.pushButton.isEnabled() == (
+            file_kind != "draft"
         )
     finally:
         controller.app_view.close()
@@ -867,6 +943,7 @@ def test_reset_protocol_restores_pins_after_bulk_pin_edit(reset_messages):
         QPushButton, "deselectAllPinsButton"
     )
 
+    assert deselect_all_button is not None
     deselect_all_button.click()
     app.processEvents()
 
@@ -900,15 +977,15 @@ class FakeSettings:
         self.values[key] = value
 
 
-def test_restore_preferences_updates_font_size_spinbox_and_app_font():
+def test_restore_preferences_updates_font_size_spinbox_and_app_font(monkeypatch):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
-    controller.settings = FakeSettings(stored_font_size=13)
+    monkeypatch.setattr(controller, "settings", FakeSettings(stored_font_size=13))
 
     controller.restore_preferences()
 
     assert controller.preferences_view.font_size() == 13
-    assert app.font().pointSize() == 13
+    assert QApplication.font().pointSize() == 13
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 13
     assert (
         controller.stimulus_view.ui.title_stimulus.font().pointSize()
@@ -919,18 +996,18 @@ def test_restore_preferences_updates_font_size_spinbox_and_app_font():
     app.processEvents()
 
 
-def test_preferences_font_size_spinbox_applies_and_persists_size():
+def test_preferences_font_size_spinbox_applies_and_persists_size(monkeypatch):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     fake_settings = FakeSettings()
-    controller.settings = fake_settings
+    monkeypatch.setattr(controller, "settings", fake_settings)
     controller.preferences_view.set_font_size(10)
 
     controller.preferences_view.ui.fontSizeSpinBox.stepUp()
     app.processEvents()
 
     assert controller.preferences_view.font_size() == 11
-    assert app.font().pointSize() == 11
+    assert QApplication.font().pointSize() == 11
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 11
     assert (
         controller.protocol_view.ui.title_controls.font().pointSize()
@@ -942,7 +1019,7 @@ def test_preferences_font_size_spinbox_applies_and_persists_size():
     app.processEvents()
 
     assert controller.preferences_view.font_size() == 10
-    assert app.font().pointSize() == 10
+    assert QApplication.font().pointSize() == 10
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 10
     assert (
         controller.protocol_view.ui.title_controls.font().pointSize()

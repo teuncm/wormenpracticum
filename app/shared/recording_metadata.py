@@ -1,5 +1,6 @@
 """Validation for the sample layout and pin mapping saved with a recording."""
 
+from collections.abc import Iterable
 from math import isfinite
 
 
@@ -103,8 +104,10 @@ def build_recording_metadata(
     stimulus_size_samples: int,
     stimulus_count: int,
     sample_count: int,
+    *,
+    recorded_pins: Iterable[int] = range(1, 17),
 ) -> dict:
-    """Build metadata for the standard 16-channel recording layout."""
+    """Build metadata with the physical pin mapping in recording order."""
     metadata = {
         "device_name": device_name,
         "sample_rate_hz": sample_rate_hz,
@@ -112,7 +115,7 @@ def build_recording_metadata(
         "stimulus_count": stimulus_count,
         "sample_count": sample_count,
         # Keep the existing CSV names and one-based physical pin numbers.
-        "pin_channels": {f"ai{index}_(V)": index + 1 for index in range(16)},
+        "pin_channels": {f"ai{pin - 1}_(V)": pin for pin in recorded_pins},
     }
     validate_recording_metadata(metadata)
     return metadata

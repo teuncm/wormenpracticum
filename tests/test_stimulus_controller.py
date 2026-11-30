@@ -5,12 +5,13 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
-from PySide6.QtCore import QPointF, Qt
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from app.app_model import AppModel
 from app.feature.stimulus.pulse import Pulse
+from app.feature.stimulus.pulse_tab_view import PulseTabView
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_controller import StimulusController
 from app.feature.stimulus.stimulus_view import StimulusView
@@ -63,9 +64,9 @@ def test_added_pulses_follow_latest_end_with_two_millisecond_gap(monkeypatch):
             )
             controller.update_ui_from_model()
             tabs = view.ui.segmentTabWidget
-            assert tabs.widget(tabs.count() - 1).spinboxes[
-                "start_s"
-            ].value() == pytest.approx(expected_start)
+            editor = tabs.widget(tabs.count() - 1)
+            assert isinstance(editor, PulseTabView)
+            assert editor.spinboxes["start_s"].value() == pytest.approx(expected_start)
         assert errors == []
     finally:
         view.close()
@@ -83,13 +84,22 @@ def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
     controller = StimulusController(model, view)
 
     try:
+        tabs = view.ui.segmentTabWidget
+        editor = tabs.currentWidget()
+        assert isinstance(editor, PulseTabView)
+        for amplitude in (0.5, 0.75, 1.0):
+            editor.spinboxes["amp_v"].setValue(amplitude)
+            assert tabs.currentWidget() is editor
+        assert len(view.findChildren(PulseTabView)) == tabs.count()
+
         view.ui.highlight_selected_pulse_checkbox.setChecked(highlight)
         view.ui.add_pulse_button.click()
-        tabs = view.ui.segmentTabWidget
         while tabs.count():
             tabs.tabCloseRequested.emit(tabs.count() - 1)
+        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
         app.processEvents()
 
+        assert view.findChildren(PulseTabView) == []
         assert model.stim_config.stim.pulses == []
         assert model.get_y_bounds() == (0.0, 0.0)
         controller.update_plot()
@@ -99,7 +109,7 @@ def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
 
         view.ui.highlight_selected_pulse_checkbox.setChecked(not highlight)
         view.ui.nSpinBox.setValue(3)
-        view.ui.stepSlider.setValue(2)
+        view.stimulus_cards.select_step(2)
         app.processEvents()
         controller.update_plot()
 
@@ -136,13 +146,23 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         start_range = view.plotWidget.viewRange()[1]
         assert start_range[1] >= 0.8
         assert view.ui.stimulusPositionLabel.text() == "Stimulus 1 of 3"
+        cards = view.stimulus_cards
+        assert cards.model().rowCount() == 3
+        assert cards.currentIndex().row() == 0
 
-        view.ui.stepSlider.setValue(2)
+        cards.setCurrentIndex(cards.model().index(1, 0))
+        assert cards.current_step == 1
+        assert view.ui.stimulusPositionLabel.text() == "Stimulus 2 of 3"
+
+        view.stimulus_cards.select_step(2)
+        assert cards.currentIndex().row() == 2
         assert view.ui.stimulusPositionLabel.text() == "Stimulus 3 of 3"
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
 
         configure_steps(1)
-        assert view.ui.stepSlider.value() == view.ui.stepSlider.maximum() == 0
+        assert cards.current_step == 0
+        assert cards.model().rowCount() == 1
+        assert cards.currentIndex().row() == 0
         assert view.ui.stimulusPositionLabel.text() == "Stimulus 1 of 1"
         assert view.plotWidget.viewRange()[1][1] < start_range[1]
     finally:
@@ -174,14 +194,15 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
                 ],
             )
         )
-        view.ui.stepSlider.setValue(2)
+        view.stimulus_cards.select_step(2)
         assert view.start_handle.isVisible() and view.end_handle.isVisible()
         assert view.start_handle.pos().y() == pytest.approx(0.6)
         assert view.end_handle.pos().y() == pytest.approx(0.0)
         # A manual zoom must survive both the drag update and its release.
-        view.plotWidget.setYRange(-0.9, 0.9, padding=0)
+        view.preview_view_box.setYRange(-0.9, 0.9, padding=0)
         original_range = view.plotWidget.viewRange()
         tab = view.ui.segmentTabWidget.currentWidget()
+        assert isinstance(tab, PulseTabView)
 
         view.start_handle.moving = True
         view.start_handle.dragged.emit(QPointF(0.007, 0.8))
@@ -201,14 +222,10 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
             -0.1,
             0.001,
         )
-        assert (
-            view.ui.segmentTabWidget.currentWidget().spinboxes["dur_s"].value() == 0.006
-        )
+        assert tab.spinboxes["dur_s"].value() == 0.006
 
         # A later step can collapse even when the base duration is positive.
-        view.ui.segmentTabWidget.currentWidget().spinboxes["step_dur_s"].setValue(
-            -0.003
-        )
+        tab.spinboxes["step_dur_s"].setValue(-0.003)
         assert not view.start_handle.isVisible()
         assert view.end_handle.isVisible()
         assert view.end_handle.pos() == QPointF(0.007, 0.0)
@@ -216,7 +233,7 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
         assert model.stim_config.stim.pulses[0].dur_s == pytest.approx(0.008)
         assert view.start_handle.isVisible()
 
-        view.ui.segmentTabWidget.currentWidget().monophasic_checkbox.setChecked(True)
+        tab.monophasic_checkbox.setChecked(True)
         assert view.end_handle.isVisible()
         assert view.end_handle.pos().y() == 0.0
         assert view.start_handle.pos().y() < 0.0
@@ -244,12 +261,14 @@ def test_toggling_monophasic_redraws_the_pulse_without_refitting_the_plot():
     )
 
     try:
-        view.plotWidget.setXRange(0.002, 0.009, padding=0)
-        view.plotWidget.setYRange(-0.3, 0.3, padding=0)
+        view.preview_view_box.setXRange(0.002, 0.009, padding=0)
+        view.preview_view_box.setYRange(-0.3, 0.3, padding=0)
         original_range = view.plotWidget.viewRange()
 
+        tab = view.ui.segmentTabWidget.currentWidget()
+        assert isinstance(tab, PulseTabView)
         for monophasic, expected_peak in ((True, 0.0), (False, 0.8)):
-            view.ui.segmentTabWidget.currentWidget().monophasic_checkbox.click()
+            tab.monophasic_checkbox.click()
             assert model.stim_config.stim.pulses[0].is_monophasic == monophasic
             waveform = view.plotWidget.listDataItems()[0]
             assert np.max(waveform.yData) == pytest.approx(expected_peak)

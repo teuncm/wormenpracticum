@@ -20,11 +20,10 @@ def configure_windows_app_user_model_id() -> None:
         return
 
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            APP_USER_MODEL_ID
-        )
-    except Exception:
-        pass
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+    except Exception:  # noqa: BLE001
+        # Taskbar grouping is optional, so shell errors should not block startup.
+        return
 
 
 def create_app_settings() -> QSettings:

@@ -50,12 +50,16 @@ class StimulusController:
         )
         if not dragging:
             self.update_ui_from_model()
-        self.update_plot()
 
         bounds = self._get_preview_bounds()
+        self.stimulus_view.stimulus_cards.set_sequence(
+            self.app_model.stim_generator, bounds[1][1]
+        )
+        self.update_plot()
+
         if not dragging and bounds != self._preview_bounds:
             x_range, y_range = bounds
-            self.stimulus_view.plotWidget.setRange(xRange=x_range, yRange=y_range)
+            self.stimulus_view.preview_view_box.setRange(xRange=x_range, yRange=y_range)
         self._preview_bounds = bounds
 
     def _get_preview_bounds(self):
@@ -70,7 +74,7 @@ class StimulusController:
         tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
         if not isinstance(tab, PulseTabView):
             return
-        step = self.stimulus_view.ui.stepSlider.value()
+        step = self.stimulus_view.stimulus_cards.current_step
         spins = tab.spinboxes
         limit = self.app_model.stim_generator.config.limit_v
         height = max(-limit, min(position.y(), limit))
@@ -88,7 +92,7 @@ class StimulusController:
         tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
         if not isinstance(tab, PulseTabView):
             return
-        step = self.stimulus_view.ui.stepSlider.value()
+        step = self.stimulus_view.stimulus_cards.current_step
         spins = tab.spinboxes
         # Convert the dragged endpoint at this step back to the base duration.
         start_s = spins["start_s"].value() + step * spins["step_start_s"].value()
@@ -136,18 +140,15 @@ class StimulusController:
         tab_widget = self.stimulus_view.ui.segmentTabWidget
         prev_index = tab_widget.currentIndex()
 
-        # Clamp the selected step before drawing against the new sequence.
-        with Blocker(self.stimulus_view, self.stimulus_view.ui.stepSlider):
-            self.stimulus_view.update_step_slider(stim_config.n_steps)
+        with Blocker(self.stimulus_view, tab_widget):
             self.stimulus_view.ui.durSpinBox.setValue(stim_config.stim.dur_s)
             self.stimulus_view.ui.nSpinBox.setValue(stim_config.n_steps)
 
-            # Remove all tabs first
-            while tab_widget.count() > 0:
-                tab_widget.removeTab(0)
-
-            # Generate as many tabs as needed
-            while tab_widget.count() < len(stim_config.stim.pulses):
+            # Reuse pulse editors during ordinary edits to preserve focus and widget lifetime.
+            pulse_count = len(stim_config.stim.pulses)
+            while tab_widget.count() > pulse_count:
+                self.stimulus_view.remove_pulse_tab(tab_widget.count() - 1)
+            while tab_widget.count() < pulse_count:
                 self.stimulus_view.add_segment_tab()
 
             for i, pulse in enumerate(stim_config.stim.pulses):
@@ -181,7 +182,7 @@ class StimulusController:
         target_dur = self.app_model.stim_generator.config.stim.dur_s
         train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
 
-        cur_step = self.stimulus_view.ui.stepSlider.value()
+        cur_step = self.stimulus_view.stimulus_cards.current_step
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
         self.stimulus_view.update_train_plot((t, y), color="k", width=1)
         stimulus = self.app_model.stim_generator.stims[cur_step]

@@ -18,13 +18,9 @@ from app.shared.constants import (
 
 
 class AppModel(QObject):
-    """AppModel contains all persistent app data and logic, acting as a single source of truth.
-    It emits signals when data changes, allowing views to react and update accordingly."""
+    """Own the experiment configuration, recording, and derived data."""
 
-    #
-    # Source state/data
-    #
-
+    # Current design and recorded state.
     stim_config: StimulusConfig
     protocol_config: ProtocolConfig
     filter_config: FilterConfig
@@ -32,26 +28,15 @@ class AppModel(QObject):
     experiment_metadata: dict
     raw_data_df: pd.DataFrame | None
 
-    #
-    # Derived state/data
-    #
-
-    # The stimulus generator instance, created based on the current stimulus config
+    # Derived waveform and filtered samples used by the views.
     stim_generator: StimulusGenerator
-    # Filtered experiment data as DataFrame, cached after applying filters to raw data
-    # If no filters have been applied, values are the same as raw_data_df
+    # The filtered frame initially points to the raw recording until a filter is applied.
     filtered_data_df: pd.DataFrame | None
 
-    #
-    # Signals
-    #
-
-    # Emit when any of the configs changed. The changes will be reflected in the view.
     stim_config_changed = Signal()
     protocol_config_changed = Signal()
     filter_config_changed = Signal()
 
-    # Emit when experiment data changed
     experiment_data_changed = Signal()
 
     def __init__(self):
@@ -60,44 +45,49 @@ class AppModel(QObject):
         self.stim_config = DEFAULT_STIMULUS_CONFIG
         self.protocol_config = DEFAULT_PROTOCOL_CONFIG
         self.filter_config = DEFAULT_FILTER_CONFIG
+
         self.experiment_config = {}
         self.experiment_metadata = {}
         self.raw_data_df = None
+        # A filter refresh keeps the recording revision so analysis tabs can retain their view.
+        self.recording_revision = 0
+
         self.stim_generator = StimulusGenerator(self.stim_config)
         self.filtered_data_df = None
 
     def export_state(self):
-        """Export the entire state of the application as a dictionary."""
+        """Export editable experiment settings for saving or resetting."""
         return {
             "stim_config": self.stim_config.to_dict(),
             "protocol_config": dataclasses.asdict(self.protocol_config),
             "filter_config": dataclasses.asdict(self.filter_config),
-            # "experiment_config": self.experiment_config,
-            # "experiment_metadata": self.experiment_metadata,
         }
 
     def import_state(self, state: dict):
-        """Import source state information of the application from a dictionary, updating derived state
-        information where needed."""
+        """Restore settings from a saved state and notify the affected views."""
         if "stim_config" in state:
-            # Create Pulse objects from the list of dictionaries in the state
-            pulseObjects = [
+            pulse_objects = [
                 Pulse(**pulse_dict) for pulse_dict in state["stim_config"]["pulses"]
             ]
 
-            state["stim_config"] |= {"pulses": pulseObjects}
+            state["stim_config"] |= {"pulses": pulse_objects}
 
             self.update_stim_config(StimulusConfig(**state["stim_config"]))
+
         if "protocol_config" in state:
             self.protocol_config = ProtocolConfig(**state["protocol_config"])
             self.protocol_config_changed.emit()
+
         if "filter_config" in state:
             self.filter_config = FilterConfig(**state["filter_config"])
             self.filter_config_changed.emit()
+
         if "experiment_config" in state:
             self.experiment_config = state["experiment_config"]
         if "experiment_metadata" in state:
             self.experiment_metadata = state["experiment_metadata"]
+        if "experiment_config" in state or "experiment_metadata" in state:
+            self.recording_revision += 1
 
     def clear_experiment_data(self):
         """Clear the loaded recording and its metadata, then refresh analysis views."""
@@ -105,6 +95,7 @@ class AppModel(QObject):
         self.filtered_data_df = None
         self.experiment_config = {}
         self.experiment_metadata = {}
+        self.recording_revision += 1
         self.experiment_data_changed.emit()
 
     def update_raw_data(self, df: pd.DataFrame):
@@ -114,6 +105,7 @@ class AppModel(QObject):
 
         self.raw_data_df = df
         self.filtered_data_df = df
+        self.recording_revision += 1
         self.experiment_data_changed.emit()
 
     def update_recording(self, df: pd.DataFrame, metadata: dict, config: dict):
@@ -122,6 +114,7 @@ class AppModel(QObject):
         self.experiment_config = copy.deepcopy(config)
         self.raw_data_df = df
         self.filtered_data_df = df
+        self.recording_revision += 1
         self.experiment_data_changed.emit()
 
     def update_filtered_data(self, df: pd.DataFrame):
@@ -141,6 +134,7 @@ class AppModel(QObject):
         """Refresh recorded settings and analysis without replacing any samples."""
         self.experiment_metadata = copy.deepcopy(metadata)
         self.experiment_config = copy.deepcopy(config)
+        self.recording_revision += 1
         self.experiment_data_changed.emit()
 
     def update_stim_config(self, stim_config: StimulusConfig):

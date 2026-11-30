@@ -53,7 +53,6 @@ class Pulse(sgn.Signal):
 
     def n_samples(self, sr_hz: float) -> int:
         """Number of samples in the pulse."""
-        # Early exit
         if self.dur_s <= 0:
             return 0
 
@@ -69,17 +68,15 @@ class Pulse(sgn.Signal):
     def sample(self, sr_hz: float) -> np.ndarray:
         """Sample the pulse."""
         n_samples = self.n_samples(sr_hz)
-
         samples = np.zeros(n_samples)
 
-        # If pulse has no samples, exit early
         if n_samples == 0:
             return samples
 
         if self.is_monophasic:
             samples[:] = self.amp_v
         else:
-            # Allowed because n_samples is guaranteed to be even for biphasic pulses.
+            # Both phases have the same number of samples.
             split = n_samples // 2
             samples[:split] = self.amp_v
             samples[split:] = -self.amp_v

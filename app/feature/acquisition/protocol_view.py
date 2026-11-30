@@ -1,3 +1,4 @@
+from functools import partial
 from typing import ClassVar
 
 import pyqtgraph as pg
@@ -15,10 +16,20 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, ProtocolConfig
-from app.feature.acquisition.protocol_mapping import encode_stim_channel_pair
+from app.feature.acquisition.protocol_config import (
+    SAMPLE_RATE_DIVIDERS,
+    STIMULATION_PAIR_REQUIRED,
+    PinRole,
+    ProtocolConfig,
+)
+from app.feature.acquisition.protocol_mapping import (
+    LOGICAL_CHANNEL_COUNT,
+    encode_stim_channel_pair,
+)
 from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
+from app.feature.stimulus.stimulus_cards import StimulusDeck
 from app.shared.constants import (
+    DEFAULT_PROTOCOL_CONFIG,
     PLOT_PIN_SELECTED_PEN_WIDTH,
     PLOT_PIN_UNSELECTED_PEN_WIDTH,
 )
@@ -30,11 +41,10 @@ class PinStateButton(QPushButton):
     stateChanged = Signal(int)
     hoverChanged = Signal()
 
-    DEFAULT_STATE = 0
-    GREEN_STATE = 1
-    RED_STATE = 2
-    BLUE_STATE = 3
-    NUM_STATES = 4
+    DEFAULT_STATE = PinRole.OFF
+    GREEN_STATE = PinRole.RECORD
+    RED_STATE = PinRole.POSITIVE
+    BLUE_STATE = PinRole.NEGATIVE
 
     STATE_APPEARANCE: ClassVar[dict[int, tuple[str, str, str]]] = {
         RED_STATE: ("Stim +", "#c92a2a", "+"),
@@ -93,7 +103,7 @@ class PinStateButton(QPushButton):
         return self._pin_state
 
     def set_pin_state(self, state: int):
-        state %= self.NUM_STATES
+        state = PinRole(state % len(PinRole))
         if state == self._pin_state:
             return
 
@@ -118,7 +128,9 @@ class PinStateButton(QPushButton):
 
 class ProtocolView(QWidget):
     run_requested = Signal()
-    protocolChanged = Signal()
+    pin_role_requested = Signal(int, int)
+    record_all_requested = Signal(bool)
+    sample_rate_changed = Signal()
 
     def __init__(self):
         super().__init__()
@@ -129,9 +141,6 @@ class ProtocolView(QWidget):
         setup_ui_custom(self)
 
         self.set_nidaq_status(NI_DAQ_UNAVAILABLE_STATUS)
-        self._positive_channel = 0
-        self._negative_channel = 1
-        self._max_sample_rate_hz = 0.0
 
         for divider in SAMPLE_RATE_DIVIDERS:
             self.ui.sampleRateDividerComboBox.addItem(str(divider), divider)
@@ -141,14 +150,14 @@ class ProtocolView(QWidget):
             self._on_sample_rate_divider_changed
         )
         self.setup_widgets()
-        self.plot_pins()
+        self.update_from_config(DEFAULT_PROTOCOL_CONFIG)
 
     def setup_widgets(self):
         """Set up the main plot and controls."""
         frame, plot = create_plot_widget(x_label="Pin number (type below)")
         plot.hideAxis("left")
         plot.showGrid(x=False, y=False)
-        pin_numbers = range(1, 17)
+        pin_numbers = range(1, LOGICAL_CHANNEL_COUNT + 1)
         pin_axis = plot.getAxis("bottom")
         pin_axis.setStyle(tickLength=0)
 
@@ -156,7 +165,9 @@ class ProtocolView(QWidget):
         self.ui.rightLayout.addLayout(self._create_pin_legend())
         self.plotWidget = plot
         # Pin positions never change; selection should only change their styling.
-        plot.setRange(xRange=(0.5, 16.5), yRange=(0, 1.05), padding=0)
+        plot.getViewBox().setRange(
+            xRange=(0.5, LOGICAL_CHANNEL_COUNT + 0.5), yRange=(0, 1.05), padding=0
+        )
         self._pin_bars = [plot.plot([pin, pin], [0, 1]) for pin in pin_numbers]
 
         self._pin_outline = QGraphicsPathItem()
@@ -195,8 +206,7 @@ class ProtocolView(QWidget):
             btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
             row, col = divmod(index, columns)
             pins_layout.addWidget(btn, row, col)
-            btn.stateChanged.connect(lambda _state: self.plot_pins())
-            btn.stateChanged.connect(lambda _state: self.protocolChanged.emit())
+            btn.stateChanged.connect(partial(self.pin_role_requested.emit, pin))
             btn.hoverChanged.connect(self.plot_pins)
             self.pinButtons.append(btn)
 
@@ -206,26 +216,8 @@ class ProtocolView(QWidget):
         select_all_btn.setObjectName("selectAllPinsButton")
         deselect_all_btn.setObjectName("deselectAllPinsButton")
 
-        def select_all():
-            """Select unused pins while preserving the current pin assignments."""
-            with Blocker(*self.pinButtons):
-                for button in self.pinButtons:
-                    if not button.isChecked():
-                        button.setChecked(True)
-            self.plot_pins()
-            self.protocolChanged.emit()
-
-        def deselect_all():
-            """Turn off green pins while preserving input/output assignments."""
-            with Blocker(*self.pinButtons):
-                for button in self.pinButtons:
-                    if button.pin_state == PinStateButton.GREEN_STATE:
-                        button.setChecked(False)
-            self.plot_pins()
-            self.protocolChanged.emit()
-
-        select_all_btn.clicked.connect(select_all)
-        deselect_all_btn.clicked.connect(deselect_all)
+        select_all_btn.clicked.connect(lambda: self.record_all_requested.emit(True))
+        deselect_all_btn.clicked.connect(lambda: self.record_all_requested.emit(False))
 
         # Keep the action buttons out of the pin grid so they do not widen columns.
         pin_actions_layout = QHBoxLayout()
@@ -244,6 +236,10 @@ class ProtocolView(QWidget):
             self.ui.leftLayout.addWidget(pins_container)
         else:
             self.ui.leftLayout.insertWidget(title_index + 1, pins_container)
+
+        self.stimulus_deck = StimulusDeck()
+        status_index = self.ui.leftLayout.indexOf(self.ui.nidaqStatusLabel)
+        self.ui.leftLayout.insertWidget(status_index, self.stimulus_deck)
 
     def _create_pin_legend(self) -> QHBoxLayout:
         """Pair each pin role with the same color used in the plot."""
@@ -265,56 +261,49 @@ class ProtocolView(QWidget):
 
     def update_from_config(self, protocol_config: ProtocolConfig):
         """Update protocol controls from a config object."""
+        self._protocol_config = protocol_config
         with Blocker(
             self.ui.sampleRateDividerComboBox,
             *self.pinButtons,
         ):
-            self._positive_channel = protocol_config.positive_channel
-            self._negative_channel = protocol_config.negative_channel
             combo = self.ui.sampleRateDividerComboBox
             combo.setCurrentIndex(combo.findData(protocol_config.sample_rate_divider))
-            selected_pins = set(protocol_config.selected_pins)
             for index, button in enumerate(self.pinButtons, start=1):
-                # Stimulation channels are zero-based; pin labels are one-based.
-                if index == protocol_config.positive_channel + 1:
-                    button.set_pin_state(PinStateButton.RED_STATE)
-                elif index == protocol_config.negative_channel + 1:
-                    button.set_pin_state(PinStateButton.BLUE_STATE)
-                else:
-                    button.setChecked(index in selected_pins)
+                button.set_pin_state(protocol_config.pin_role(index))
+
         self._update_sample_rate_labels()
+        recording_error = protocol_config.recording_error
+        self.ui.pushButton.setEnabled(recording_error is None)
+        self.ui.pushButton.setToolTip(recording_error or "")
+        self.ui.pushButton.setAccessibleDescription(recording_error or "")
         self.plot_pins()
 
     def to_config(self) -> ProtocolConfig:
-        """Read the protocol controls into a config object."""
-        return ProtocolConfig(
-            positive_channel=self._positive_channel,
-            negative_channel=self._negative_channel,
-            selected_pins=[
-                index
-                for index, button in enumerate(self.pinButtons, start=1)
-                if button.pin_state == PinStateButton.GREEN_STATE
-            ],
-            sample_rate_divider=self.ui.sampleRateDividerComboBox.currentData(),
-        )
+        """Return the configuration currently displayed by the controls."""
+        return self._protocol_config
 
-    def set_max_sample_rate(self, sample_rate_hz: float):
-        """Update the maximum rate and the displayed rate after division."""
-        self._max_sample_rate_hz = sample_rate_hz
-        self._update_sample_rate_labels()
+    @property
+    def sample_rate_divider(self) -> int:
+        return self.ui.sampleRateDividerComboBox.currentData()
+
+    @property
+    def actual_sample_rate_hz(self) -> float | None:
+        return self._protocol_config.sample_rate_hz
 
     def _update_sample_rate_labels(self):
         """Display both sample rates in Hz using the selected divider."""
-        divider = self.ui.sampleRateDividerComboBox.currentData()
-        self.ui.maxSampleRateLabel.setText(f"{self._max_sample_rate_hz:g} Hz")
+        maximum = self._protocol_config.max_sample_rate_hz
+        actual = self.actual_sample_rate_hz
+        self.ui.maxSampleRateLabel.setText(
+            f"{maximum:g} Hz" if maximum is not None else "—"
+        )
         self.ui.actualSampleRateLabel.setText(
-            f"{self._max_sample_rate_hz / divider:g} Hz"
+            f"{actual:g} Hz" if actual is not None else "—"
         )
 
     def _on_sample_rate_divider_changed(self, *_):
-        """Refresh the displayed rate and publish the protocol change."""
-        self._update_sample_rate_labels()
-        self.protocolChanged.emit()
+        """Publish the edit so the model can refresh the rates and preview together."""
+        self.sample_rate_changed.emit()
 
     def plot_pins(self):
         """Match each bar to its button and emphasize the hovered pin."""
@@ -352,14 +341,17 @@ class ProtocolView(QWidget):
                 self._pin_outline.show()
 
     def request_run(self):
-        self.run_requested.emit()
+        if self._protocol_config.recording_error is None:
+            self.run_requested.emit()
 
-    def get_selected_stim_channels(self):
-        return self._positive_channel + 1, self._negative_channel + 1
+    def get_selected_stim_channels(self) -> tuple[int, int] | None:
+        return self._protocol_config.stimulation_pair
 
     def get_encoded_stim_port_values(self):
-        positive_channel, negative_channel = self.get_selected_stim_channels()
-        return encode_stim_channel_pair(positive_channel, negative_channel)
+        pair = self.get_selected_stim_channels()
+        if pair is None:
+            raise ValueError(STIMULATION_PAIR_REQUIRED)
+        return encode_stim_channel_pair(*pair)
 
     def set_nidaq_status(self, status: str):
         """Set the nidaq status label in the UI."""

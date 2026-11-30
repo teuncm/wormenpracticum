@@ -13,13 +13,13 @@ import numpy as np
 import pandas as pd
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, ProtocolConfig
-from app.feature.nidaq.nidaq_constants import NI_DAQ_BASE_SAMPLE_RATE_HZ
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.signal import get_time_frame_s, quantize_time_point
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared import data_io
 from app.shared.constants import DEFAULT_LIMIT_V
 from app.shared.recording_metadata import build_recording_metadata
+from tools.worm_recording_gen import EXAMPLE_SAMPLE_RATE_HZ
 
 
 def gen_propagation_recording(
@@ -52,7 +52,7 @@ def gen_propagation_recording(
     if sample_rate_divider not in SAMPLE_RATE_DIVIDERS:
         raise ValueError("sample_rate_divider must be a supported power of two")
 
-    rate = NI_DAQ_BASE_SAMPLE_RATE_HZ / sample_rate_divider
+    rate = EXAMPLE_SAMPLE_RATE_HZ / sample_rate_divider
     size = quantize_time_point(duration_s, rate)
     start = quantize_time_point(start_s, rate)
     width = quantize_time_point(peak_width_s, rate)

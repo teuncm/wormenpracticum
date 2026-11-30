@@ -29,15 +29,11 @@ from app.shared.constants import (
 
 def set_global_plot_config() -> None:
     """Configure the plot style globally."""
-    pg.setConfigOptions(background="w", foreground="k", antialias=True)
-
-    # Silently attempt to enable OpenGL for faster rendering.
-    try:
-        pg.setConfigOptions(useOpenGL=True)
-        print("OpenGL enabled for rendering")
-    except Exception:
-        pg.setConfigOptions(useOpenGL=False)
-        print("Falling back to CPU rendering")
+    # Headless Qt platforms can paint plots without creating an OpenGL context.
+    use_opengl = QApplication.platformName() not in {"minimal", "offscreen"}
+    pg.setConfigOptions(
+        background="w", foreground="k", antialias=True, useOpenGL=use_opengl
+    )
 
 
 def create_plot_widget(
@@ -58,6 +54,7 @@ def create_plot_widget(
     layout.setContentsMargins(0, 0, 0, 0)
 
     plot = pg.PlotWidget(viewBox=view_box)
+
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)
     plot.setClipToView(True)
@@ -74,6 +71,22 @@ def create_plot_widget(
     layout.addWidget(plot)
 
     return frame, plot
+
+
+def active_plot_item(plot: pg.PlotWidget) -> pg.PlotItem:
+    """Return the plot item while its widget is open."""
+    item = plot.getPlotItem()
+    if item is None:
+        raise RuntimeError("The plot widget is closed.")
+    return item
+
+
+def plot_scene(plot: pg.PlotWidget) -> pg.GraphicsScene:
+    """Return the pyqtgraph scene that provides the plot mouse signals."""
+    scene = plot.scene()
+    if not isinstance(scene, pg.GraphicsScene):
+        raise TypeError("The plot widget has no pyqtgraph scene.")
+    return scene
 
 
 def multichannel_plot(plot: pg.PlotWidget, data: pd.DataFrame) -> None:

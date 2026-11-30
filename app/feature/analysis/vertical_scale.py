@@ -84,7 +84,7 @@ def apply_vertical_range(
     """Set a centered total y span and keep future data from rescaling it."""
     visible_count = max(1, int(count))
     plot_widget.enableAutoRange(axis=pg.ViewBox.YAxis, enable=False)
-    plot_widget.setYRange(
+    plot_widget.getViewBox().setYRange(
         -amplitude / (2 * visible_count),
         amplitude * (1 - 1 / (2 * visible_count)),
         padding=0,
