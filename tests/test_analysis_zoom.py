@@ -121,6 +121,14 @@ def test_io_and_speed_plot_navigation_is_horizontal_and_bounded(window_type):
             assert zoomed_x[1] - zoomed_x[0] < span
             assert y_range == pytest.approx(original_y)
 
+            QTest.mousePress(viewport, Qt.MouseButton.RightButton, pos=center)
+            QTest.mouseMove(viewport, center + QPoint(40, 20))
+            QTest.mouseRelease(
+                viewport, Qt.MouseButton.RightButton, pos=center + QPoint(40, 20)
+            )
+            assert plot.viewRange()[0] == pytest.approx(zoomed_x)
+            assert plot.viewRange()[1] == pytest.approx(original_y)
+
             QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=center)
             QTest.mouseMove(viewport, center + QPoint(40, 20))
             QTest.mouseRelease(

@@ -45,7 +45,12 @@ class HorizontalViewBox(pg.ViewBox):
         self.setMouseEnabled(x=False, y=False)
 
     def mouseDragEvent(self, ev, axis=None):
-        if self._full_x_range is None or axis == self.YAxis:
+        # Reserve the right mouse button for the plot's save menu.
+        if (
+            ev.button() == Qt.MouseButton.RightButton
+            or self._full_x_range is None
+            or axis == self.YAxis
+        ):
             ev.ignore()
             return
         super().mouseDragEvent(ev, axis)

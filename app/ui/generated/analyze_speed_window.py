@@ -133,7 +133,7 @@ class Ui_AnalyzeSpeedWindow(object):
         self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection end (ms within stimulus)", None))
         self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"To end", None))
 #if QT_CONFIG(tooltip)
-        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Optional inclusive upper time bound. Right click the plot to set it.", None))
+        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Load a recording with stimulus metadata.", None))

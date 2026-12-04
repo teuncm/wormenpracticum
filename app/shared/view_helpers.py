@@ -27,6 +27,7 @@ from app.shared.constants import (
     VIEW_SPACING_DEFAULT,
 )
 from app.shared.plot_axis import PlotAxis
+from app.shared.plot_export import install_plot_save_menu
 from app.shared.plot_theme import ThemedPlotWidget
 
 
@@ -66,6 +67,7 @@ def create_plot_widget(
         if orientation not in axes:
             axes[orientation] = PlotAxis(orientation)
     plot = ThemedPlotWidget(viewBox=view_box, axisItems=axes)
+    install_plot_save_menu(plot)
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)

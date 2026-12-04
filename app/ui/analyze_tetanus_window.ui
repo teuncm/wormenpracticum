@@ -48,7 +48,7 @@
        <item>
         <widget class="QLineEdit" name="detectionEndLineEdit">
          <property name="placeholderText"><string>To end</string></property>
-         <property name="toolTip"><string>Optional inclusive upper time bound. Right click the plot to set it.</string></property>
+         <property name="toolTip"><string>Optional inclusive upper time bound. Shift-click the plot to set it.</string></property>
         </widget>
        </item>
       </layout>

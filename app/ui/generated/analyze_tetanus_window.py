@@ -110,7 +110,7 @@ class Ui_AnalyzeTetanusWindow(object):
         self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection end (ms within stimulus)", None))
         self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeTetanusWindow", u"To end", None))
 #if QT_CONFIG(tooltip)
-        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive upper time bound. Right click the plot to set it.", None))
+        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Load a recording to compare responses across all pins.", None))

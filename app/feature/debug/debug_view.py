@@ -1,10 +1,12 @@
 import json
 from dataclasses import asdict
 from datetime import datetime
+from functools import cache
 
 from PySide6.QtCore import QRegularExpression, Qt
 from PySide6.QtGui import (
     QColor,
+    QFont,
     QFontDatabase,
     QTextCharFormat,
     QTextCursor,
@@ -21,8 +23,21 @@ from PySide6.QtWidgets import (
 
 from app.app_model import AppModel
 from app.feature.debug.debug_text import DebugTextEdit
+from app.shared.resource_path import resource_path
 from app.shared.view_helpers import setup_ui_custom
 from app.ui.generated.debug_window import Ui_DebugWindow
+
+
+@cache
+def _debug_font_family() -> str:
+    """Register the bundled font once for the lifetime of the app."""
+    font_id = QFontDatabase.addApplicationFont(resource_path("app/ui/fonts/CascadiaMono.ttf"))
+    if font_id >= 0:
+        families = QFontDatabase.applicationFontFamilies(font_id)
+        if families:
+            return families[0]
+
+    return QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family()
 
 
 class DebugView(QWidget):
@@ -94,11 +109,12 @@ class DebugView(QWidget):
 
         self.debugTextEdit = DebugTextEdit()
         self.debugTextEdit.setPlaceholderText("Click Refresh to load the app state.")
-        debug_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
-        if debug_font.pointSize() > 0:
-            debug_font.setPointSize(debug_font.pointSize() + 1)
-        self.debugTextEdit.setFont(debug_font)
+        self.set_snapshot_font_size(self.font().pointSize())
         self.ui.verticalLayout.addWidget(self.debugTextEdit)
+
+    def set_snapshot_font_size(self, point_size: int) -> None:
+        """Set the font size for the snapshot and its line numbers."""
+        self.debugTextEdit.setFont(QFont(_debug_font_family(), point_size))
 
     def refresh(self):
         """Capture and timestamp the app state when the user clicks Refresh."""

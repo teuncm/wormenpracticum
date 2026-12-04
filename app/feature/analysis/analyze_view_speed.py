@@ -123,8 +123,6 @@ class AnalyzeSpeedView(QWidget):
         )
         for axis in ("bottom", "left"):
             self.timing_plot.getAxis(axis).enableAutoSIPrefix(False)
-        self.timing_plot.getViewBox().setMenuEnabled(False)
-        self.timing_plot.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.timing_points = pg.ScatterPlotItem(
             symbol="d",
             size=9,

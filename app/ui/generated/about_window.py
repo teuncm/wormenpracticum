@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'about_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.2
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -22,8 +22,9 @@ class Ui_AboutWindow(object):
     def setupUi(self, AboutWindow):
         if not AboutWindow.objectName():
             AboutWindow.setObjectName(u"AboutWindow")
-        AboutWindow.resize(600, 350)
+        AboutWindow.resize(780, 540)
         self.verticalLayout = QVBoxLayout(AboutWindow)
+        self.verticalLayout.setSpacing(8)
         self.verticalLayout.setObjectName(u"verticalLayout")
         self.title_about = QLabel(AboutWindow)
         self.title_about.setObjectName(u"title_about")
@@ -43,6 +44,7 @@ class Ui_AboutWindow(object):
 
         self.verticalLayout.addWidget(self.projectLinksLabel)
 
+        self.verticalLayout.setStretch(1, 1)
 
         self.retranslateUi(AboutWindow)
 
@@ -52,9 +54,25 @@ class Ui_AboutWindow(object):
     def retranslateUi(self, AboutWindow):
         AboutWindow.setWindowTitle(QCoreApplication.translate("AboutWindow", u"About", None))
         self.title_about.setText(QCoreApplication.translate("AboutWindow", u"About Wormenpracticum", None))
-        self.aboutTextEdit.setPlainText(QCoreApplication.translate("AboutWindow", u"This app was made by x y z.\n"
+        self.aboutTextEdit.setPlainText(QCoreApplication.translate("AboutWindow", u"University of Amsterdam \u00b7 Psychobiology practicum\n"
+"Stimulus design, recording, and analysis\n"
 "\n"
-"The low-pass filter uses a fourth-order Butterworth algorithm, applied forwards and backwards using SciPy's sosfiltfilt for zero-phase filtering.", None))
+"Credits\n"
+"Developed by Teun Mathijssen\n"
+"In collaboration with Julia Dawitz, Fedor Musil, and Abdelilah Ahbari\n"
+"\n"
+"Hardware\n"
+"\u2022 UvA 16-pin stimulation and recording interface\n"
+"\u2022 NI multifunction data acquisition device with NI-DAQmx\n"
+"\u2022 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2\n"
+"\n"
+"Filter types (SciPy)\n"
+"\u2022 Butterworth low-pass \u2014 fourth-order design, cutoff in Hz, zero-phase filtering\n"
+"\u2022 Gaussian smoothing \u2014 centred kernel, standard deviation in ms\n"
+"\u2022 50 Hz notch \u2014 optional power-line suppression, zero-phase filtering\n"
+"\u2022 DC offset removal \u2014 optional mean subtraction per channel\n"
+"\n"
+"Choose one smoothing method at a time. Filters always start from the original recording.", None))
         self.projectLinksLabel.setText(QCoreApplication.translate("AboutWindow", u"<a href=\"https://github.com/teuncm/wormenpracticum/issues\">Report a bug</a> \u00b7 <a href=\"https://github.com/teuncm/wormenpracticum\">GitHub project</a>", None))
     # retranslateUi
 

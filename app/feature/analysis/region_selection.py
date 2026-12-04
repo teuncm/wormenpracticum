@@ -168,14 +168,14 @@ class DetectionRegionEditor(QObject):
         local_time_at: Callable[[float], float | None],
     ) -> None:
         """Set a bound from a plot click when the view maps it to a visible stimulus."""
-        side = {
-            Qt.MouseButton.LeftButton: "start",
-            Qt.MouseButton.RightButton: "end",
-        }.get(event.button())
-        position = event.scenePos()
-        if side is None or not view_box.sceneBoundingRect().contains(position):
+        if event.button() != Qt.MouseButton.LeftButton:
             return
 
+        position = event.scenePos()
+        if not view_box.sceneBoundingRect().contains(position):
+            return
+
+        side = "end" if event.modifiers() & Qt.KeyboardModifier.ShiftModifier else "start"
         # The full-recording and single-stimulus plots use different x coordinates.
         timestamp = float(view_box.mapSceneToView(position).x())
         local_time = local_time_at(timestamp)

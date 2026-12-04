@@ -4,6 +4,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pytest
+from PySide6.QtCore import QPointF, Qt
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit
 
 from app.app_controller import AppController
@@ -213,20 +214,19 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
     }
 
     class Click:
-        def __init__(self, view, button, x):
+        def __init__(self, view, button, x, modifiers=Qt.KeyboardModifier.NoModifier):
             self.view, self._button, self.x = view, button, x
+            self._modifiers = modifiers
 
         def button(self):
-
             return self._button
 
-        def scenePos(self):
-            from PySide6.QtCore import QPointF
+        def modifiers(self):
+            return self._modifiers
 
+        def scenePos(self):
             box = self.view.plot_widget.getPlotItem().getViewBox()
             return box.mapViewToScene(QPointF(self.x, 0.0))
-
-    from PySide6.QtCore import Qt
 
     for view_type, timestamp in (
         (AnalyzeIOView, float(data["t_(s)"].iloc[size] + 0.006)),
@@ -245,6 +245,15 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
             assert float(view.ui.detectionStartLineEdit.text()) == pytest.approx(6.0)
             assert view._detection_region_ms[0] == pytest.approx(6.0)
             assert view._local_stimulus_time(timestamp) == pytest.approx(0.006)
+
+            view._set_region_from_click(Click(view, Qt.MouseButton.RightButton, timestamp))
+            assert view._detection_region_ms[1] is None
+
+            end_click = Click(
+                view, Qt.MouseButton.LeftButton, timestamp + 0.001, Qt.KeyboardModifier.ShiftModifier
+            )
+            view._set_region_from_click(end_click)
+            assert view._detection_region_ms[1] == pytest.approx(7.0)
         finally:
             view.close()
             view.deleteLater()

@@ -8,8 +8,11 @@ from PySide6.QtGui import QFontMetrics
 class PlotAxis(pg.AxisItem):
     """Keep the plot area fixed while placing the title close to its ticks."""
 
-    def __init__(self, orientation: str, *, tick_rows: int = 1) -> None:
+    def __init__(
+        self, orientation: str, *, tick_rows: int = 1, show_axis_line: bool = True
+    ) -> None:
         self._tick_rows = tick_rows
+        self._show_axis_line = show_axis_line
         super().__init__(orientation)
         self.setStyle(autoExpandTextSpace=False, tickTextOffset=3)
         if orientation == "left" and self.label is not None:
@@ -31,6 +34,10 @@ class PlotAxis(pg.AxisItem):
         )
 
     def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):
+        if not self._show_axis_line:
+            _, start, end = axisSpec
+            axisSpec = (pg.mkPen(None), start, end)
+
         label = self.label
         if (
             self.orientation != "left"

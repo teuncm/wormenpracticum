@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 
 import pandas as pd
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import QObject, Signal
 from PySide6.QtWidgets import QWidget
 
 from app.feature.analysis.trace_clipping import TraceClipping
@@ -30,7 +30,6 @@ class AnalysisTracePanel(QObject):
         self.frame, self.plot, self.zoom = create_analysis_trace_plot(
             x_label=x_label, view_box=self.view_box
         )
-        self.plot.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         self.clipping = TraceClipping(owner, self.plot)
         self.stack = RecordingTraceStack(self.plot, self.clipping)
         self.offsets: list[float] = []

@@ -6,14 +6,17 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>600</width>
-    <height>350</height>
+    <width>780</width>
+    <height>540</height>
    </rect>
   </property>
   <property name="windowTitle">
    <string>About</string>
   </property>
-  <layout class="QVBoxLayout" name="verticalLayout">
+  <layout class="QVBoxLayout" name="verticalLayout" stretch="0,1,0">
+   <property name="spacing">
+    <number>8</number>
+   </property>
    <item>
     <widget class="QLabel" name="title_about">
      <property name="text">
@@ -27,9 +30,25 @@
       <bool>true</bool>
      </property>
      <property name="plainText">
-      <string>This app was made by x y z.
+      <string>University of Amsterdam · Psychobiology practicum
+Stimulus design, recording, and analysis
 
-The low-pass filter uses a fourth-order Butterworth algorithm, applied forwards and backwards using SciPy's sosfiltfilt for zero-phase filtering.</string>
+Credits
+Developed by Teun Mathijssen
+In collaboration with Julia Dawitz, Fedor Musil, and Abdelilah Ahbari
+
+Hardware
+• UvA 16-pin stimulation and recording interface
+• NI multifunction data acquisition device with NI-DAQmx
+• 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2
+
+Filter types (SciPy)
+• Butterworth low-pass — fourth-order design, cutoff in Hz, zero-phase filtering
+• Gaussian smoothing — centred kernel, standard deviation in ms
+• 50 Hz notch — optional power-line suppression, zero-phase filtering
+• DC offset removal — optional mean subtraction per channel
+
+Choose one smoothing method at a time. Filters always start from the original recording.</string>
      </property>
     </widget>
    </item>

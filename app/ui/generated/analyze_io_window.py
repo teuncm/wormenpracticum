@@ -123,7 +123,7 @@ class Ui_AnalyzeIOWindow(object):
         self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeIOWindow", u"Detection end (ms within stimulus)", None))
         self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeIOWindow", u"To end", None))
 #if QT_CONFIG(tooltip)
-        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeIOWindow", u"Optional inclusive upper time bound. Right click the plot to set it.", None))
+        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeIOWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.title_overview.setText(QCoreApplication.translate("AnalyzeIOWindow", u"Recorded stimuli", None))

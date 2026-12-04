@@ -28,8 +28,6 @@ class IOResponsePlot(QWidget):
         )
         self.plot_widget.getAxis("bottom").enableAutoSIPrefix(False)
         self.plot_widget.getAxis("left").enableAutoSIPrefix(False)
-        self.plot_widget.getViewBox().setMenuEnabled(False)
-        self.plot_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
 
         self.response_points = pg.ScatterPlotItem(
             size=9,

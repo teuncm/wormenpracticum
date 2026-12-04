@@ -1351,6 +1351,9 @@ def test_restore_preferences_updates_font_size_spinbox_and_app_font(monkeypatch)
     assert controller.preferences_view.font_size() == 13
     assert QApplication.font().pointSize() == 13
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 13
+    debug_font = controller.debug_view.debugTextEdit.fontInfo()
+    assert debug_font.family() == "Cascadia Mono"
+    assert debug_font.pointSize() == 13
     assert (
         controller.stimulus_view.ui.title_stimulus.font().pointSize()
         == 13 + TITLE_LABEL_POINT_SIZE_INCREASE
@@ -1373,6 +1376,7 @@ def test_preferences_font_size_spinbox_applies_and_persists_size(monkeypatch):
     assert controller.preferences_view.font_size() == 11
     assert QApplication.font().pointSize() == 11
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 11
+    assert controller.debug_view.debugTextEdit.font().pointSize() == 11
     assert (
         controller.protocol_view.ui.title_controls.font().pointSize()
         == 11 + TITLE_LABEL_POINT_SIZE_INCREASE
@@ -1385,6 +1389,7 @@ def test_preferences_font_size_spinbox_applies_and_persists_size(monkeypatch):
     assert controller.preferences_view.font_size() == 10
     assert QApplication.font().pointSize() == 10
     assert controller.app_view.ui.tabWidget.tabBar().font().pointSize() == 10
+    assert controller.debug_view.debugTextEdit.font().pointSize() == 10
     assert (
         controller.protocol_view.ui.title_controls.font().pointSize()
         == 10 + TITLE_LABEL_POINT_SIZE_INCREASE

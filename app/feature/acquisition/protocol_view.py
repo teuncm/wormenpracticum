@@ -162,13 +162,16 @@ class ProtocolView(QWidget):
         pin_axis = PlotAxis("bottom", tick_rows=2)
         # Leave space for the bottom of the hover outline above the pin numbers.
         pin_axis.setStyle(tickLength=0, tickTextOffset=9)
+
+        # Draw horizontal grid lines without a visible voltage axis or gutter.
+        grid_axis = PlotAxis("left", show_axis_line=False)
+        grid_axis.setStyle(showValues=False, tickLength=0)
+        grid_axis.setWidth(0)
         frame, plot = create_plot_widget(
             title="Pin assignments",
             x_label="Pin number (type below)",
-            axis_items={"bottom": pin_axis},
+            axis_items={"bottom": pin_axis, "left": grid_axis},
         )
-        plot.hideAxis("left")
-        plot.showGrid(x=False, y=False)
         # Smooth fractional-pixel edges on the Qt hover outline as well as the curves.
         plot.setAntialiasing(True)
         pin_numbers = range(1, LOGICAL_CHANNEL_COUNT + 1)

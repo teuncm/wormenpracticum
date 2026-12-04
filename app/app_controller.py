@@ -169,7 +169,7 @@ class AppController:
     def restore_preferences(self):
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
         self.preferences_view.set_font_size(point_size)
-        set_font_size(self.preferences_view.font_size())
+        self._apply_font_size(self.preferences_view.font_size())
         dark_plots = self._dark_plots_preference()
         self.preferences_view.set_dark_plots(dark_plots)
         set_plot_theme(dark_plots, root=self.app_view)
@@ -211,7 +211,11 @@ class AppController:
 
     def update_font_size_preference(self, point_size: int):
         self.settings.setValue("ui/font_size", point_size)
+        self._apply_font_size(point_size)
+
+    def _apply_font_size(self, point_size: int) -> None:
         set_font_size(point_size)
+        self.debug_view.set_snapshot_font_size(point_size)
 
     def connect_data_signals(self):
         """Connect menu actions, recording controls, and device status updates."""
