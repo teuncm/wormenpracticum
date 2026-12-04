@@ -11,10 +11,12 @@ from app.feature.stimulus.pulse_tab_view import PulseTabView
 from app.feature.stimulus.stimulus_cards import StimulusCards
 from app.shared.constants import (
     DEFAULT_DUR_S,
+    DEFAULT_LIMIT_V,
     DEFAULT_PULSE_GAP_S,
     DOUBLE_SPIN_STEP_S,
-    SEGMENT_VIEW_STIMULUS_HIGHLIGHT_DEFAULT,
 )
+from app.shared.plot_navigation import HorizontalViewBox
+from app.shared.plot_zoom_control import LogarithmicZoomControl
 from app.shared.view_helpers import (
     active_plot_item,
     create_guide_line,
@@ -38,8 +40,8 @@ class PulseTabBar(QTabBar):
         )
 
 
-class StimulusPreviewViewBox(pg.ViewBox):
-    """Allow vertical wheel zoom while reserving plot drags for pulse handles."""
+class StimulusPreviewViewBox(HorizontalViewBox):
+    """Navigate in time while keeping pulse selection and editing on the plot."""
 
     pulse_clicked = Signal(int)
 
@@ -74,24 +76,11 @@ class StimulusPreviewViewBox(pg.ViewBox):
         else:
             super().mouseClickEvent(ev)
 
-    def wheelEvent(self, ev, axis=None):
-        if axis == pg.ViewBox.XAxis or not self.mouseEnabled()[1]:
-            ev.ignore()
-            return
-
-        # Keep pyqtgraph's wheel sensitivity and anchor scaling to the zero line.
-        factor = 1.02 ** (ev.delta() * self.state["wheelScaleFactor"])
-        self.scaleBy(y=factor, center=(0, 0))
-        ev.accept()
-        self.sigRangeChangedManually.emit([False, True])
-
-    def mouseDragEvent(self, ev, axis=None):
-        ev.ignore()
-
 
 class PulseHandle(pg.TargetItem):
     """Report drag coordinates and let the preview place the handle after rounding."""
 
+    drag_started = Signal()
     dragged = Signal(QPointF)
 
     def __init__(self, cursor: Qt.CursorShape, **kwargs):
@@ -125,6 +114,7 @@ class PulseHandle(pg.TargetItem):
         event.accept()
         self.symbolOffset = self.pos() - self.mapToView(event.pos())
         self.moving = True
+        self.drag_started.emit()
 
     def mouseMoveEvent(self, event):
         if not self.moving:
@@ -140,9 +130,8 @@ class PulseHandle(pg.TargetItem):
 class StimulusView(QDialog):
     stimulusChanged = Signal()
     stepChanged = Signal()
-    stimulusHighlightChanged = Signal(bool)
-    voltageBoundaryChanged = Signal(bool)
     previewPulseClicked = Signal(int)
+    _preview_limit_v = DEFAULT_LIMIT_V * 1.05
 
     def __init__(self):
         super().__init__()
@@ -163,42 +152,38 @@ class StimulusView(QDialog):
         self.ui.nSpinBox.valueChanged.connect(self.stimulusChanged)
         self.stimulus_cards.step_selected.connect(self.stepChanged)
         self.ui.durSpinBox.valueChanged.connect(self.stimulusChanged)
-        self.ui.highlight_selected_pulse_checkbox.toggled.connect(
-            self.stimulusHighlightChanged.emit
-        )
-        self.ui.show_voltage_boundary_checkbox.toggled.connect(
-            self.voltageBoundaryChanged.emit
-        )
-
-        self.stimulusHighlightChanged.emit(
-            self.ui.highlight_selected_pulse_checkbox.isChecked()
-        )
 
     def setup_widgets(self):
         self.stimulus_cards = StimulusCards()
         self.ui.rightLayout.addWidget(self.stimulus_cards)
 
-        self.ui.highlight_selected_pulse_checkbox.setChecked(
-            SEGMENT_VIEW_STIMULUS_HIGHLIGHT_DEFAULT
-        )
-
         self.preview_view_box = StimulusPreviewViewBox()
         self.preview_view_box.pulse_clicked.connect(self.previewPulseClicked)
+        self.amplitude_slider = LogarithmicZoomControl(0.01, 1, start_at_maximum=True)
+        self.amplitude_slider.slider.setAccessibleName("Visible voltage range")
+        self.amplitude_slider.setToolTip(
+            "1× shows the ±1.5 V stimulus limits with a little room around them."
+        )
         frame, plot = create_plot_widget(
+            title="Stimulus",
             x_label="Time",
             x_units="ms",
             y_label="Voltage",
             y_units="V",
             view_box=self.preview_view_box,
+            left_widget=self.amplitude_slider,
         )
-        plot.setMouseEnabled(x=False, y=True)
+        self.amplitude_slider.match_plot_palette(plot)
+        self.preview_view_box.setLimits(
+            yMin=-self._preview_limit_v, yMax=self._preview_limit_v
+        )
+        self.amplitude_slider.zoomChanged.connect(self._set_preview_amplitude)
+        self._set_preview_amplitude(self.amplitude_slider.factor)
+
         # Display milliseconds while keeping waveform coordinates in seconds.
         time_axis = plot.getAxis("bottom")
         time_axis.enableAutoSIPrefix(False)
         time_axis.setScale(1000)
-        # Reserve room for signed tick labels so vertical zoom cannot move the plot sideways.
-        tick_label_width = plot.fontMetrics().horizontalAdvance("-000.000")
-        plot.getAxis("left").setWidth(tick_label_width + 12)
 
         self.ui.waveformLayout.addWidget(frame)
         self.ui.rightLayout.setStretchFactor(self.ui.waveformLayout, 1)
@@ -225,6 +210,11 @@ class StimulusView(QDialog):
             max_val=1,
             step=DOUBLE_SPIN_STEP_S,
         )
+
+    def _set_preview_amplitude(self, factor: float) -> None:
+        """Set the visible voltage around zero without changing the time window."""
+        limit = self._preview_limit_v * factor
+        self.preview_view_box.setYRange(-limit, limit, padding=0)
 
     def setup_tabs(self):
         self.ui.segmentTabWidget.setTabBar(PulseTabBar())
@@ -291,10 +281,6 @@ class StimulusView(QDialog):
 
         segment.segmentChanged.connect(self.stimulusChanged)
         self.renumber_tabs()
-
-    def show_step_position(self, step: int, n_steps: int) -> None:
-        """Display the one-based position of the preview within the sequence."""
-        self.ui.stimulusPositionLabel.setText(f"Stimulus {step + 1} of {n_steps}")
 
     def clear_plot(self):
         # Keep the handle items attached so the scene can finish an active drag.

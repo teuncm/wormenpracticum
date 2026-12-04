@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QLabel,
     QMenu,
+    QPushButton,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -26,7 +27,7 @@ from app.shared.view_helpers import Blocker
 
 
 class _FilterMenu(QMenu):
-    """Open in the analysis sidebar when there is space beside the plot."""
+    """Open above the Filtering button when the sidebar has room."""
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
@@ -35,19 +36,18 @@ class _FilterMenu(QMenu):
             return
 
         screen = button.screen().availableGeometry()
-        left = button.mapToGlobal(button.rect().topLeft()).x() - self.width() - 6
-        if left < screen.left():
-            return  # Let Qt place the menu when it cannot fit to the left.
-
-        bottom = button.mapToGlobal(button.rect().bottomLeft()).y()
-        top = min(bottom, screen.bottom()) - self.height() + 1
-        self.move(left, max(screen.top(), top))
+        origin = button.mapToGlobal(button.rect().topLeft())
+        top = origin.y() - self.height()
+        if top >= screen.top():
+            left = max(screen.left(), min(origin.x(), screen.right() - self.width() + 1))
+            self.move(left, top)
 
 
 class FilterControls(QWidget):
     """Edit the shared recording filters inline or from a dropdown."""
 
     settings_changed = Signal()
+    apply_requested = Signal()
     auto_update_changed = Signal(bool)
     _cutoff_steps = 300
     _gaussian_steps_per_ms = 1000
@@ -97,10 +97,18 @@ class FilterControls(QWidget):
 
         self.status = QLabel()
         self.status.setWordWrap(True)
-        # Status messages can wrap without widening the sidebar or squeezing the plot.
-        self.status.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        self.status.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+        status_policy = QSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
+        status_policy.setRetainSizeWhenHidden(True)
+        self.status.setSizePolicy(status_policy)
+        self.status.setFixedHeight(2 * self.status.fontMetrics().lineSpacing())
+        self.status.hide()
+
+        self.apply_button = QPushButton("Apply settings")
+        self.apply_button.setEnabled(False)
+        self.apply_button.clicked.connect(self.apply_requested.emit)
 
         form = QWidget()
         settings = QFormLayout(form)
@@ -124,7 +132,15 @@ class FilterControls(QWidget):
         settings.addRow(self.suppress_50hz)
         settings.addRow(self.remove_dc)
         settings.addRow(self.auto_update)
-        settings.addRow(self.status)
+
+        # QFormLayout redistributes its rows when a child is hidden. Keep one
+        # visible footer row so its controls can change without moving the form.
+        footer = QWidget()
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(0, 0, 0, 0)
+        footer_layout.addWidget(self.apply_button)
+        footer_layout.addWidget(self.status)
+        settings.addRow(footer)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -234,8 +250,18 @@ class FilterControls(QWidget):
         )
 
     def show_status(self, message: str) -> None:
+        self.status.setFixedHeight(2 * self.status.fontMetrics().lineSpacing())
         self.status.setText(message)
+        self.status.setToolTip(message)
         self.status.setVisible(bool(message))
+
+    def show_applied_config(self, applied: FilterConfig | None) -> None:
+        """Enable Apply for unapplied settings when Auto update is off."""
+        identity = FilterConfig(0, False, False)
+        pending = self._recording_available and self.to_config() != (
+            applied or identity
+        )
+        self.apply_button.setEnabled(pending and not self.auto_update.isChecked())
 
     @property
     def selected_method(self) -> SmoothingMethod:

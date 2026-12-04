@@ -9,6 +9,8 @@ from PySide6.QtWidgets import QApplication
 from app.app_model import AppModel
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
+from app.feature.analysis.io_recording import StimulusResponse
+from app.feature.analysis.speed_recording import ordered_positive_peak
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -33,13 +35,14 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
     assert view.ui.stimulusComboBox.count() == 3
     assert len(view.curves) == len(view.pin_labels) == 16
     view.ui.stimulusComboBox.setCurrentIndex(1)
-    view.ui.amplitudeSpinBox.setValue(3.2)
-    assert view.plot_widget.viewRange()[1] == pytest.approx((-0.1, 3.1))
+    voltage_range = view.plot_widget.viewRange()[1]
+    pin_spacing = (voltage_range[1] - voltage_range[0]) / 16
     for pin, curve in enumerate(view.curves):
         x, y = curve.getOriginalDataset()
         segment = data.iloc[size : 2 * size]
         np.testing.assert_allclose(x, segment["t_(s)"] - segment["t_(s)"].iloc[0])
-        np.testing.assert_array_equal(y, segment[f"ai{pin}_(V)"] + pin * 0.2)
+        np.testing.assert_array_equal(y, segment[f"ai{pin}_(V)"])
+        assert curve.pos().y() == pytest.approx(pin * pin_spacing)
         assert view.pin_labels[pin].toPlainText() == f"Pin {pin + 1}"
     assert "Voltage axis refers to Pin 1" in view.ui.recordingStatusLabel.text()
     assert np.array_equal(data.to_numpy(), original.to_numpy())
@@ -48,11 +51,12 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
     filtered["ai3_(V)"] *= 2
     model.update_filtered_data(filtered)
     assert view.ui.stimulusComboBox.currentIndex() == 1
-    assert view.ui.amplitudeSpinBox.value() == 3.2
+    assert view.plot_widget.viewRange()[1] == pytest.approx(voltage_range)
     np.testing.assert_allclose(
         view.curves[3].getOriginalDataset()[1],
-        filtered["ai3_(V)"].iloc[size : 2 * size] + 0.6,
+        filtered["ai3_(V)"].iloc[size : 2 * size],
     )
+    assert view.curves[3].pos().y() == pytest.approx(3 * pin_spacing)
 
 
 def test_speed_uses_physical_pin_order_and_saved_sample_boundaries(speed_analysis):
@@ -72,6 +76,103 @@ def test_speed_uses_physical_pin_order_and_saved_sample_boundaries(speed_analysi
     assert len(x) == size
     assert x[0] == 0
     np.testing.assert_array_equal(y, data["ai0_(V)"].iloc[size:])
+
+
+def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analysis):
+    model, view, _ = speed_analysis
+    data, payload = gen_dummy_recording(0.02, 1, 4)
+    data = data.reindex(columns=["t_(s)", "ai7_(V)", "ai3_(V)", "ai0_(V)"])
+    for column, second_peak in (("ai0_(V)", 12), ("ai7_(V)", 16)):
+        samples = np.zeros(len(data))
+        samples[2] = 0.05
+        samples[second_peak] = 0.005
+        data[column] = samples
+    data["ai3_(V)"] = np.nan
+    metadata = payload["metadata"]
+    del metadata[
+        "pin_channels"
+    ]  # Legacy CSV channel names still identify physical pins.
+    model.update_recording(data, metadata, payload["experiment_config"])
+    times_ms = data["t_(s)"].to_numpy() * 1000
+
+    assert [label.toPlainText() for label in view.pin_labels] == [
+        "Pin 1",
+        "Pin 4",
+        "Pin 8",
+    ]
+    x, y = view.timing_points.getData()
+    np.testing.assert_array_equal(x, [0, 21])
+    np.testing.assert_allclose(y, times_ms[[2, 2]])
+
+    view.pins_selector.setText("1, 8")
+    view.pins_selector.editingFinished.emit()
+    view.peak_order.setCurrentIndex(1)
+    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 8"]
+    assert view.pin_distance.text() == "Pins 1 and 8 are 21 mm apart."
+    assert not view.pin_distance.isHidden()
+    x, y = view.timing_points.getData()
+    np.testing.assert_array_equal(x, [0, 21])
+    np.testing.assert_allclose(y, times_ms[[12, 16]])
+    np.testing.assert_allclose(
+        view.timing_markers.getData()[0], times_ms[[12, 16]] / 1000
+    )
+
+    view.timing_plot.setXRange(5, 15, padding=0)
+    timing_range = view.timing_plot.viewRange()
+    view.vertical_zoom.slider.setValue(100)
+    assert view.timing_plot.viewRange() == timing_range
+    np.testing.assert_array_equal(view.timing_points.getData()[0], [0, 21])
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[12, 16]])
+    np.testing.assert_allclose(
+        view.timing_markers.getData()[1],
+        [0.005, 0.005 + view.curves[1].pos().y()],
+    )
+
+    view.pins_selector.setText("4, 8")
+    view.pins_selector.editingFinished.emit()
+    assert view.pin_distance.text() == "Pins 4 and 8 are 12 mm apart."
+    np.testing.assert_array_equal(view.timing_points.getData()[0], [21])
+
+    view.ui.detectionStartLineEdit.setText("2")
+    view._apply_detection_region()
+    assert not view.timing_points.points().size
+    view.peak_order.setCurrentIndex(0)
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]])
+
+    original_range = view.timing_plot.viewRange()
+    filtered = data.copy()
+    filtered["ai7_(V)"] = filtered["ai7_(V)"].shift(2, fill_value=0)
+    model.update_filtered_data(filtered)
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[18]])
+    assert view.timing_plot.viewRange() == original_range
+
+
+def test_ordered_positive_peak_counts_local_maxima_inside_bounds():
+    response = StimulusResponse(
+        1,
+        np.arange(10) / 1000 + 1,
+        np.array([0, 0.5, 0, np.nan, 0, 0.2, 0.2, 0, -0.3, 0]),
+        None,
+    )
+    assert ordered_positive_peak(response, (None, None), 2) == pytest.approx(
+        (1.005, 0.2)
+    )
+    assert ordered_positive_peak(response, (5, 5), 1) == pytest.approx((1.005, 0.2))
+    assert ordered_positive_peak(response, (5, 5), 2) is None
+
+
+def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):
+    model, view, _ = speed_analysis
+    data, payload = gen_dummy_recording(0.02, 1, 4)
+    data = data.reindex(columns=["t_(s)", "ai7_(V)"]).rename(
+        columns={"ai7_(V)": "unknown"}
+    )
+    data["ai7_(V)"] = data["unknown"]
+    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+
+    assert len(view.curves) == 2
+    np.testing.assert_array_equal(view.timing_points.getData()[0], [21])
+    assert view.pin_distance.isHidden()
 
 
 @pytest.mark.parametrize(
@@ -122,13 +223,13 @@ def test_speed_extrema_checkboxes_keep_offsets_and_report_raw_voltage(
             ]
         ) * (pin + 1)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
-    view.ui.amplitudeSpinBox.setValue(32.0)
-    assert view.ui.minCheckBox.isChecked() and view.ui.maxCheckBox.isChecked()
+    pin_spacing = 2.4 * 0.8 * 16
+    assert view.display_options.minimum.isChecked() and view.display_options.maximum.isChecked()
     curves = list(view.curves)
     view.plot_widget.setRange(xRange=(0.001, 0.005), yRange=(-1, 1), padding=0)
     previous_range = view.plot_widget.viewRange()
-    view.ui.minCheckBox.setChecked(show_min)
-    view.ui.maxCheckBox.setChecked(show_max)
+    view.display_options.minimum.setChecked(show_min)
+    view.display_options.maximum.setChecked(show_max)
     assert view.curves == curves
     assert view.plot_widget.viewRange() == previous_range
     for stimulus in range(2):
@@ -151,7 +252,7 @@ def test_speed_extrema_checkboxes_keep_offsets_and_report_raw_voltage(
                 - data["t_(s)"].iloc[stimulus * size]
             )
             assert point.pos().x() == expected_time
-            assert point.pos().y() == voltage + (pin - 1) * 2
+            assert point.pos().y() == pytest.approx(voltage + (pin - 1) * pin_spacing)
             assert info["voltage_v"] == voltage
             tooltip = view._peak_tooltip(point.pos().x(), point.pos().y(), info)
             assert f"Pin {pin} · Stimulus {stimulus + 1}" in tooltip
@@ -167,8 +268,8 @@ def test_speed_extrema_skip_nonfinite_pins_and_clear_with_recording(speed_analys
     assert all(point.data()["pin"] != "Pin 1" for point in view.peak_markers.points())
     model.clear_experiment_data()
     assert len(view.peak_markers.points()) == 0
-    assert not view.ui.minCheckBox.isEnabled()
-    assert not view.ui.maxCheckBox.isEnabled()
+    assert not view.display_options.minimum.isEnabled()
+    assert not view.display_options.maximum.isEnabled()
 
 
 def test_speed_amplitude_uses_total_span_and_preserves_time_zoom(speed_analysis):
@@ -178,10 +279,17 @@ def test_speed_amplitude_uses_total_span_and_preserves_time_zoom(speed_analysis)
     view.plot_widget.setXRange(0.001, 0.005, padding=0)
     previous_x_range = view.plot_widget.viewRange()[0]
 
-    view.ui.amplitudeSpinBox.setValue(16.0)
+    minimum, maximum = view.plot_widget.viewRange()[1]
+    curves = view.curves.copy()
+    onsets = view.guide_lines["start"].copy()
+    measurements = view._extrema
+    view.vertical_zoom.slider.setValue(100)
+    pin_spacing = (maximum - minimum) / 160
 
     assert view.plot_widget.viewRange()[0] == pytest.approx(previous_x_range)
-    assert view.plot_widget.viewRange()[1] == pytest.approx((-0.5, 15.5))
-    for rank in range(16):
-        _, samples = view.curves[rank].getOriginalDataset()
-        assert samples[0] - data[f"ai{rank}_(V)"].iloc[0] == pytest.approx(rank)
+    assert view.plot_widget.viewRange()[1] == pytest.approx((minimum / 10, maximum / 10))
+    assert view.curves == curves
+    assert view.guide_lines["start"] == onsets
+    assert view._extrema is measurements
+    for rank, curve in enumerate(curves):
+        assert curve.pos().y() == pytest.approx(rank * pin_spacing)

@@ -1,0 +1,68 @@
+"""Shared axis spacing for plot widgets."""
+
+import pyqtgraph as pg
+from PySide6.QtCore import QEvent
+from PySide6.QtGui import QFontMetrics
+
+
+class PlotAxis(pg.AxisItem):
+    """Keep the plot area fixed while placing the title close to its ticks."""
+
+    def __init__(self, orientation: str, *, tick_rows: int = 1) -> None:
+        self._tick_rows = tick_rows
+        super().__init__(orientation)
+        self.setStyle(autoExpandTextSpace=False, tickTextOffset=3)
+        if orientation == "left" and self.label is not None:
+            self.label.document().setDocumentMargin(2)
+        self._update_tick_space()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._update_tick_space()
+
+    def _update_tick_space(self) -> None:
+        font = self.font()
+        metrics = QFontMetrics(font)
+        self.setStyle(
+            tickFont=font,
+            tickTextWidth=metrics.horizontalAdvance("-999"),
+            tickTextHeight=self._tick_rows * metrics.lineSpacing(),
+        )
+
+    def drawPicture(self, p, axisSpec, tickSpecs, textSpecs):
+        label = self.label
+        if (
+            self.orientation != "left"
+            or label is None
+            or not label.isVisible()
+            or not textSpecs
+        ):
+            super().drawPicture(p, axisSpec, tickSpecs, textSpecs)
+            return
+
+        # Keep the title next to the widest tick without changing the plot area.
+        tick_left = min(rect.left() for rect, _, _ in textSpecs)
+        label_width = label.boundingRect().height()
+        margin = label.document().documentMargin()
+        label.setX(max(-margin, tick_left - label_width))
+        min_tick_left = label_width - margin
+
+        if tick_left >= min_tick_left:
+            super().drawPicture(p, axisSpec, tickSpecs, textSpecs)
+            return
+
+        # A precise value can outgrow the gutter at deep zoom. Fit the text
+        # horizontally so that we can keep all its digits and the same plot width.
+        super().drawPicture(p, axisSpec, tickSpecs, [])
+        for rect, flags, text in textSpecs:
+            if rect.left() >= min_tick_left:
+                p.drawText(rect, int(flags), text)
+                continue
+
+            right = rect.right()
+            p.save()
+            p.translate(right, 0)
+            p.scale((right - min_tick_left) / rect.width(), 1)
+            p.drawText(rect.translated(-right, 0), int(flags), text)
+            p.restore()

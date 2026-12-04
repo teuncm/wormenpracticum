@@ -1,15 +1,15 @@
+from collections.abc import Iterable
 from functools import partial
 from typing import ClassVar
 
+import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import (
-    QFrame,
     QGraphicsPathItem,
     QGridLayout,
     QHBoxLayout,
-    QLabel,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
@@ -27,13 +27,15 @@ from app.feature.acquisition.protocol_mapping import (
     encode_stim_channel_pair,
 )
 from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
-from app.feature.stimulus.stimulus_cards import StimulusDeck
-from app.shared.constants import (
-    DEFAULT_PROTOCOL_CONFIG,
-    PLOT_PIN_SELECTED_PEN_WIDTH,
-    PLOT_PIN_UNSELECTED_PEN_WIDTH,
+from app.shared.constants import DEFAULT_PROTOCOL_CONFIG, PLOT_PIN_HIGHLIGHT_WIDTH
+from app.shared.plot_axis import PlotAxis
+from app.shared.plot_navigation import HorizontalViewBox
+from app.shared.view_helpers import (
+    Blocker,
+    active_plot_item,
+    create_plot_widget,
+    setup_ui_custom,
 )
-from app.shared.view_helpers import Blocker, create_plot_widget, setup_ui_custom
 from app.ui.generated.protocol_window import Ui_ProtocolWindow
 
 
@@ -49,8 +51,8 @@ class PinStateButton(QPushButton):
     STATE_APPEARANCE: ClassVar[dict[int, tuple[str, str, str]]] = {
         RED_STATE: ("Stim +", "#c92a2a", "+"),
         BLUE_STATE: ("Stim -", "#1971c2", "-"),
-        GREEN_STATE: ("Record (R)", "#2f9e44", "R"),
-        DEFAULT_STATE: ("Off (0)", "gray", "0"),
+        GREEN_STATE: ("Record", "#2f9e44", "R"),
+        DEFAULT_STATE: ("Off", "gray", "0"),
     }
 
     def __init__(self, text: str):
@@ -58,7 +60,11 @@ class PinStateButton(QPushButton):
         self._pin_state = self.DEFAULT_STATE
         self.setCheckable(False)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
+        self.clicked.connect(self._advance_role)
         self._refresh_state_style()
+
+    def _advance_role(self) -> None:
+        self.set_pin_state(self._pin_state + 1)
 
     def enterEvent(self, event):
         super().enterEvent(event)
@@ -69,11 +75,6 @@ class PinStateButton(QPushButton):
         self.hoverChanged.emit()
 
     def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.set_pin_state(self._pin_state + 1)
-            event.accept()
-            return
-
         if event.button() == Qt.MouseButton.RightButton:
             self.set_pin_state(self._pin_state - 1)
             event.accept()
@@ -82,10 +83,7 @@ class PinStateButton(QPushButton):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if event.button() in (
-            Qt.MouseButton.LeftButton,
-            Qt.MouseButton.RightButton,
-        ):
+        if event.button() == Qt.MouseButton.RightButton:
             event.accept()
             return
 
@@ -116,10 +114,11 @@ class PinStateButton(QPushButton):
         return self.STATE_APPEARANCE[self._pin_state][1]
 
     def role_marker(self) -> str:
-        """Return the short role label that fits under the pin number."""
+        """Return the short role label displayed under the pin number."""
         return self.STATE_APPEARANCE[self._pin_state][2]
 
     def _refresh_state_style(self):
+        self.setAccessibleDescription(self.STATE_APPEARANCE[self._pin_state][0])
         style = "min-width: 0px; padding: 0px;"
         if self.isChecked():
             style += f" background-color: {self.pin_color()}; color: white;"
@@ -131,6 +130,7 @@ class ProtocolView(QWidget):
     pin_role_requested = Signal(int, int)
     record_all_requested = Signal(bool)
     sample_rate_changed = Signal()
+    _sampled_stimulus_title = "All sampled stimuli"
 
     def __init__(self):
         super().__init__()
@@ -154,26 +154,37 @@ class ProtocolView(QWidget):
 
     def setup_widgets(self):
         """Set up the main plot and controls."""
-        frame, plot = create_plot_widget(x_label="Pin number (type below)")
+        pin_axis = PlotAxis("bottom", tick_rows=2)
+        # Leave space for the bottom of the hover outline above the pin numbers.
+        pin_axis.setStyle(tickLength=0, tickTextOffset=9)
+        frame, plot = create_plot_widget(
+            title="Pin assignments",
+            x_label="Pin number (type below)",
+            axis_items={"bottom": pin_axis},
+        )
         plot.hideAxis("left")
         plot.showGrid(x=False, y=False)
+        # Smooth fractional-pixel edges on the Qt hover outline as well as the curves.
+        plot.setAntialiasing(True)
         pin_numbers = range(1, LOGICAL_CHANNEL_COUNT + 1)
-        pin_axis = plot.getAxis("bottom")
-        pin_axis.setStyle(tickLength=0)
 
-        self.ui.rightLayout.addWidget(frame)
-        self.ui.rightLayout.addLayout(self._create_pin_legend())
+        frame.setMinimumHeight(100)
+        self.ui.rightLayout.addWidget(frame, 1)
         self.plotWidget = plot
-        # Pin positions never change; selection should only change their styling.
+        # Leave room for the hover outline at the top while pins meet the baseline.
         plot.getViewBox().setRange(
-            xRange=(0.5, LOGICAL_CHANNEL_COUNT + 0.5), yRange=(0, 1.05), padding=0
+            xRange=(0.5, LOGICAL_CHANNEL_COUNT + 0.5), yRange=(0, 1.2), padding=0
         )
         self._pin_bars = [plot.plot([pin, pin], [0, 1]) for pin in pin_numbers]
 
-        self._pin_outline = QGraphicsPathItem()
+        # The outline crosses the baseline and must sit outside the clipped ViewBox.
+        self._pin_outline = QGraphicsPathItem(active_plot_item(plot))
         self._pin_outline.setPen(pg.mkPen(pin_axis.pen().color(), width=2))
+        self._pin_outline.setBrush(pg.mkBrush(None))
+        self._pin_outline.setZValue(1)
         self._pin_outline.hide()
-        plot.getViewBox().addItem(self._pin_outline, ignoreBounds=True)
+
+        self._setup_stimulus_preview()
 
         # Create a grid of 16 buttons that cycle through the pin colors.
         pins_container = QWidget()
@@ -207,8 +218,10 @@ class ProtocolView(QWidget):
             row, col = divmod(index, columns)
             pins_layout.addWidget(btn, row, col)
             btn.stateChanged.connect(partial(self.pin_role_requested.emit, pin))
-            btn.hoverChanged.connect(self.plot_pins)
+            btn.hoverChanged.connect(self._update_pin_outline)
             self.pinButtons.append(btn)
+
+        plot.getViewBox().sigResized.connect(self._update_pin_outline)
 
         # Add Select All / Deselect All buttons below the pin grid
         select_all_btn = QPushButton("Select All")
@@ -237,27 +250,63 @@ class ProtocolView(QWidget):
         else:
             self.ui.leftLayout.insertWidget(title_index + 1, pins_container)
 
-        self.stimulus_deck = StimulusDeck()
-        status_index = self.ui.leftLayout.indexOf(self.ui.nidaqStatusLabel)
-        self.ui.leftLayout.insertWidget(status_index, self.stimulus_deck)
+    def _setup_stimulus_preview(self) -> None:
+        """Place the sampled waveforms below the pin diagram."""
+        self._sampled_stimulus_view_box = HorizontalViewBox()
+        self._sampled_stimulus_duration_s: float | None = None
+        frame, self.sampled_stimulus_plot = create_plot_widget(
+            title=self._sampled_stimulus_title,
+            x_label="Time",
+            x_units="ms",
+            y_label="Voltage",
+            y_units="V",
+            view_box=self._sampled_stimulus_view_box,
+        )
+        time_axis = self.sampled_stimulus_plot.getAxis("bottom")
+        # Keep waveform coordinates in seconds for consistency with the DAQ.
+        time_axis.enableAutoSIPrefix(False)
+        time_axis.setScale(1000)
+        self.sampled_stimulus_plot.setClipToView(False)
+        frame.setMinimumHeight(150)
+        self.ui.rightLayout.addWidget(frame, 2)
 
-    def _create_pin_legend(self) -> QHBoxLayout:
-        """Pair each pin role with the same color used in the plot."""
-        legend = QHBoxLayout()
-        legend.setSpacing(12)
-        legend.addStretch()
-        for role, color, _marker in PinStateButton.STATE_APPEARANCE.values():
-            entry = QHBoxLayout()
-            entry.setSpacing(5)
+    def set_sampled_stimulus_range(self, duration_s: float, peak_v: float) -> None:
+        """Use the designed duration and a voltage range shared by all stimuli."""
+        box = self._sampled_stimulus_view_box
+        if duration_s != self._sampled_stimulus_duration_s:
+            if duration_s > 0:
+                box.fit_x(0, duration_s)
+            else:
+                box.clear_navigation()
+            self._sampled_stimulus_duration_s = duration_s
 
-            swatch = QFrame()
-            swatch.setFixedSize(12, 4)
-            swatch.setStyleSheet(f"background-color: {color}; border-radius: 2px;")
-            entry.addWidget(swatch, alignment=Qt.AlignmentFlag.AlignVCenter)
-            entry.addWidget(QLabel(role))
-            legend.addLayout(entry)
-        legend.addStretch()
-        return legend
+        visible_peak_v = peak_v * 1.1
+        box.setYRange(-visible_peak_v, visible_peak_v, padding=0)
+
+    def show_sampled_stimuli(self, waveforms: Iterable[np.ndarray], rate: float) -> None:
+        """Draw all stimuli on the same time axis with equal opacity."""
+        plot = self.sampled_stimulus_plot
+        plot.clear()
+        pen = pg.mkPen((0, 0, 0, 75), width=1)
+        for samples in waveforms:
+            if not samples.size:
+                continue
+
+            # Keep the exact sample boundaries while storing one point per held level.
+            transitions = np.flatnonzero(samples[1:] != samples[:-1]) + 1
+            starts = np.r_[0, transitions]
+            edges = np.r_[starts, samples.size] / rate
+            plot.plot(edges, samples[starts], pen=pen, stepMode="center")
+
+        if plot.listDataItems():
+            plot.setTitle(self._sampled_stimulus_title)
+        else:
+            self.clear_sampled_stimuli("no samples at this rate")
+
+    def clear_sampled_stimuli(self, reason: str) -> None:
+        """Clear the plot and explain why the current settings have no samples."""
+        self.sampled_stimulus_plot.clear()
+        self.sampled_stimulus_plot.setTitle(f"{self._sampled_stimulus_title} · {reason}")
 
     def update_from_config(self, protocol_config: ProtocolConfig):
         """Update protocol controls from a config object."""
@@ -276,7 +325,13 @@ class ProtocolView(QWidget):
         self.ui.pushButton.setEnabled(recording_error is None)
         self.ui.pushButton.setToolTip(recording_error or "")
         self.ui.pushButton.setAccessibleDescription(recording_error or "")
-        self.plot_pins()
+
+        labels = [
+            (pin, f"{pin}\n{button.role_marker()}")
+            for pin, button in enumerate(self.pinButtons, start=1)
+        ]
+        self.plotWidget.getAxis("bottom").setTicks([labels])
+        self._update_pin_bars()
 
     def to_config(self) -> ProtocolConfig:
         """Return the configuration currently displayed by the controls."""
@@ -305,40 +360,40 @@ class ProtocolView(QWidget):
         """Publish the edit so the model can refresh the rates and preview together."""
         self.sample_rate_changed.emit()
 
-    def plot_pins(self):
-        """Match each bar to its button and emphasize the hovered pin."""
-        # Keep each role under its pin number without crowding neighboring pins.
-        labels = [
-            (pin, f"{pin}\n{button.role_marker()}")
-            for pin, button in enumerate(self.pinButtons, start=1)
-        ]
-        self.plotWidget.getAxis("bottom").setTicks([labels])
-        self._pin_outline.hide()
+    def _update_pin_bars(self) -> None:
+        """Draw a solid role highlight or a thin line for an unassigned pin."""
+        line_color = self.plotWidget.getAxis("bottom").pen().color()
         for button, bar in zip(self.pinButtons, self._pin_bars):
-            hovered = button.underMouse()
-            bar.setVisible(not hovered)
-
-            width = (
-                PLOT_PIN_SELECTED_PEN_WIDTH
-                if button.isChecked()
-                else PLOT_PIN_UNSELECTED_PEN_WIDTH
-            )
-            pen = pg.mkPen(button.pin_color(), width=width)
+            assigned = button.isChecked()
+            color = button.pin_color() if assigned else line_color
+            width = PLOT_PIN_HIGHLIGHT_WIDTH if assigned else 1
+            pen = pg.mkPen(color, width=width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             bar.setPen(pen)
 
-            if hovered:
-                pin = bar.xData[0]
-                bottom, top = bar.yData
+    def _update_pin_outline(self) -> None:
+        """Outline the hovered bar with a small gap around its visible stroke."""
+        for button, bar in zip(self.pinButtons, self._pin_bars):
+            if not button.underMouse():
+                continue
 
-                # Use a fraction of the spacing between pins so the outline scales with the plot.
-                path = QPainterPath()
-                rect = QRectF(pin - 0.1, bottom, 0.2, top - bottom)
-                path.addRoundedRect(rect, 100, 2.5, Qt.SizeMode.RelativeSize)
-                self._pin_outline.setPath(path)
-                fill = button.pin_color() if button.isChecked() else None
-                self._pin_outline.setBrush(pg.mkBrush(fill))
-                self._pin_outline.show()
+            # Size every outline for the wider highlight, independent of pin role.
+            padding = (PLOT_PIN_HIGHLIGHT_WIDTH + self._pin_outline.pen().widthF()) / 2 + 1
+            box = self.plotWidget.getViewBox()
+            pin = bar.xData[0]
+            bottom, top = bar.yData
+            pin_top = box.mapFromViewToItem(self._pin_outline, QPointF(pin, top))
+            pin_bottom = box.mapFromViewToItem(self._pin_outline, QPointF(pin, bottom))
+            rect = QRectF(pin_top, pin_bottom).adjusted(
+                -padding, -padding, padding, padding
+            )
+            path = QPainterPath()
+            path.addRoundedRect(rect, padding, padding)
+            self._pin_outline.setPath(path)
+            self._pin_outline.show()
+            return
+
+        self._pin_outline.hide()
 
     def request_run(self):
         if self._protocol_config.recording_error is None:

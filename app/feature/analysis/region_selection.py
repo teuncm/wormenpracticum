@@ -1,14 +1,15 @@
 """Shared peak-detection region validation, extrema, and plot guides."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QLineEdit
 
-from app.feature.analysis.io_recording import StimulusResponse
-from app.shared.view_helpers import active_plot_item
+from app.feature.analysis.io_recording import StimulusResponse, stimulus_window_mask
+from app.shared.view_helpers import active_plot_item, sync_vertical_guides
 
 
 def create_peak_markers(
@@ -26,6 +27,72 @@ def create_peak_markers(
     markers.setZValue(10)
     active_plot_item(plot).addItem(markers, ignoreBounds=True)
     return markers
+
+
+@dataclass(frozen=True)
+class PinExtremum:
+    rank: int
+    pin: str
+    stimulus: int
+    kind: str
+    time_s: float
+    voltage_v: float
+
+
+def measure_pin_extrema(
+    responses: Iterable[tuple[StimulusResponse, str, int]],
+    bounds_ms: tuple[float | None, float | None],
+) -> list[PinExtremum]:
+    """Measure extrema independently of marker visibility and pin offsets."""
+    measurements = []
+    windows: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    for response, pin, rank in responses:
+        # Stacked pins share the same stimulus timestamps. Test the bounds once.
+        times = response.times_s
+        cached = windows.get(response.number)
+        if cached is None or cached[0] is not times:
+            cached = times, stimulus_window_mask(times, bounds_ms)
+            windows[response.number] = cached
+        for kind, (time_s, voltage_v) in response.extrema(cached[1]).items():
+            measurements.append(
+                PinExtremum(rank, pin, response.number, kind, time_s, voltage_v)
+            )
+    return measurements
+
+
+def draw_pin_extrema(
+    markers: pg.ScatterPlotItem,
+    measurements: list[PinExtremum],
+    offsets: list[float],
+    *,
+    show_min: bool,
+    show_max: bool,
+    display_voltage: Callable[[float], float],
+) -> None:
+    """Position visible markers while preserving the original tooltip values."""
+    selected = {"min": show_min, "max": show_max}
+    brushes = {"min": pg.mkBrush("cyan"), "max": pg.mkBrush("orange")}
+    pen = pg.mkPen("k")
+    spots = []
+    for peak in measurements:
+        if selected[peak.kind]:
+            spots.append(
+                {
+                    "pos": (
+                        peak.time_s,
+                        display_voltage(peak.voltage_v) + offsets[peak.rank],
+                    ),
+                    "brush": brushes[peak.kind],
+                    "pen": pen,
+                    "data": {
+                        "pin": peak.pin,
+                        "number": peak.stimulus,
+                        "kind": "minimum" if peak.kind == "min" else "maximum",
+                        "voltage_v": peak.voltage_v,
+                    },
+                }
+            )
+    markers.setData(spots)
 
 
 def parse_region_bound(text: str) -> float | None:
@@ -116,38 +183,6 @@ class DetectionRegionEditor(QObject):
             self.set_bound_ms(side, local_time * 1000)
 
 
-def bounded_extrema(
-    response: StimulusResponse,
-    bounds_ms: tuple[float | None, float | None],
-) -> dict[str, tuple[float, float]]:
-    """Find first finite extrema within inclusive local stimulus-time bounds."""
-    if not response.times_s.size:
-        return {}
-    lower_ms, upper_ms = bounds_ms
-    local_ms = (response.times_s - response.times_s[0]) * 1000
-    mask = np.isfinite(response.samples_v) & np.isfinite(local_ms)
-    if lower_ms is not None:
-        mask &= (local_ms >= lower_ms) | np.isclose(
-            local_ms, lower_ms, rtol=0, atol=1e-6
-        )
-    if upper_ms is not None:
-        mask &= (local_ms <= upper_ms) | np.isclose(
-            local_ms, upper_ms, rtol=0, atol=1e-6
-        )
-    indices = np.flatnonzero(mask)
-    if not indices.size:
-        return {}
-    samples = response.samples_v[indices]
-    extrema_indices = {
-        "min": indices[np.argmin(samples)],
-        "max": indices[np.argmax(samples)],
-    }
-    return {
-        kind: (float(response.times_s[index]), float(response.samples_v[index]))
-        for kind, index in extrema_indices.items()
-    }
-
-
 def clear_region_guides(
     plot_widget: pg.PlotWidget, guides: dict[str, list[pg.InfiniteLine]]
 ) -> None:
@@ -164,35 +199,32 @@ def draw_region_guides(
     responses: list[StimulusResponse],
     bounds_ms: tuple[float | None, float | None],
     *,
-    show_start: bool,
-    show_lower: bool,
-    show_upper: bool,
+    show_onsets: bool,
+    show_bounds: bool,
     sample_rate_hz: float,
     local_timeline: bool = False,
 ) -> None:
     """Draw stimulus starts and region bounds on the supplied stimulus set."""
-    clear_region_guides(plot_widget, guides)
     lower_ms, upper_ms = bounds_ms
     settings = (
-        ("start", 0.0, show_start, "#888888"),
-        ("lower", lower_ms, show_lower, "#1971c2"),
-        ("upper", upper_ms, show_upper, "#e67700"),
+        ("start", 0.0, show_onsets, "#888888"),
+        ("lower", lower_ms, show_bounds, "#1971c2"),
+        ("upper", upper_ms, show_bounds, "#e67700"),
     )
-    for response in responses:
-        if not response.times_s.size:
-            continue
-        time_start = 0.0 if local_timeline else float(response.times_s[0])
-        duration_ms = len(response.times_s) / sample_rate_hz * 1000
-        for kind, bound_ms, visible, color in settings:
-            if not visible or bound_ms is None or bound_ms > duration_ms:
-                continue
-            position = time_start + bound_ms / 1000
-            line = pg.InfiniteLine(
-                pos=position,
-                angle=90,
-                movable=False,
-                pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DotLine),
-            )
-            line.setZValue(-10 if kind == "start" else -5)
-            active_plot_item(plot_widget).addItem(line, ignoreBounds=True)
-            guides[kind].append(line)
+    for kind, bound_ms, visible, color in settings:
+        positions = []
+        if visible and bound_ms is not None:
+            for response in responses:
+                if not response.times_s.size:
+                    continue
+                duration_ms = len(response.times_s) / sample_rate_hz * 1000
+                if bound_ms <= duration_ms:
+                    start = 0.0 if local_timeline else float(response.times_s[0])
+                    positions.append(start + bound_ms / 1000)
+        sync_vertical_guides(
+            plot_widget,
+            guides[kind],
+            positions,
+            color=color,
+            z_value=-10 if kind == "start" else -5,
+        )

@@ -3,7 +3,40 @@
 import re
 from collections.abc import Iterable
 
+import numpy as np
+
 _SELECTION_ITEM = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
+_AI_CHANNEL = re.compile(r"ai(\d+)(?:_.*)?$", re.IGNORECASE)
+
+
+def pin_number_from_column(column: str) -> int | None:
+    """Convert a zero-based AI channel name to its one-based physical pin."""
+    match = _AI_CHANNEL.fullmatch(column)
+    return int(match.group(1)) + 1 if match else None
+
+
+def display_pin_numbers(
+    columns: Iterable[str], recorded_pins: dict[str, int]
+) -> tuple[dict[str, int], set[int]]:
+    """Use recorded pin numbers and assign unused display IDs to unlabeled columns."""
+    pins = {}
+    unlabeled = []
+    for column in columns:
+        pin = recorded_pins.get(column) or pin_number_from_column(column)
+        if pin is None:
+            unlabeled.append(column)
+        else:
+            pins[column] = pin
+
+    physical_pins = set(pins.values())
+    next_pin = 1
+    for column in unlabeled:
+        while next_pin in physical_pins:
+            next_pin += 1
+        pins[column] = next_pin
+        next_pin += 1
+
+    return pins, physical_pins
 
 
 def parse_display_selection(
@@ -41,3 +74,44 @@ def parse_display_selection(
             raise ValueError(f"ID {first} is not available.")
         selected.update(value for value in ids if first <= value <= last)
     return sorted(selected)
+
+
+def selected_stimulus_slices(
+    sample_count: int, size: int, selected: Iterable[int]
+) -> list[slice]:
+    """Combine consecutive selected stimuli into one slice per visible run."""
+    slices = []
+    for number in selected:
+        start = (number - 1) * size
+        end = min(start + size, sample_count)
+        if end <= start:
+            continue
+        if slices and slices[-1].stop == start:
+            slices[-1] = slice(slices[-1].start, end)
+        else:
+            slices.append(slice(start, end))
+    return slices
+
+
+def slice_stimulus_trace(
+    values: np.ndarray, slices: list[slice], *, repeat_last_at_gap: bool = False
+) -> np.ndarray:
+    """Reuse contiguous data and insert a separator between separate runs."""
+    if not slices:
+        return np.array([np.nan])
+    if len(slices) == 1:
+        return values[slices[0]]
+
+    gap = np.array([np.nan])
+    parts = [values[slices[0]]]
+    for interval in slices[1:]:
+        # Plot clipping searches timestamps in sorted order. Only voltage needs NaN.
+        separator = parts[-1][-1:] if repeat_last_at_gap else gap
+        parts.extend((separator, values[interval]))
+    return np.concatenate(parts)
+
+
+def focused_display_id(text: str, available: Iterable[int], current: int) -> int:
+    """Keep the focused item when it belongs to a shared multi-selection."""
+    selected = parse_display_selection(text, available, strict=False)
+    return selected[0] if selected and current not in selected else current

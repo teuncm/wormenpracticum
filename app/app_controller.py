@@ -1,13 +1,14 @@
 import dataclasses
 import getpass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from pprint import pprint
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from app.app_model import AppModel
 from app.app_view import AppView
@@ -18,10 +19,11 @@ from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.analyze_view_yolo import AnalyzeYoloView
+from app.feature.analysis.preview_view import PreviewView
 from app.feature.debug.debug_view import DebugView
 from app.feature.filter.filter_controller import FilterController
 from app.feature.filter.filter_controls import FilterControls
+from app.feature.filter.filter_preview_controller import FilterPreviewController
 from app.feature.filter.filter_view import FilterView
 from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_DISCOVERY_POLL_INTERVAL_MS,
@@ -71,7 +73,7 @@ class AppController:
         self.analyze_io_view = AnalyzeIOView()
         self.analyze_speed_view = AnalyzeSpeedView()
         self.analyze_tetanus_view = AnalyzeTetanusView()
-        self.analyze_yolo_view = AnalyzeYoloView()
+        self.preview_view = PreviewView()
         self.debug_view = DebugView(self.app_model)
         self.preferences_view = PreferencesView()
 
@@ -82,35 +84,50 @@ class AppController:
         self.app_view.clear_tabs()
         self.app_view.add_tab(self.stimulus_view, "1. Stimulus")
         self.app_view.add_tab(self.protocol_view, "2. Record")
-        filter_index = self.app_view.add_tab(self.filter_view, "3. Filter")
-        self.app_view.add_tab(self.analyze_io_view, "3a. IO")
-        self.app_view.add_tab(self.analyze_speed_view, "3b. Speed")
-        self.app_view.add_tab(self.analyze_tetanus_view, "3c. Tetanus")
-        self.app_view.add_tab(self.analyze_yolo_view, "3d. Yolo")
+        filter_index = self.app_view.add_tab(self.filter_view, "Filter")
+        self.app_view.add_tab(self.preview_view, "3. Preview")
+        self.app_view.add_tab(self.analyze_io_view, "4a. IO")
+        self.app_view.add_tab(self.analyze_speed_view, "4b. Speed")
+        self.app_view.add_tab(self.analyze_tetanus_view, "4c. Tetanus")
 
         tabs = self.app_view.ui.tabWidget
-        # Keep the standalone filter view registered for its shared controller and preview.
         tabs.setTabVisible(filter_index, False)
-        self.app_view.set_current_tab(self.protocol_view)
+        self.app_view.set_current_tab(self.stimulus_view)
 
         self.stimulus_controller = StimulusController(
             self.app_model, self.stimulus_view
         )
         self.protocol_controller = ProtocolController(
-            self.app_model, self.protocol_view
+            self.app_model, self.protocol_view, tabs=tabs
         )
         self.filter_controller = FilterController(
-            self.app_model, self.filter_view, tabs=tabs
+            self.app_model, parent=self.app_view, tabs=tabs
+        )
+        self.filter_controller.register_controls(self.filter_view.filter_controls)
+        self.filter_preview_controller = FilterPreviewController(
+            self.app_model, self.filter_view, tabs
         )
 
-        for view in (
+        analysis_views = (
             self.analyze_io_view,
             self.analyze_speed_view,
             self.analyze_tetanus_view,
-            self.analyze_yolo_view,
-        ):
+        )
+        for view in analysis_views:
+            self.app_view.set_tab_view_actions(
+                view, (*view.display_options.actions, view.trace_clipping.action)
+            )
+        self.app_view.set_tab_view_actions(
+            self.preview_view,
+            (
+                self.preview_view.show_stimulus_onsets,
+                self.preview_view.trace_clipping.action,
+            ),
+        )
+
+        for view in (self.preview_view, *analysis_views):
             controls = FilterControls(dropdown=True)
-            view.ui.rightLayout.addWidget(controls)
+            view.ui.leftLayout.addWidget(controls)
             self.filter_controller.register_controls(controls)
 
         self.analyze_io_controller = AnalysisController(
@@ -122,9 +139,27 @@ class AppController:
         self.analyze_tetanus_controller = AnalysisController(
             self.app_model, self.analyze_tetanus_view, tabs=tabs
         )
-        self.analyze_yolo_controller = AnalysisController(
-            self.app_model, self.analyze_yolo_view, tabs=tabs
+        self.preview_controller = AnalysisController(
+            self.app_model, self.preview_view, tabs=tabs
         )
+        self._selection_views = (
+            (self.analyze_io_view, self.analyze_io_controller),
+            (self.analyze_speed_view, self.analyze_speed_controller),
+            (self.preview_view, self.preview_controller),
+        )
+        for view, _ in self._selection_views:
+            view.display_selection_changed.connect(
+                partial(self._sync_analysis_selection, view)
+            )
+
+    def _sync_analysis_selection(
+        self, source: QWidget, dimension: str, text: str
+    ) -> None:
+        """Share validated selections while leaving hidden plots deferred."""
+        for view, controller in self._selection_views:
+            if view is not source:
+                view.set_shared_selection(dimension, text)
+                controller.request_selection_draw()
 
     def restore_preferences(self):
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
@@ -207,15 +242,28 @@ class AppController:
         self.about_view.raise_()
         self.about_view.activateWindow()
 
+    @staticmethod
+    def _show_file_error(
+        operation: str, reason: str, path: str | Path | None = None
+    ) -> None:
+        """Report which file operation failed and show its underlying error."""
+        dialog = info_box(
+            title=operation, message=f"Could not {operation.lower()}.\n\n{reason}"
+        )
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        if path is not None:
+            dialog.setDetailedText(str(path))
+        dialog.exec()
+
     def save_experiment_data(self):
         """Save experiment data to a file."""
         filename = data_dialog.show_save_dialog()
         if filename is None:
-            info_box(message="No file name was given.").exec()
+            self._show_file_error("Save data", "No file name was given.")
             return
 
         if self.app_model.raw_data_df is None:
-            info_box(message="There is no data to save.").exec()
+            self._show_file_error("Save data", "There is no recording to save.", filename)
             return
 
         msg = data_io.write_recording(
@@ -224,7 +272,7 @@ class AppController:
             self._recording_metadata_payload(filename),
         )
         if msg:
-            info_box(message=f"Error saving data: {msg}").exec()
+            self._show_file_error("Save data", msg, filename)
             return
 
         success_box = info_box(
@@ -240,12 +288,12 @@ class AppController:
         if filename is None:
             filename = data_dialog.show_load_dialog()
         if filename is None:
-            info_box(message="No file was selected.").exec()
+            self._show_file_error("Load data", "No file was selected.")
             return
 
         df = data_io.read_data(filename)
         if isinstance(df, str):
-            info_box(message=f"Error loading data: {df}").exec()
+            self._show_file_error("Load data", df, filename)
             return
 
         metadata = {}
@@ -254,7 +302,11 @@ class AppController:
         if metadata_path.exists():
             state = data_io.read_recording_metadata(metadata_path, row_count=len(df))
             if isinstance(state, str):
-                info_box(message=f"Error loading metadata: {state}").exec()
+                self._show_file_error(
+                    "Load data",
+                    f"Could not load the recording's metadata.\n\n{state}",
+                    metadata_path,
+                )
                 return
             metadata, config = state
         self.app_model.update_recording(df, metadata, config)
@@ -263,14 +315,14 @@ class AppController:
         """Attach selected recording JSON to the current data and refresh analysis."""
         data = self.app_model.raw_data_df
         if data is None:
-            info_box(message="Load recording data before loading its metadata.").exec()
+            self._show_file_error("Load metadata", "Load the recording data first.")
             return
         filename = data_dialog.show_load_json_dialog()
         if filename is None:
             return
         state = data_io.read_recording_metadata(filename, row_count=len(data))
         if isinstance(state, str):
-            info_box(message=f"Error loading metadata: {state}").exec()
+            self._show_file_error("Load metadata", state, filename)
             return
         metadata, config = state
         self.app_model.update_recording_metadata(metadata, config)
@@ -278,7 +330,7 @@ class AppController:
     def save_recording_metadata(self):
         """Save metadata separately using the same JSON structure as CSV sidecars."""
         if self.app_model.raw_data_df is None:
-            info_box(message="There is no recording metadata to save.").exec()
+            self._show_file_error("Save metadata", "There is no recording to save.")
             return
         filename = data_dialog.show_save_json_dialog()
         if filename is not None:
@@ -381,9 +433,10 @@ class AppController:
 
     def save_named_state(self, state_name: str, *state_keys: str):
         """Save the requested app state sections to a typed JSON file."""
+        operation = f"Save {state_name}"
         filename = data_dialog.show_save_json_dialog()
         if filename is None:
-            info_box(message="No file name was given.").exec()
+            self._show_file_error(operation, "No file name was given.")
             return
 
         filename = self._state_filename(filename, state_name)
@@ -391,27 +444,30 @@ class AppController:
         state = {key: exported_state[key] for key in state_keys}
         msg = data_io.write_metadata(filename, state)
         if msg:
-            info_box(message=f"Error saving {state_name}: {msg}").exec()
+            self._show_file_error(operation, msg, filename)
 
     def load_named_state(self, state_name: str, state_key: str, *extra_keys: str):
         """Load requested sections, retaining support for legacy unwrapped settings."""
+        operation = f"Load {state_name}"
         filename = data_dialog.show_load_json_dialog()
         if filename is None:
-            info_box(message="No file was selected.").exec()
+            self._show_file_error(operation, "No file was selected.")
             return
 
         state = data_io.read_metadata(filename)
         if isinstance(state, str):
-            info_box(message=f"Error loading {state_name}: {state}").exec()
+            self._show_file_error(operation, state, filename)
             return
-
         keys = (state_key, *extra_keys)
         if any(key in state for key in keys):
             state = {key: state[key] for key in keys if key in state}
         else:
             state = {state_key: state}
 
-        self.app_model.import_state(state)
+        try:
+            self.app_model.import_state(state)
+        except (KeyError, TypeError, ValueError) as error:
+            self._show_file_error(operation, f"Invalid settings. {error}", filename)
 
     def _state_filename(self, filename: str, state_name: str) -> str:
         path = Path(filename)
@@ -430,7 +486,7 @@ class AppController:
             metadata_filename, self._recording_metadata_payload(filename)
         )
         if msg:
-            info_box(message=f"Error saving metadata: {msg}").exec()
+            self._show_file_error("Save metadata", msg, metadata_filename)
         return msg
 
     def _recording_metadata_payload(self, filename) -> dict:

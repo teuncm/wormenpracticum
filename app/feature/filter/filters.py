@@ -6,7 +6,7 @@ from scipy.ndimage import gaussian_filter as smooth_gaussian
 from scipy.signal import butter, iirnotch, sosfiltfilt, tf2sos
 
 from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
-from app.shared.recording_metadata import validate_sample_rate
+from app.shared.recording_metadata import recording_sample_rate
 
 
 def filter_recording(
@@ -47,52 +47,51 @@ def filter_recording(
         if method == SmoothingMethod.BUTTERWORTH:
             stages.append(_lowpass_sos(sample_rate_hz, config.low_pass_cutoff_hz))
 
-    filtered = raw.copy()
+    # Pandas copy-on-write keeps the result independent without copying the
+    # raw samples and timestamps before replacing the filtered columns.
+    filtered = raw.copy(deep=False)
     if not stages and smoothing is None and not config.remove_dc_offset:
         return filtered
 
     # Apply the notch and Butterworth sections together in one forward–backward pass.
     coefficients = np.vstack(stages) if stages else None
+    has_smoothing = coefficients is not None or smoothing is not None
+
+    def filter_segment(samples: np.ndarray) -> np.ndarray:
+        if coefficients is not None:
+            samples = _apply_zero_phase(coefficients, samples)
+        if smoothing is not None:
+            samples = smoothing(samples)
+        return samples
+
     for column in channels:
-        samples = raw[column].to_numpy(dtype=float, copy=True)
+        samples = raw[column].to_numpy(dtype=float)
         finite = np.isfinite(samples)
 
-        if coefficients is not None or smoothing is not None:
+        if samples.size and finite.all():
+            # Complete channels can go directly into SciPy without a gap scan or input copy.
+            samples = filter_segment(samples)
+            if config.remove_dc_offset:
+                if has_smoothing:
+                    # SciPy's output is independent of the raw column.
+                    samples -= samples.mean()
+                else:
+                    samples = samples - samples.mean()
+        else:
             # Filter each uninterrupted run so missing samples don't contaminate a channel.
-            edges = np.flatnonzero(np.diff(finite, prepend=False, append=False))
-            for start, end in edges.reshape(-1, 2):
-                segment = samples[start:end]
-                if coefficients is not None:
-                    segment = _apply_zero_phase(coefficients, segment)
-                if smoothing is not None:
-                    segment = smoothing(segment)
-                samples[start:end] = segment
+            samples = samples.copy()
+            if has_smoothing:
+                edges = np.flatnonzero(np.diff(finite, prepend=False, append=False))
+                for start, end in edges.reshape(-1, 2):
+                    samples[start:end] = filter_segment(samples[start:end])
 
-        if config.remove_dc_offset and finite.any():
-            samples[finite] -= samples[finite].mean()
+            if config.remove_dc_offset and finite.any():
+                samples[finite] -= samples[finite].mean()
 
-        filtered[column] = samples
+        # Assign an aligned Series so pandas can adopt the result with copy-on-write.
+        filtered[column] = pd.Series(samples, index=raw.index, copy=False)
 
     return filtered
-
-
-def recording_sample_rate(raw: pd.DataFrame, recorded_rate: float | None) -> float:
-    """Use the recorded clock rate or infer it from uniform CSV timestamps."""
-    if recorded_rate is not None:
-        return validate_sample_rate(recorded_rate)
-    if "t_(s)" in raw and len(raw) >= 2:
-        intervals = np.diff(raw["t_(s)"].to_numpy(dtype=float))
-        interval = float(np.median(intervals))
-        # CSV export rounds timestamps, so allow small differences between samples.
-        if (
-            interval > 0
-            and np.isfinite(interval)
-            and np.allclose(intervals, interval, rtol=1e-3, atol=0)
-        ):
-            return 1 / interval
-    raise ValueError(
-        "Load recording metadata or use data with evenly spaced timestamps."
-    )
 
 
 def gaussian_filter(sample_rate: float, sigma_seconds: float):

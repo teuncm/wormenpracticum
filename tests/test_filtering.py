@@ -1,4 +1,5 @@
 import os
+from threading import Event
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -7,14 +8,153 @@ import pandas as pd
 import pytest
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QToolButton
 
 from app.app_model import AppModel
+from app.feature.filter import filter_controller as filter_module
 from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
 from app.feature.filter.filter_controller import FilterController
 from app.feature.filter.filter_controls import FilterControls
+from app.feature.filter.filter_preview_controller import FilterPreviewController
 from app.feature.filter.filter_view import FilterView
 from app.feature.filter.filters import filter_recording, gaussian_filter, lowpass_filter
+
+
+def test_filter_editor_offers_apply_without_resizing_the_form():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+    raw = pd.DataFrame({"t_(s)": np.arange(100) / 1000, "pin1": np.full(100, 2.0)})
+    dc = FilterConfig(0, False, True)
+    identity = FilterConfig(0, False, False)
+
+    try:
+        model.update_filter_config(dc)
+        model.update_recording(raw, {}, {})
+        assert model.filtered_data_df is raw
+        assert model.applied_filter_config is None
+        assert not controls.apply_button.isHidden()
+        pending_size = controls.sizeHint()
+        assert not controls.apply_button.isEnabled()
+
+        controls.auto_update.setChecked(False)
+        assert controls.apply_button.isEnabled()
+        controls.auto_update.setChecked(True)
+        assert not controls.apply_button.isHidden()
+        assert not controls.apply_button.isEnabled()
+        assert controls.sizeHint() == pending_size
+
+        controls.auto_update.setChecked(False)
+        update = QEventLoop()
+        model.experiment_data_changed.connect(update.quit)
+        controls.apply_button.click()
+        QTimer.singleShot(3000, update.quit)
+        update.exec()
+        model.experiment_data_changed.disconnect(update.quit)
+        assert model.applied_filter_config == dc
+        filtered = model.filtered_data_df
+        assert filtered is not None
+        np.testing.assert_array_equal(filtered["pin1"].to_numpy(), 0)
+        assert not controls.apply_button.isHidden()
+        assert not controls.apply_button.isEnabled()
+        assert controls.sizeHint() == pending_size
+
+        model.update_filter_config(identity)
+        assert model.applied_filter_config == dc
+        assert model.filtered_data_df is filtered
+        assert controls.apply_button.isEnabled()
+        controller.apply_filters(controls)
+        assert model.applied_filter_config == identity
+        assert model.filtered_data_df is not None and model.filtered_data_df.equals(raw)
+        assert not controls.apply_button.isHidden()
+        assert not controls.apply_button.isEnabled()
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_open_filter_menu_keeps_slider_and_checkbox_positions():
+    app = QApplication.instance() or QApplication([])
+    controls = FilterControls(dropdown=True)
+    config = FilterConfig(100, False, False)
+    controls.set_config(config)
+    controls.set_recording_available(True, 1000)
+    controls.show_applied_config(None)
+    toggle = controls.findChild(QToolButton)
+    assert toggle is not None
+    menu = toggle.menu()
+    assert menu is not None
+    widgets = (
+        controls.cutoff_slider,
+        controls.suppress_50hz,
+        controls.remove_dc,
+        controls.auto_update,
+    )
+
+    try:
+        controls.show()
+        menu.popup(toggle.mapToGlobal(toggle.rect().bottomLeft()))
+        app.processEvents()
+        original_positions = [
+            widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
+        ]
+        original_size = menu.size()
+        for applied, error in (
+            (config, ""),
+            (None, "Could not apply filters. Try a lower cutoff."),
+            (None, ""),
+        ):
+            controls.show_applied_config(applied)
+            controls.show_status(error)
+            app.processEvents()
+            assert menu.size() == original_size
+            assert [
+                widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
+            ] == original_positions
+    finally:
+        menu.close()
+        controls.close()
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+    model.update_filter_config(FilterConfig(0, False, True))
+    started, release = Event(), Event()
+
+    def filter_after_release(raw, config, sample_rate):
+        started.set()
+        assert release.wait(5)
+        return filter_recording(raw, config, sample_rate)
+
+    monkeypatch.setattr(filter_module, "filter_recording", filter_after_release)
+    try:
+        model.update_recording(pd.DataFrame({"pin1": [2.0, 3.0]}), {}, {})
+        controls.auto_update.setChecked(False)
+        controls.apply_button.click()
+        controller._apply_pending_filters()
+        assert started.wait(3)
+        running = controller._running
+        assert running is not None
+
+        replacement = pd.DataFrame({"pin1": [4.0, 5.0]})
+        model.update_recording(replacement, {}, {})
+        release.set()
+        running[1].result(timeout=3)
+        controller._poll_result()
+        assert model.filtered_data_df is replacement
+        assert model.applied_filter_config is None
+    finally:
+        release.set()
+        controls.deleteLater()
+        app.processEvents()
 
 
 def test_gaussian_smoothing_is_centered_and_respects_recording_gaps():
@@ -53,11 +193,39 @@ def test_gaussian_smoothing_is_centered_and_respects_recording_gaps():
     pd.testing.assert_frame_equal(filter_recording(raw, old_config, None), filtered)
 
 
+@pytest.mark.parametrize("remove_dc", [False, True])
+def test_filtered_frame_is_independent_and_dc_preserves_gaps(remove_dc):
+    raw = pd.DataFrame(
+        {
+            "t_(s)": np.arange(6) / 1000,
+            "pin1": [2, 4, 6, 8, 10, 12],
+            "pin2": [1.0, np.inf, np.nan, 3.0, 5.0, -np.inf],
+        },
+        index=range(3, 9),
+    )
+    original = raw.copy()
+    filtered = filter_recording(raw, FilterConfig(0, False, remove_dc), None)
+
+    assert filtered.index.equals(raw.index)
+    if remove_dc:
+        np.testing.assert_array_equal(filtered["pin1"], [-5, -3, -1, 1, 3, 5])
+        np.testing.assert_array_equal(filtered["pin2"], [-2, np.inf, np.nan, 0, 2, -np.inf])
+    else:
+        pd.testing.assert_frame_equal(filtered, original)
+
+    filtered.loc[3, ["t_(s)", "pin1"]] = [0.5, 100]
+    pd.testing.assert_frame_equal(raw, original)
+    raw.loc[4, "t_(s)"] = 0.6
+    assert filtered.loc[4, "t_(s)"] == original.loc[4, "t_(s)"]
+
+
 def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = FilterView()
-    controller = FilterController(model, view)
+    controller = FilterController(model, parent=view)
+    controller.register_controls(view.filter_controls)
+    _preview = FilterPreviewController(model, view)
     controls = view.filter_controls
     peer = FilterControls()
     controller.register_controls(peer)
@@ -119,7 +287,9 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = FilterView()
-    controller = FilterController(model, view)
+    controller = FilterController(model, parent=view)
+    controller.register_controls(view.filter_controls)
+    _preview = FilterPreviewController(model, view)
     controls = view.filter_controls
     try:
         assert not controls.smoothing_enabled.isEnabled()
@@ -211,7 +381,9 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_update):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = FilterView()
-    controller = FilterController(model, view)
+    controller = FilterController(model, parent=view)
+    controller.register_controls(view.filter_controls)
+    _preview = FilterPreviewController(model, view)
     controls = view.filter_controls
     try:
         times = np.arange(1000) / 1000

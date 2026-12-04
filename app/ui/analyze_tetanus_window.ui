@@ -19,23 +19,8 @@
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">
-        <string>Controls</string>
+        <string>Tetanus analysis</string>
        </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="amplitudeLabel">
-       <property name="text"><string>Total visible amplitude</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QDoubleSpinBox" name="amplitudeSpinBox">
-       <property name="suffix"><string> V</string></property>
-       <property name="decimals"><number>6</number></property>
-       <property name="minimum"><double>0.000001</double></property>
-       <property name="maximum"><double>1000000.000000</double></property>
-       <property name="singleStep"><double>0.010000</double></property>
-       <property name="value"><double>0.100000</double></property>
       </widget>
      </item>
      <item>
@@ -49,18 +34,6 @@
         <widget class="QLineEdit" name="detectionStartLineEdit">
          <property name="placeholderText"><string>From start</string></property>
          <property name="toolTip"><string>Optional inclusive lower time bound. Left click the plot to set it.</string></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QCheckBox" name="showDetectionStartCheckBox">
-         <property name="text"><string>Show bound</string></property>
-         <property name="checked"><bool>true</bool></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QCheckBox" name="showStimulusStartsCheckBox">
-         <property name="text"><string>Stimulus starts</string></property>
-         <property name="checked"><bool>true</bool></property>
         </widget>
        </item>
       </layout>
@@ -78,12 +51,6 @@
          <property name="toolTip"><string>Optional inclusive upper time bound. Right click the plot to set it.</string></property>
         </widget>
        </item>
-       <item>
-        <widget class="QCheckBox" name="showDetectionEndCheckBox">
-         <property name="text"><string>Show bound</string></property>
-         <property name="checked"><bool>true</bool></property>
-        </widget>
-       </item>
       </layout>
      </item>
      <item>
@@ -91,24 +58,6 @@
        <property name="text"><string/></property>
        <property name="wordWrap"><bool>true</bool></property>
       </widget>
-     </item>
-     <item>
-      <layout class="QHBoxLayout" name="extremaLayout">
-       <item>
-        <widget class="QCheckBox" name="minCheckBox">
-         <property name="text"><string>Min</string></property>
-         <property name="toolTip"><string>Mark the first minimum per stimulus for every pin.</string></property>
-         <property name="checked"><bool>true</bool></property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QCheckBox" name="maxCheckBox">
-         <property name="text"><string>Max</string></property>
-         <property name="toolTip"><string>Mark the first maximum per stimulus for every pin.</string></property>
-         <property name="checked"><bool>true</bool></property>
-        </widget>
-       </item>
-      </layout>
      </item>
      <item>
       <widget class="QLabel" name="recordingStatusLabel">

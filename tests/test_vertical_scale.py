@@ -10,6 +10,7 @@ from app.feature.analysis.vertical_scale import (
 def test_default_amplitude_uses_absolute_finite_values_and_visible_count():
     values = np.array([[np.nan, np.inf], [2.0, -3.0]])
     assert default_total_amplitude(values, 2) == pytest.approx(14.4)
+    assert default_total_amplitude(iter(values.T), 2) == pytest.approx(14.4)
     assert default_total_amplitude(np.full(4, np.nan), 4) == pytest.approx(0.004)
     assert default_total_amplitude(np.full(3, 2.0), 1) == pytest.approx(4.8)
 

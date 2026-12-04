@@ -17,7 +17,7 @@ from app.shared.view_helpers import set_font_size
 def main():
     parser = argparse.ArgumentParser(description="Wormenpracticum lab application")
     parser.add_argument(
-        "--recording", type=Path, help="Open a CSV recording in Analyze IO"
+        "--recording", type=Path, help="Load a CSV recording at startup"
     )
     args, qt_args = parser.parse_known_args()
     # Avoid scaling issues on high DPI displays.
@@ -40,7 +40,6 @@ def main():
     controller.app_view.setWindowIcon(app_icon)
     if args.recording is not None:
         controller.load_experiment_data(str(args.recording))
-        controller.app_view.set_current_tab(controller.analyze_io_view)
     controller.start()
 
     sys.exit(app.exec())

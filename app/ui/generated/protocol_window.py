@@ -88,11 +88,6 @@ class Ui_ProtocolWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_lanes = QLabel(ProtocolWindow)
-        self.title_lanes.setObjectName(u"title_lanes")
-
-        self.rightLayout.addWidget(self.title_lanes)
-
 
         self.flowLayout.addLayout(self.rightLayout)
 
@@ -117,6 +112,5 @@ class Ui_ProtocolWindow(object):
         self.actualSampleRateLabel.setText(QCoreApplication.translate("ProtocolWindow", u"0 Hz", None))
         self.nidaqStatusLabel.setText(QCoreApplication.translate("ProtocolWindow", u"Status: NI-DAQ unavailable", None))
         self.pushButton.setText(QCoreApplication.translate("ProtocolWindow", u"Record", None))
-        self.title_lanes.setText(QCoreApplication.translate("ProtocolWindow", u"Pin assignments", None))
     # retranslateUi
 

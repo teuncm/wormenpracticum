@@ -17,7 +17,8 @@ class StimulusController:
     def __init__(self, app_model: AppModel, stimulus_view: StimulusView):
         self.app_model = app_model
         self.stimulus_view = stimulus_view
-        self._preview_bounds = None
+        self._preview_time_bounds: tuple[float, float] | None = None
+        self._timing_drag_offset_s = 0.0
 
         self.connect_data_signals()
         self._on_model_stim_config_changed()
@@ -27,22 +28,41 @@ class StimulusController:
         self.stimulus_view.stimulusChanged.connect(self._on_view_stim_config_changed)
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
         self.stimulus_view.stepChanged.connect(self.update_plot)
-        self.stimulus_view.stimulusHighlightChanged.connect(self.update_plot)
-        self.stimulus_view.voltageBoundaryChanged.connect(self.update_plot)
         self.stimulus_view.previewPulseClicked.connect(
             self.stimulus_view.ui.segmentTabWidget.setCurrentIndex
         )
         self.stimulus_view.start_handle.dragged.connect(self._drag_pulse_start)
         self.stimulus_view.end_handle.dragged.connect(self._drag_pulse_end)
+        self.stimulus_view.start_handle.drag_started.connect(self._begin_pulse_drag)
+        self.stimulus_view.end_handle.drag_started.connect(
+            lambda: self._begin_pulse_drag(duration_handle=True)
+        )
         for handle in (self.stimulus_view.start_handle, self.stimulus_view.end_handle):
             handle.sigPositionChangeFinished.connect(self._finish_pulse_drag)
 
     def _finish_pulse_drag(self, *_):
         """Refresh handle visibility without changing the user's view on release."""
+        self._timing_drag_offset_s = 0.0
         self.update_plot()
 
+    def _begin_pulse_drag(self, *, duration_handle: bool = False) -> None:
+        """Anchor horizontal movement to the pulse timing before clipping or sampling."""
+        tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
+        if not isinstance(tab, PulseTabView):
+            return
+        step = self.stimulus_view.stimulus_cards.current_step
+        spins = tab.spinboxes
+        pulse_time = spins["start_s"].value() + step * spins["step_start_s"].value()
+        handle = self.stimulus_view.start_handle
+        if duration_handle:
+            pulse_time += max(
+                0.0, spins["dur_s"].value() + step * spins["step_dur_s"].value()
+            )
+            handle = self.stimulus_view.end_handle
+        self._timing_drag_offset_s = pulse_time - handle.pos().x()
+
     def _on_model_stim_config_changed(self):
-        """Redraw the stimulus and refit when its time or voltage bounds change."""
+        """Redraw the stimulus and refit only when its duration changes."""
         # Drag edits already update the open tab. Keep the axes still under the pointer.
         dragging = (
             self.stimulus_view.start_handle.moving
@@ -51,24 +71,13 @@ class StimulusController:
         if not dragging:
             self.update_ui_from_model()
 
-        bounds = self._get_preview_bounds()
-        self.stimulus_view.stimulus_cards.set_sequence(
-            self.app_model.stim_generator, bounds[1][1]
-        )
+        self.stimulus_view.stimulus_cards.set_sequence(self.app_model.stim_generator)
         self.update_plot()
 
-        if not dragging and bounds != self._preview_bounds:
-            x_range, y_range = bounds
-            self.stimulus_view.preview_view_box.setRange(xRange=x_range, yRange=y_range)
-        self._preview_bounds = bounds
-
-    def _get_preview_bounds(self):
-        # Use bounds across every stimulus so stepping preserves the voltage scale.
-        generator = self.app_model.stim_generator
-        _, peak_v = self.app_model.get_y_bounds()
-        limit_v = generator.config.limit_v
-        span_v = min(peak_v, limit_v) if peak_v else limit_v
-        return self.app_model.get_x_bounds(), (-span_v, span_v)
+        time_bounds = self.app_model.get_x_bounds()
+        if not dragging and time_bounds != self._preview_time_bounds:
+            self.stimulus_view.preview_view_box.fit_x(*time_bounds)
+            self._preview_time_bounds = time_bounds
 
     def _drag_pulse_start(self, position: QPointF) -> None:
         tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
@@ -84,7 +93,9 @@ class StimulusController:
             height = max(0.0, height) * (-1 if first_phase < 0 else 1)
         self._set_pulse_fields(
             tab,
-            start_s=position.x() - step * spins["step_start_s"].value(),
+            start_s=position.x()
+            + self._timing_drag_offset_s
+            - step * spins["step_start_s"].value(),
             amp_v=height - step * spins["step_amp_v"].value(),
         )
 
@@ -97,7 +108,11 @@ class StimulusController:
         # Convert the dragged endpoint at this step back to the base duration.
         start_s = spins["start_s"].value() + step * spins["step_start_s"].value()
         self._set_pulse_fields(
-            tab, dur_s=position.x() - start_s - step * spins["step_dur_s"].value()
+            tab,
+            dur_s=position.x()
+            + self._timing_drag_offset_s
+            - start_s
+            - step * spins["step_dur_s"].value(),
         )
 
     def _set_pulse_fields(self, tab: PulseTabView, **values: float) -> None:
@@ -174,15 +189,14 @@ class StimulusController:
         self.stimulus_view.hide_pulse_handles()
         self.stimulus_view.draw_zero_line()
 
-        if self.stimulus_view.ui.show_voltage_boundary_checkbox.isChecked():
-            self.stimulus_view.draw_voltage_limit(
-                self.app_model.stim_generator.config.limit_v
-            )
+        config = self.app_model.stim_generator.config
+        self.stimulus_view.draw_voltage_limit(config.limit_v)
 
-        target_dur = self.app_model.stim_generator.config.stim.dur_s
+        target_dur = config.stim.dur_s
         train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
 
         cur_step = self.stimulus_view.stimulus_cards.current_step
+        self.stimulus_view.plotWidget.setTitle(f"Stimulus {cur_step + 1}")
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
         self.stimulus_view.update_train_plot((t, y), color="k", width=1)
         stimulus = self.app_model.stim_generator.stims[cur_step]
@@ -194,10 +208,7 @@ class StimulusController:
 
         cur_tab = self.stimulus_view.ui.segmentTabWidget.currentIndex()
         pulses = stimulus.pulses
-        if (
-            self.stimulus_view.ui.highlight_selected_pulse_checkbox.isChecked()
-            and 0 <= cur_tab < len(pulses)
-        ):
+        if 0 <= cur_tab < len(pulses):
             pulse = pulses[cur_tab]
             if pulse.dur_s <= 0:
                 if 0 <= pulse.start_s <= target_dur:
@@ -206,10 +217,6 @@ class StimulusController:
                     self.stimulus_view.show_duration_handle(pulse.start_s)
             else:
                 self._plot_highlighted_pulse(pulse, train_plot_sr, cur_step, cur_tab)
-
-        self.stimulus_view.show_step_position(
-            cur_step, self.app_model.stim_generator.config.n_steps
-        )
 
     def _plot_highlighted_pulse(
         self, pulse: Pulse, sample_rate: float, step: int, tab: int

@@ -15,9 +15,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDoubleSpinBox, QHBoxLayout,
-    QLabel, QLineEdit, QSizePolicy, QSpacerItem,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
+    QSizePolicy, QSpacerItem, QVBoxLayout, QWidget)
 
 class Ui_AnalyzeTetanusWindow(object):
     def setupUi(self, AnalyzeTetanusWindow):
@@ -33,21 +32,6 @@ class Ui_AnalyzeTetanusWindow(object):
 
         self.leftLayout.addWidget(self.title_controls)
 
-        self.amplitudeLabel = QLabel(AnalyzeTetanusWindow)
-        self.amplitudeLabel.setObjectName(u"amplitudeLabel")
-
-        self.leftLayout.addWidget(self.amplitudeLabel)
-
-        self.amplitudeSpinBox = QDoubleSpinBox(AnalyzeTetanusWindow)
-        self.amplitudeSpinBox.setObjectName(u"amplitudeSpinBox")
-        self.amplitudeSpinBox.setDecimals(6)
-        self.amplitudeSpinBox.setMinimum(0.000001000000000)
-        self.amplitudeSpinBox.setMaximum(1000000.000000000000000)
-        self.amplitudeSpinBox.setSingleStep(0.010000000000000)
-        self.amplitudeSpinBox.setValue(0.100000000000000)
-
-        self.leftLayout.addWidget(self.amplitudeSpinBox)
-
         self.detectionStartLabel = QLabel(AnalyzeTetanusWindow)
         self.detectionStartLabel.setObjectName(u"detectionStartLabel")
 
@@ -59,18 +43,6 @@ class Ui_AnalyzeTetanusWindow(object):
         self.detectionStartLineEdit.setObjectName(u"detectionStartLineEdit")
 
         self.detectionStartLayout.addWidget(self.detectionStartLineEdit)
-
-        self.showDetectionStartCheckBox = QCheckBox(AnalyzeTetanusWindow)
-        self.showDetectionStartCheckBox.setObjectName(u"showDetectionStartCheckBox")
-        self.showDetectionStartCheckBox.setChecked(True)
-
-        self.detectionStartLayout.addWidget(self.showDetectionStartCheckBox)
-
-        self.showStimulusStartsCheckBox = QCheckBox(AnalyzeTetanusWindow)
-        self.showStimulusStartsCheckBox.setObjectName(u"showStimulusStartsCheckBox")
-        self.showStimulusStartsCheckBox.setChecked(True)
-
-        self.detectionStartLayout.addWidget(self.showStimulusStartsCheckBox)
 
 
         self.leftLayout.addLayout(self.detectionStartLayout)
@@ -87,12 +59,6 @@ class Ui_AnalyzeTetanusWindow(object):
 
         self.detectionEndLayout.addWidget(self.detectionEndLineEdit)
 
-        self.showDetectionEndCheckBox = QCheckBox(AnalyzeTetanusWindow)
-        self.showDetectionEndCheckBox.setObjectName(u"showDetectionEndCheckBox")
-        self.showDetectionEndCheckBox.setChecked(True)
-
-        self.detectionEndLayout.addWidget(self.showDetectionEndCheckBox)
-
 
         self.leftLayout.addLayout(self.detectionEndLayout)
 
@@ -101,23 +67,6 @@ class Ui_AnalyzeTetanusWindow(object):
         self.regionErrorLabel.setWordWrap(True)
 
         self.leftLayout.addWidget(self.regionErrorLabel)
-
-        self.extremaLayout = QHBoxLayout()
-        self.extremaLayout.setObjectName(u"extremaLayout")
-        self.minCheckBox = QCheckBox(AnalyzeTetanusWindow)
-        self.minCheckBox.setObjectName(u"minCheckBox")
-        self.minCheckBox.setChecked(True)
-
-        self.extremaLayout.addWidget(self.minCheckBox)
-
-        self.maxCheckBox = QCheckBox(AnalyzeTetanusWindow)
-        self.maxCheckBox.setObjectName(u"maxCheckBox")
-        self.maxCheckBox.setChecked(True)
-
-        self.extremaLayout.addWidget(self.maxCheckBox)
-
-
-        self.leftLayout.addLayout(self.extremaLayout)
 
         self.recordingStatusLabel = QLabel(AnalyzeTetanusWindow)
         self.recordingStatusLabel.setObjectName(u"recordingStatusLabel")
@@ -152,31 +101,18 @@ class Ui_AnalyzeTetanusWindow(object):
 
     def retranslateUi(self, AnalyzeTetanusWindow):
         AnalyzeTetanusWindow.setWindowTitle(QCoreApplication.translate("AnalyzeTetanusWindow", u"Analyze tetanus", None))
-        self.title_controls.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Controls", None))
-        self.amplitudeLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Total visible amplitude", None))
-        self.amplitudeSpinBox.setSuffix(QCoreApplication.translate("AnalyzeTetanusWindow", u" V", None))
+        self.title_controls.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Tetanus analysis", None))
         self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection start (ms within stimulus)", None))
         self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeTetanusWindow", u"From start", None))
 #if QT_CONFIG(tooltip)
         self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive lower time bound. Left click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
-        self.showDetectionStartCheckBox.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Show bound", None))
-        self.showStimulusStartsCheckBox.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Stimulus starts", None))
         self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection end (ms within stimulus)", None))
         self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeTetanusWindow", u"To end", None))
 #if QT_CONFIG(tooltip)
         self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive upper time bound. Right click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
-        self.showDetectionEndCheckBox.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Show bound", None))
         self.regionErrorLabel.setText("")
-        self.minCheckBox.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Min", None))
-#if QT_CONFIG(tooltip)
-        self.minCheckBox.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Mark the first minimum per stimulus for every pin.", None))
-#endif // QT_CONFIG(tooltip)
-        self.maxCheckBox.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Max", None))
-#if QT_CONFIG(tooltip)
-        self.maxCheckBox.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Mark the first maximum per stimulus for every pin.", None))
-#endif // QT_CONFIG(tooltip)
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Load a recording to compare responses across all pins.", None))
         self.title_overview.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Pulse responses across pins", None))
     # retranslateUi

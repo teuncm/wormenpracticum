@@ -1,61 +1,75 @@
 """Shared amplitude and pin-baseline layout for analysis plots."""
 
+from collections.abc import Iterable, Sequence
+
 import numpy as np
+import pandas as pd
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QFrame
+
+from app.shared.plot_zoom_control import LogarithmicZoomControl
+from app.shared.recording_metadata import recording_sample_rate
+from app.shared.view_helpers import create_plot_widget
 
 
-class VerticalZoomControl(QWidget):
-    """Magnify traces logarithmically relative to the user's base amplitude."""
+class VerticalZoomControl(LogarithmicZoomControl):
+    """Magnify traces logarithmically relative to their fitted voltage range."""
 
-    zoomChanged = Signal(float)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("100×"), alignment=Qt.AlignmentFlag.AlignHCenter)
-
-        self.slider = QSlider(Qt.Orientation.Vertical)
-        self.slider.setAccessibleName("Vertical zoom")
-        self.slider.setRange(0, 200)
-        self.slider.setValue(0)
-        self.slider.setPageStep(10)
-        self.slider.setTickInterval(100)
-        self.slider.setTickPosition(QSlider.TickPosition.TicksBothSides)
-        layout.addWidget(self.slider, 1, Qt.AlignmentFlag.AlignHCenter)
-        layout.addWidget(QLabel("1×"), alignment=Qt.AlignmentFlag.AlignHCenter)
-        self.setToolTip(
-            "Vertical zoom relative to Total visible amplitude. 1× restores that range."
-        )
-        self.slider.valueChanged.connect(self._zoom_changed)
+    def __init__(self) -> None:
+        super().__init__(1, 100)
+        self._base_amplitude = 1.0
+        self.setToolTip("Vertical zoom. 1× restores the fitted voltage range.")
         self.setEnabled(False)
 
+    def fit_amplitude(
+        self, data: pd.DataFrame, channels: Sequence[str], channel_count: int
+    ) -> None:
+        """Fit each channel directly without materializing a matrix of all samples."""
+        columns = (data[channel].to_numpy(dtype=float) for channel in channels)
+        self._base_amplitude = default_total_amplitude(columns, channel_count)
+
     @property
-    def factor(self) -> float:
-        """Return logarithmic magnification from 1 at the bottom to 100 at the top."""
-        return 100 ** (self.slider.value() / 200)
-
-    def visible_amplitude(self, base_amplitude: float) -> float:
+    def visible_amplitude(self) -> float:
         """Derive the range from the base value without compounding slider changes."""
-        return base_amplitude / self.factor
-
-    def _zoom_changed(self, _value: int) -> None:
-        self.zoomChanged.emit(self.factor)
+        return self._base_amplitude / self.factor
 
 
-def add_vertical_zoom(right_layout, plot_frame: QWidget) -> VerticalZoomControl:
-    """Place the common zoom slider on the left side of an analysis plot."""
-    row = QHBoxLayout()
+def create_analysis_trace_plot(
+    *, x_label: str = "Time", view_box: pg.ViewBox | None = None
+) -> tuple[QFrame, pg.PlotWidget, VerticalZoomControl]:
+    """Give the trace plot and its vertical zoom slider a shared frame."""
     control = VerticalZoomControl()
-    row.addWidget(control)
-    row.addWidget(plot_frame, 1)
-    right_layout.addLayout(row)
-    return control
+    frame, plot = create_plot_widget(
+        x_label=x_label,
+        x_units="s",
+        y_label="Voltage",
+        y_units="V",
+        view_box=view_box,
+        left_widget=control,
+    )
+
+    control.match_plot_palette(plot)
+    return frame, plot, control
 
 
-def default_total_amplitude(values: np.ndarray, channel_count: int) -> float:
+def set_sample_zoom_limit(
+    plot: pg.PlotWidget, data: pd.DataFrame | None, metadata: dict
+) -> None:
+    """Keep the visible time span at least twenty sample periods when possible."""
+    minimum_span = None
+    if data is not None and not data.empty:
+        try:
+            rate = recording_sample_rate(data, metadata.get("sample_rate_hz"))
+        except (ValueError, TypeError):
+            pass
+        else:
+            minimum_span = 20 / rate
+    plot.getViewBox().setLimits(minXRange=minimum_span)
+
+
+def default_total_amplitude(
+    values: np.ndarray | Iterable[np.ndarray], channel_count: int
+) -> float:
     """Return a finite default total span that contains centered pin traces.
 
     Use the largest absolute voltage so constant DC traces remain visible around
@@ -63,9 +77,17 @@ def default_total_amplitude(values: np.ndarray, channel_count: int) -> float:
     usable, while multiplying by the visible channel count preserves per-pin
     spacing as the total span grows.
     """
-    numeric = np.asarray(values, dtype=float)
-    finite = numeric[np.isfinite(numeric)]
-    extent = float(np.max(np.abs(finite))) if finite.size else 0.0
+    arrays = (values,) if isinstance(values, np.ndarray) else values
+    extent = 0.0
+    for array in arrays:
+        numeric = np.asarray(array, dtype=float)
+        finite = np.isfinite(numeric)
+        if not finite.all():
+            numeric = numeric[finite]
+        # Reduce the finite samples without allocating their absolute values.
+        minimum = float(numeric.min(initial=0))
+        maximum = float(numeric.max(initial=0))
+        extent = max(extent, -minimum, maximum)
     return max(0.001, 2 * extent * 1.2) * max(1, int(channel_count))
 
 
@@ -76,6 +98,19 @@ def vertical_pin_layout(
     count = max(1, int(channel_count))
     spacing = float(amplitude) / count
     return spacing, [rank * spacing for rank in range(count)]
+
+
+def position_stacked_traces(
+    curves: Sequence[pg.PlotDataItem],
+    labels: list[pg.TextItem],
+    offsets: list[float],
+) -> None:
+    """Move pin baselines while keeping the recorded sample arrays intact."""
+    for curve, label, offset in zip(curves, labels, offsets, strict=True):
+        if curve.pos().y() != offset:
+            curve.setPos(0, offset)
+        if label.pos().y() != offset:
+            label.setPos(label.pos().x(), offset)
 
 
 def apply_vertical_range(

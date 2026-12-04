@@ -54,6 +54,7 @@ class AppModel(QObject):
 
         self.stim_generator = StimulusGenerator(self.stim_config)
         self.filtered_data_df = None
+        self.applied_filter_config: FilterConfig | None = None
 
     def export_state(self):
         """Export editable experiment settings for saving or resetting."""
@@ -65,6 +66,16 @@ class AppModel(QObject):
 
     def import_state(self, state: dict):
         """Restore settings from a saved state and notify the affected views."""
+        # A protocol file can contain both sections. Decode both before applying either.
+        protocol = (
+            ProtocolConfig(**state["protocol_config"])
+            if "protocol_config" in state
+            else None
+        )
+        filters = (
+            FilterConfig(**state["filter_config"]) if "filter_config" in state else None
+        )
+
         if "stim_config" in state:
             pulse_objects = [
                 Pulse(**pulse_dict) for pulse_dict in state["stim_config"]["pulses"]
@@ -74,12 +85,12 @@ class AppModel(QObject):
 
             self.update_stim_config(StimulusConfig(**state["stim_config"]))
 
-        if "protocol_config" in state:
-            self.protocol_config = ProtocolConfig(**state["protocol_config"])
+        if protocol is not None:
+            self.protocol_config = protocol
             self.protocol_config_changed.emit()
 
-        if "filter_config" in state:
-            self.filter_config = FilterConfig(**state["filter_config"])
+        if filters is not None:
+            self.filter_config = filters
             self.filter_config_changed.emit()
 
         if "experiment_config" in state:
@@ -93,6 +104,7 @@ class AppModel(QObject):
         """Clear the loaded recording and its metadata, then refresh analysis views."""
         self.raw_data_df = None
         self.filtered_data_df = None
+        self.applied_filter_config = None
         self.experiment_config = {}
         self.experiment_metadata = {}
         self.recording_revision += 1
@@ -105,6 +117,7 @@ class AppModel(QObject):
 
         self.raw_data_df = df
         self.filtered_data_df = df
+        self.applied_filter_config = None
         self.recording_revision += 1
         self.experiment_data_changed.emit()
 
@@ -114,20 +127,33 @@ class AppModel(QObject):
         self.experiment_config = copy.deepcopy(config)
         self.raw_data_df = df
         self.filtered_data_df = df
+        self.applied_filter_config = None
         self.recording_revision += 1
         self.experiment_data_changed.emit()
 
-    def update_filtered_data(self, df: pd.DataFrame):
-        """Update filtered data with a new dataframe."""
+    def update_filtered_data(
+        self,
+        df: pd.DataFrame,
+        *,
+        applied_config: FilterConfig | None = None,
+        commit_settings: bool = True,
+    ):
+        """Publish the samples and the settings used to produce them together."""
         # Applying an identity filter still replaces the initial raw-data alias.
         if (
-            self.filtered_data_df is not None
+            applied_config == self.applied_filter_config
+            and self.filtered_data_df is not None
             and self.filtered_data_df is not self.raw_data_df
             and self.filtered_data_df.equals(df)
         ):
+            if commit_settings and applied_config is not None:
+                self.update_filter_config(applied_config)
             return
 
         self.filtered_data_df = df
+        self.applied_filter_config = applied_config
+        if commit_settings and applied_config is not None:
+            self.update_filter_config(applied_config)
         self.experiment_data_changed.emit()
 
     def update_recording_metadata(self, metadata: dict, config: dict):
@@ -149,8 +175,9 @@ class AppModel(QObject):
         if self.stim_config == stim_config:
             return
 
+        stim_generator = StimulusGenerator(stim_config)
         self.stim_config = stim_config
-        self.stim_generator = StimulusGenerator(self.stim_config)
+        self.stim_generator = stim_generator
         self.stim_config_changed.emit()
 
     def update_protocol_config(self, protocol_config: ProtocolConfig):

@@ -1,4 +1,5 @@
 import copy
+from collections.abc import Iterator
 
 import numpy as np
 
@@ -74,14 +75,32 @@ class StimulusGenerator:
         """Clip the samples to the voltage limits set in the stimulus config."""
         return np.clip(samples, -self.config.limit_v, self.config.limit_v)
 
+    def sampled_peak_v(self, sr_hz: float) -> float:
+        """Return the largest output magnitude across the sampled sequence."""
+        limit = self.config.limit_v
+        peak = 0.0
+        for stimulus in self.stims:
+            samples = stimulus.sample(sr_hz)
+            peak = max(
+                peak, -float(samples.min(initial=0.0)), float(samples.max(initial=0.0))
+            )
+            # Once clipping determines the peak, later stimuli cannot raise it.
+            if peak >= limit:
+                return limit
+
+        return peak
+
     def sample_all(self, sr_hz: float) -> tuple[np.ndarray, np.ndarray]:
         """Concatenate all clipped stimuli with one continuous time axis."""
         if not self.stims:
             raise ValueError("At least one stimulus is required.")
-        samples = np.concatenate(
-            [self.clip_samples(stim.sample(sr_hz=sr_hz)) for stim in self.stims]
-        )
+        samples = np.concatenate(list(self.iter_sampled_steps(sr_hz)))
         return samples, sgn.get_time_frame_s(len(samples), sr_hz)
+
+    def iter_sampled_steps(self, sr_hz: float) -> Iterator[np.ndarray]:
+        """Yield each clipped output waveform independently on the sample grid."""
+        for stimulus in self.stims:
+            yield self.clip_samples(stimulus.sample(sr_hz))
 
     def _expand(self) -> None:
         """Expand the stimulus for each step."""

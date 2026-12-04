@@ -1,7 +1,8 @@
 import json
+import os
 from pathlib import Path
 from shutil import copy2, rmtree
-from tempfile import mkdtemp
+from uuid import uuid4
 
 import pandas as pd
 
@@ -17,8 +18,11 @@ def write_recording(
     if destination == sidecar:
         return "The recording CSV and its JSON metadata require different filenames."
 
+    staging = destination.parent / f".recording-{uuid4().hex}"
     try:
-        staging = Path(mkdtemp(prefix=".recording-", dir=destination.parent))
+        # Windows moves retain the staged files' ACLs. Use normal inheritance there
+        # so publishing a recording gives it the same access as a direct save.
+        staging.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     except OSError as exc:
         return str(exc)
 
@@ -110,12 +114,14 @@ def write_metadata(file_path, metadata) -> None | str:
 
 
 def read_metadata(file_path) -> dict | str:
-    """Read metadata from a JSON file."""
+    """Read a JSON object or return a description of the failure."""
     try:
         with open(file_path) as f:
-            return json.load(f)
+            state = json.load(f)
     except (OSError, TypeError, ValueError, RecursionError) as e:
         return str(e)
+
+    return state if isinstance(state, dict) else "Expected a JSON object."
 
 
 def read_recording_metadata(
@@ -126,8 +132,7 @@ def read_recording_metadata(
     if isinstance(state, str):
         return state
     if (
-        not isinstance(state, dict)
-        or "metadata" not in state
+        "metadata" not in state
         or any(
             not isinstance(state.get(key, {}), dict)
             for key in ("metadata", "experiment_config", "stim_config")

@@ -7,20 +7,12 @@ from PySide6.QtCore import (
     QModelIndex,
     QPersistentModelIndex,
     QPointF,
-    QRect,
     QSize,
     Qt,
     Signal,
 )
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import (
-    QApplication,
-    QListView,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QApplication, QListView, QSizePolicy
 
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import TARGET_N_SAMPLES_PULSE_PLOT
@@ -35,18 +27,10 @@ class _StimulusCardModel(QAbstractListModel):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._generator: StimulusGenerator | None = None
-        self._sample_rate_hz: float | None = None
-        self._span_v = 1.0
         self._thumbnails: dict[int, QIcon] = {}
 
-    def set_sequence(
-        self, generator: StimulusGenerator, span_v: float, sample_rate_hz: float | None
-    ) -> None:
-        if (
-            generator is self._generator
-            and span_v == self._span_v
-            and sample_rate_hz == self._sample_rate_hz
-        ):
+    def set_sequence(self, generator: StimulusGenerator) -> None:
+        if generator is self._generator:
             return
 
         # Keep list indexes and scroll position when only the waveforms change.
@@ -55,8 +39,6 @@ class _StimulusCardModel(QAbstractListModel):
             self.beginResetModel()
 
         self._generator = generator
-        self._span_v = span_v
-        self._sample_rate_hz = sample_rate_hz
         self._thumbnails.clear()
 
         if count_changed:
@@ -85,7 +67,7 @@ class _StimulusCardModel(QAbstractListModel):
 
         step = index.row()
         if role == Qt.ItemDataRole.DisplayRole.value:
-            return f"Stimulus {step + 1}"
+            return f"Stim {step + 1}/{self.rowCount()}"
 
         if role == Qt.ItemDataRole.DecorationRole.value and self._generator is not None:
             # Render thumbnails as the list requests them, so editing does not sample every card.
@@ -96,10 +78,7 @@ class _StimulusCardModel(QAbstractListModel):
         return None
 
     def _render_thumbnail(self, generator: StimulusGenerator, step: int) -> QIcon:
-        # The designer uses a dense preview. The Record tab supplies the DAQ rate.
-        rate = self._sample_rate_hz
-        if rate is None:
-            rate = TARGET_N_SAMPLES_PULSE_PLOT / generator.config.stim.dur_s
+        rate = TARGET_N_SAMPLES_PULSE_PLOT / generator.config.stim.dur_s
         samples, _ = generator.sample_at_idx(rate, step)
 
         pixmap = QPixmap(self.thumbnail_size)
@@ -110,6 +89,8 @@ class _StimulusCardModel(QAbstractListModel):
         x_margin, y_margin = 3, 4
         width = pixmap.width() - 2 * x_margin - 1
         center_y = pixmap.height() / 2
+        # Use the same voltage scale for every card, even when the sequence changes.
+        y_scale = (center_y - y_margin) / generator.config.limit_v
 
         with QPainter(pixmap) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -126,7 +107,6 @@ class _StimulusCardModel(QAbstractListModel):
                 changes = np.flatnonzero(samples[:-1] != samples[1:])
                 vertices = np.unique(np.r_[0, changes, changes + 1, samples.size - 1])
                 x_scale = width / (samples.size - 1)
-                y_scale = (center_y - y_margin) / self._span_v
 
                 points = QPolygonF(
                     [
@@ -140,7 +120,7 @@ class _StimulusCardModel(QAbstractListModel):
                 painter.setPen(ink)
                 painter.drawPolyline(points)
             elif samples.size == 1:
-                height = center_y - samples[0] * (center_y - y_margin) / self._span_v
+                height = center_y - samples[0] * y_scale
                 painter.setPen(ink)
                 painter.drawLine(
                     QPointF(x_margin, height), QPointF(x_margin + width, height)
@@ -171,6 +151,8 @@ class StimulusCards(QListView):
         self.setModel(self._cards)
         self.setIconSize(self._cards.thumbnail_size)
         self.selectionModel().currentChanged.connect(self._step_changed)
+        self._cards.modelReset.connect(self._update_card_size)
+        self.horizontalScrollBar().rangeChanged.connect(self._update_strip_height)
         self._update_card_size()
 
     def changeEvent(self, event) -> None:
@@ -180,25 +162,29 @@ class StimulusCards(QListView):
 
     def _update_card_size(self) -> None:
         font = self.fontMetrics()
-        width = max(self.iconSize().width(), font.horizontalAdvance("Stimulus 99")) + 14
-        height = self.iconSize().height() + font.height() + 14
+        digits = "0" * len(str(self._cards.rowCount()))
+        label_width = font.horizontalAdvance(f"Stim {digits}/{digits}")
+        width = max(self.iconSize().width(), label_width) + 14
+        height = self.iconSize().height() + font.height() + 8
 
         self.setGridSize(QSize(width, height))
-        self.setFixedHeight(height + self.horizontalScrollBar().sizeHint().height() + 2)
+        self._update_strip_height()
 
-    def set_sequence(
-        self,
-        generator: StimulusGenerator,
-        span_v: float,
-        *,
-        sample_rate_hz: float | None = None,
-    ) -> None:
+    def _update_strip_height(self) -> None:
+        # A horizontal scrollbar takes up space only when the cards overflow.
+        height = self.gridSize().height() + 2 * self.frameWidth()
+        scrollbar = self.horizontalScrollBar()
+        if scrollbar.maximum() > scrollbar.minimum():
+            height += scrollbar.sizeHint().height()
+        self.setFixedHeight(height)
+
+    def set_sequence(self, generator: StimulusGenerator) -> None:
         """Keep the selected step when editing and clamp it when the sequence shrinks."""
         step = self.current_step
 
         # The controller redraws once after rebuilding the cards and restoring the selection.
         with Blocker(self):
-            self._cards.set_sequence(generator, span_v, sample_rate_hz)
+            self._cards.set_sequence(generator)
             self.select_step(min(step, self._cards.rowCount() - 1))
 
     @property
@@ -215,94 +201,3 @@ class StimulusCards(QListView):
     def _step_changed(self, current, _previous) -> None:
         if current.isValid():
             self.step_selected.emit(current.row())
-
-
-class StimulusDeck(QWidget):
-    """Show the selected waveform on a cover that opens the full card strip."""
-
-    def __init__(self):
-        super().__init__()
-
-        self.toggle_button = QPushButton("Stimulus preview")
-        self.toggle_button.setCheckable(True)
-        self.toggle_button.setEnabled(False)
-        self.toggle_button.setToolTip(
-            "Show or hide all stimulus waveforms. A flat waveform at this sample rate has no stimulation."
-        )
-
-        self.cards = StimulusCards()
-        self.cards.setAccessibleName("Stimuli at the recording sample rate")
-        self.cards.setToolTip("A flat waveform at this sample rate has no stimulation.")
-        self.cards.hide()
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(self.toggle_button, alignment=Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self.cards)
-
-        self.toggle_button.toggled.connect(self._set_expanded)
-        self.cards.step_selected.connect(self._update_cover)
-
-    def set_sequence(
-        self,
-        generator: StimulusGenerator,
-        span_v: float,
-        *,
-        sample_rate_hz: float | None,
-    ) -> None:
-        """Refresh the waveform while keeping the current card and expansion state."""
-        self.cards.set_sequence(generator, span_v, sample_rate_hz=sample_rate_hz)
-        if not self.cards.currentIndex().isValid():
-            self.toggle_button.setChecked(False)
-        self._update_cover()
-
-    def _set_expanded(self, expanded: bool) -> None:
-        self.cards.setVisible(expanded)
-        if expanded:
-            self.cards.scrollTo(self.cards.currentIndex())
-        self._update_cover()
-
-    def _update_cover(self) -> None:
-        current = self.cards.currentIndex()
-        self.toggle_button.setEnabled(current.isValid())
-        if not current.isValid():
-            self.toggle_button.setText("Stimulus preview")
-            self.toggle_button.setAccessibleName("Stimulus preview")
-            self.toggle_button.setIcon(QIcon())
-            return
-
-        count = self.cards.model().rowCount()
-        position = f"Stimulus {self.cards.current_step + 1} of {count}"
-        if self.toggle_button.isChecked():
-            self.toggle_button.setText(f"{position}  ▾")
-            self.toggle_button.setAccessibleName(f"Hide stimulus preview, {position}")
-            self.toggle_button.setIcon(QIcon())
-            return
-
-        self.toggle_button.setText(f"{position}  ▸")
-        self.toggle_button.setAccessibleName(f"Show stimulus preview, {position}")
-        thumbnail = current.data(Qt.ItemDataRole.DecorationRole)
-        if isinstance(thumbnail, QIcon):
-            cover = self._stacked_cover(thumbnail, count)
-            self.toggle_button.setIconSize(cover.size())
-            self.toggle_button.setIcon(QIcon(cover))
-
-    def _stacked_cover(self, thumbnail: QIcon, count: int) -> QPixmap:
-        """Draw the card edges behind the cached waveform thumbnail."""
-        size = self.cards.iconSize()
-        card = QRect(0, 0, size.width() + 2, size.height() + 2)
-        layers = min(count - 1, 2)
-        offset = 3
-        palette = self.palette()
-        cover = QPixmap(card.size() + QSize(layers * offset, layers * offset))
-        cover.fill(Qt.GlobalColor.transparent)
-
-        with QPainter(cover) as painter:
-            painter.setPen(palette.mid().color())
-            painter.setBrush(palette.base())
-            for layer in range(layers, -1, -1):
-                outline = card.translated(layer * offset, layer * offset)
-                painter.drawRect(outline.adjusted(0, 0, -1, -1))
-            painter.drawPixmap(1, 1, thumbnail.pixmap(size))
-
-        return cover

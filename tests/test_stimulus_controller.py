@@ -4,8 +4,10 @@ import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+import pyqtgraph as pg
 import pytest
-from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QIcon, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -15,6 +17,7 @@ from app.feature.stimulus.pulse_tab_view import PulseTabView
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_controller import StimulusController
 from app.feature.stimulus.stimulus_view import StimulusView
+from app.shared.view_helpers import active_plot_item
 
 
 @pytest.mark.parametrize("saved_limit", [0.5, 2.0])
@@ -74,8 +77,7 @@ def test_added_pulses_follow_latest_end_with_two_millisecond_gap(monkeypatch):
         app.processEvents()
 
 
-@pytest.mark.parametrize("highlight", [False, True])
-def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
+def test_delete_all_pulses_and_add_again(monkeypatch):
     app = QApplication.instance() or QApplication([])
     errors = []
     monkeypatch.setattr(sys, "excepthook", lambda *error: errors.append(error))
@@ -92,7 +94,6 @@ def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
             assert tabs.currentWidget() is editor
         assert len(view.findChildren(PulseTabView)) == tabs.count()
 
-        view.ui.highlight_selected_pulse_checkbox.setChecked(highlight)
         view.ui.add_pulse_button.click()
         while tabs.count():
             tabs.tabCloseRequested.emit(tabs.count() - 1)
@@ -106,8 +107,13 @@ def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
         curves = view.plotWidget.listDataItems()
         assert len(curves) == 1
         np.testing.assert_array_equal(curves[0].yData, 0.0)
+        plot = active_plot_item(view.plotWidget)
+        assert {
+            line.pos().y() for line in plot.items if isinstance(line, pg.InfiniteLine)
+        } == {-1.5, 0.0, 1.5}
+        assert not view.start_handle.isVisible()
+        assert not view.end_handle.isVisible()
 
-        view.ui.highlight_selected_pulse_checkbox.setChecked(not highlight)
         view.ui.nSpinBox.setValue(3)
         view.stimulus_cards.select_step(2)
         app.processEvents()
@@ -118,6 +124,9 @@ def test_delete_all_pulses_and_add_again(monkeypatch, highlight):
         assert tabs.count() == 1
         assert len(model.stim_config.stim.pulses) == 1
         controller.update_plot()
+        assert len(view.plotWidget.listDataItems()) == 2
+        assert view.start_handle.isVisible()
+        assert view.end_handle.isVisible()
         assert errors == []
     finally:
         view.close()
@@ -142,29 +151,140 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         )
 
     try:
+        view.resize(1000, 620)
+        view.show()
+        configure_steps(10)
+        app.processEvents()
+        cards = view.stimulus_cards
+        scrollbar = cards.horizontalScrollBar()
+        assert scrollbar.isVisible()
+        scrollable_height = cards.height()
+
         configure_steps(3)
         start_range = view.plotWidget.viewRange()[1]
-        assert start_range[1] >= 0.8
-        assert view.ui.stimulusPositionLabel.text() == "Stimulus 1 of 3"
-        cards = view.stimulus_cards
+        assert start_range == pytest.approx([-1.575, 1.575])
+        title = active_plot_item(view.plotWidget).titleLabel
+        assert not cards.isHidden()
         assert cards.model().rowCount() == 3
         assert cards.currentIndex().row() == 0
+        assert title.text == "Stimulus 1"
 
         cards.setCurrentIndex(cards.model().index(1, 0))
         assert cards.current_step == 1
-        assert view.ui.stimulusPositionLabel.text() == "Stimulus 2 of 3"
 
         view.stimulus_cards.select_step(2)
         assert cards.currentIndex().row() == 2
-        assert view.ui.stimulusPositionLabel.text() == "Stimulus 3 of 3"
+        assert title.text == "Stimulus 3"
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
 
         configure_steps(1)
         assert cards.current_step == 0
         assert cards.model().rowCount() == 1
+        assert title.text == "Stimulus 1"
         assert cards.currentIndex().row() == 0
-        assert view.ui.stimulusPositionLabel.text() == "Stimulus 1 of 1"
-        assert view.plotWidget.viewRange()[1][1] < start_range[1]
+        assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
+        app.processEvents()
+        assert not scrollbar.isVisible()
+        assert cards.height() == scrollable_height - scrollbar.sizeHint().height()
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    _controller = StimulusController(model, view)
+    try:
+        view.resize(1050, 620)
+        view.show()
+        app.processEvents()
+        plot = view.plotWidget
+        box = view.preview_view_box
+        control = view.amplitude_slider
+        slider = control.slider
+        full_time = plot.viewRange()[0]
+        assert full_time == pytest.approx(model.get_x_bounds())
+        assert slider.value() == slider.maximum()
+        assert plot.viewRange()[1] == pytest.approx([-1.575, 1.575])
+        assert box.mouseEnabled() == [True, False]
+
+        slider.setValue(slider.maximum() // 2)
+        assert control.factor == pytest.approx(0.1)
+        mid_voltage = [-0.1575, 0.1575]
+        assert plot.viewRange()[1] == pytest.approx(mid_voltage)
+        assert plot.viewRange()[0] == pytest.approx(full_time)
+
+        viewport = plot.viewport()
+        center = plot.mapFromScene(box.sceneBoundingRect().center())
+        wheel = QWheelEvent(
+            QPointF(center),
+            QPointF(viewport.mapToGlobal(center)),
+            QPoint(),
+            QPoint(0, 120),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        app.sendEvent(viewport, wheel)
+        zoomed_time = plot.viewRange()[0]
+        assert np.ptp(zoomed_time) < np.ptp(full_time)
+        assert plot.viewRange()[1] == pytest.approx(mid_voltage)
+
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=center)
+        QTest.mouseMove(viewport, center + QPoint(40, 20))
+        QTest.mouseRelease(
+            viewport, Qt.MouseButton.LeftButton, pos=center + QPoint(40, 20)
+        )
+        panned_time = plot.viewRange()[0]
+        assert panned_time[0] < zoomed_time[0]
+        assert np.ptp(panned_time) == pytest.approx(np.ptp(zoomed_time))
+        assert plot.viewRange()[1] == pytest.approx(mid_voltage)
+
+        slider.setValue(slider.minimum())
+        assert control.factor == pytest.approx(0.01)
+        min_voltage = [-0.01575, 0.01575]
+        assert plot.viewRange()[1] == pytest.approx(min_voltage)
+        assert plot.viewRange()[0] == pytest.approx(panned_time)
+        view.ui.durSpinBox.setValue(0.03)
+        assert plot.viewRange()[0] == pytest.approx([0, 0.03])
+        assert plot.viewRange()[1] == pytest.approx(min_voltage)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_stimulus_card_scale_stays_fixed_when_voltage_increment_changes():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    controller = StimulusController(model, view)
+    cards = view.stimulus_cards
+
+    def card_image(step: int):
+        icon = cards.model().index(step, 0).data(Qt.ItemDataRole.DecorationRole)
+        assert isinstance(icon, QIcon)
+        return icon.pixmap(cards.iconSize()).toImage()
+
+    def set_increment(voltage: float) -> None:
+        pulse = Pulse(0.3, 0.001, 0.004, step_amp_v=voltage)
+        controller.app_model.update_stim_config(
+            StimulusConfig(dur_s=0.01, limit_v=1.5, pulses=[pulse], n_steps=3)
+        )
+
+    try:
+        set_increment(0.1)
+        first_card = card_image(0)
+        third_card = card_image(2)
+        assert first_card != third_card
+
+        set_increment(0.4)
+        assert card_image(0) == first_card
+        assert card_image(2) != third_card
     finally:
         view.close()
         view.deleteLater()
@@ -237,10 +357,41 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
         assert view.end_handle.isVisible()
         assert view.end_handle.pos().y() == 0.0
         assert view.start_handle.pos().y() < 0.0
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
 
-        view.ui.highlight_selected_pulse_checkbox.setChecked(False)
-        assert not view.start_handle.isVisible()
-        assert not view.end_handle.isVisible()
+
+def test_vertical_drag_keeps_the_time_of_a_clipped_pulse():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    _controller = StimulusController(model, view)
+    try:
+        model.update_stim_config(
+            StimulusConfig(
+                0.02,
+                1.5,
+                [Pulse(0.1, 0.001, 0.004, step_start_s=-0.002, is_monophasic=True)],
+                n_steps=2,
+            )
+        )
+        view.stimulus_cards.select_step(1)
+        handle = view.start_handle
+        assert handle.pos().x() == 0
+        end_before = view.end_handle.pos().x()
+
+        handle.moving = True
+        handle.drag_started.emit()
+        handle.dragged.emit(QPointF(handle.pos().x(), 0.3))
+        handle.moving = False
+        handle.sigPositionChangeFinished.emit(handle)
+
+        pulse = model.stim_generator.stims[1].pulses[0]
+        assert pulse.start_s == pytest.approx(-0.001)
+        assert pulse.amp_v == pytest.approx(0.3)
+        assert view.end_handle.pos().x() == pytest.approx(end_before)
     finally:
         view.close()
         view.deleteLater()
@@ -329,10 +480,14 @@ def test_preview_cursors_follow_pulse_selection_and_drag_handles():
         drag_end = check_cursor(0.047, 0.3, Qt.CursorShape.SizeHorCursor)
         QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=drag_end)
 
-        view.ui.highlight_selected_pulse_checkbox.setChecked(False)
+        check_cursor(0.038, 0.15, Qt.CursorShape.PointingHandCursor)
         view_box.setYRange(-0.2, 0.2, padding=0)
         check_cursor(0.038, 0.15, Qt.CursorShape.PointingHandCursor)
         check_cursor(0.026, 0.15, Qt.CursorShape.ArrowCursor)
+
+        position = check_cursor(0.011, 0.15, Qt.CursorShape.PointingHandCursor)
+        QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=position)
+        assert view.ui.segmentTabWidget.currentIndex() == 0
     finally:
         view.close()
         view.deleteLater()

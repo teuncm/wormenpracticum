@@ -1,22 +1,34 @@
 from dataclasses import replace
 
+from PySide6.QtWidgets import QTabWidget
+
 from app.app_model import AppModel
 from app.feature.acquisition.protocol_config import PinRole
 from app.feature.acquisition.protocol_view import ProtocolView
+from app.shared.deferred_tab_draw import DeferredTabDraw
 
 
 class ProtocolController:
     """Apply recording edits to the model and render the committed configuration."""
 
-    def __init__(self, app_model: AppModel, protocol_view: ProtocolView):
+    def __init__(
+        self,
+        app_model: AppModel,
+        protocol_view: ProtocolView,
+        *,
+        tabs: QTabWidget | None = None,
+    ):
         self.app_model = app_model
         self.protocol_view = protocol_view
+
+        page = protocol_view.parentWidget() if tabs is not None else None
+        self._preview_draw = DeferredTabDraw(self._draw_stimulus_preview, page, tabs)
 
         protocol_view.pin_role_requested.connect(self._change_pin_role)
         protocol_view.record_all_requested.connect(self._set_all_recording_pins)
         protocol_view.sample_rate_changed.connect(self._change_sample_rate)
         app_model.protocol_config_changed.connect(self.update_ui_from_model)
-        app_model.stim_config_changed.connect(self._update_stimulus_preview)
+        app_model.stim_config_changed.connect(self._preview_draw.request)
 
         self.update_ui_from_model()
 
@@ -39,12 +51,22 @@ class ProtocolController:
 
     def update_ui_from_model(self) -> None:
         self.protocol_view.update_from_config(self.app_model.protocol_config)
-        self._update_stimulus_preview()
+        self._preview_draw.request()
 
-    def _update_stimulus_preview(self) -> None:
+    def _draw_stimulus_preview(self) -> None:
         generator = self.app_model.stim_generator
-        self.protocol_view.stimulus_deck.set_sequence(
-            generator,
-            generator.config.limit_v,
-            sample_rate_hz=self.protocol_view.actual_sample_rate_hz,
+        rate = self.protocol_view.actual_sample_rate_hz
+
+        peak_v = generator.sampled_peak_v(rate) if rate is not None else 0.0
+        self.protocol_view.set_sampled_stimulus_range(
+            generator.config.stim.dur_s, peak_v or generator.config.limit_v
         )
+
+        if not generator.stims:
+            self.protocol_view.clear_sampled_stimuli("no stimuli configured")
+        elif rate is None:
+            self.protocol_view.clear_sampled_stimuli("select a recording pin")
+        else:
+            self.protocol_view.show_sampled_stimuli(
+                generator.iter_sampled_steps(rate), rate
+            )

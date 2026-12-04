@@ -10,10 +10,9 @@ from app.app_controller import AppController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.io_recording import StimulusResponse
+from app.feature.analysis.io_recording import StimulusResponse, bounded_extrema
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
-    bounded_extrema,
 )
 from app.feature.filter.filter_config import SmoothingMethod
 from tools.worm_recording_gen import gen_dummy_recording
@@ -155,13 +154,13 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
         controller.analyze_io_view,
         controller.analyze_speed_view,
         controller.analyze_tetanus_view,
-        controller.analyze_yolo_view,
     )
     data, payload = make_artifact_recording()
     metadata = payload["metadata"]
     config = payload["experiment_config"]
     ranges = []
     markers = []
+    plot_items = []
 
     def peak_positions(view):
         return [
@@ -177,19 +176,21 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
             )
             ranges.append(np.array(view.plot_widget.viewRange()))
             markers.append(peak_positions(view))
+            plot_items.append(tuple(view.plot_widget.listDataItems()))
 
-        # Apply an actual filter while only Yolo is active, then open the deferred views.
+        # Apply a filter while only Tetanus is active, then open the deferred views.
         controls = controller.filter_view.filter_controls
         controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
         controls.gaussian_sigma.setValue(0.6)
         controller.filter_controller.apply_filters(controls)
         assert model.filtered_data_df is not data
-        for view, expected_range, old_markers in zip(
-            views, ranges, markers, strict=True
+        for view, expected_range, old_markers, old_plot_items in zip(
+            views, ranges, markers, plot_items, strict=True
         ):
             window.set_current_tab(view)
             assert old_markers and peak_positions(view) != old_markers
             np.testing.assert_array_equal(view.plot_widget.viewRange(), expected_range)
+            assert tuple(view.plot_widget.listDataItems()) == old_plot_items
 
         # A newly loaded recording still gets fitted even if it is filtered before drawing.
         window.set_current_tab(controller.protocol_view)

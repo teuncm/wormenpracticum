@@ -15,10 +15,10 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QDoubleSpinBox,
-    QFormLayout, QHBoxLayout, QLabel, QPushButton,
-    QSizePolicy, QSpacerItem, QSpinBox, QTabWidget,
-    QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QDialog, QDoubleSpinBox, QFormLayout,
+    QHBoxLayout, QLabel, QPushButton, QSizePolicy,
+    QSpacerItem, QSpinBox, QTabWidget, QVBoxLayout,
+    QWidget)
 
 class Ui_StimulusWindow(object):
     def setupUi(self, StimulusWindow):
@@ -65,6 +65,10 @@ class Ui_StimulusWindow(object):
 
         self.leftLayout.addLayout(self.formLayout)
 
+        self.parameterSectionSpacer = QSpacerItem(0, 12, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+
+        self.leftLayout.addItem(self.parameterSectionSpacer)
+
         self.title_pulse = QLabel(StimulusWindow)
         self.title_pulse.setObjectName(u"title_pulse")
 
@@ -82,40 +86,20 @@ class Ui_StimulusWindow(object):
 
         self.leftLayout.addWidget(self.segmentTabWidget)
 
-        self.verticalSpacer = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+        self.bottomSpacer = QSpacerItem(0, 12, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.MinimumExpanding)
 
-        self.leftLayout.addItem(self.verticalSpacer)
+        self.leftLayout.addItem(self.bottomSpacer)
 
+        self.leftLayout.setStretch(6, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_plot = QLabel(StimulusWindow)
-        self.title_plot.setObjectName(u"title_plot")
-
-        self.rightLayout.addWidget(self.title_plot)
-
         self.waveformLayout = QVBoxLayout()
         self.waveformLayout.setObjectName(u"waveformLayout")
 
         self.rightLayout.addLayout(self.waveformLayout)
-
-        self.highlight_selected_pulse_checkbox = QCheckBox(StimulusWindow)
-        self.highlight_selected_pulse_checkbox.setObjectName(u"highlight_selected_pulse_checkbox")
-
-        self.rightLayout.addWidget(self.highlight_selected_pulse_checkbox)
-
-        self.show_voltage_boundary_checkbox = QCheckBox(StimulusWindow)
-        self.show_voltage_boundary_checkbox.setObjectName(u"show_voltage_boundary_checkbox")
-        self.show_voltage_boundary_checkbox.setChecked(True)
-
-        self.rightLayout.addWidget(self.show_voltage_boundary_checkbox)
-
-        self.stimulusPositionLabel = QLabel(StimulusWindow)
-        self.stimulusPositionLabel.setObjectName(u"stimulusPositionLabel")
-
-        self.rightLayout.addWidget(self.stimulusPositionLabel)
 
 
         self.flowLayout.addLayout(self.rightLayout)
@@ -138,9 +122,5 @@ class Ui_StimulusWindow(object):
         self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (s)", None))
         self.title_pulse.setText(QCoreApplication.translate("StimulusWindow", u"Pulse parameters", None))
         self.add_pulse_button.setText(QCoreApplication.translate("StimulusWindow", u"Add pulse", None))
-        self.title_plot.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus plot", None))
-        self.highlight_selected_pulse_checkbox.setText(QCoreApplication.translate("StimulusWindow", u"Highlight selected pulse", None))
-        self.show_voltage_boundary_checkbox.setText(QCoreApplication.translate("StimulusWindow", u"Show voltage limit (1.5V)", None))
-        self.stimulusPositionLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus 1 of 1", None))
     # retranslateUi
 

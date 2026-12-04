@@ -126,6 +126,9 @@ def test_debug_snapshot_and_timestamp_only_change_on_manual_refresh(monkeypatch)
 
         refresh.click()
         snapshot = debug.debugTextEdit.toPlainText()
+        debug.debugTextEdit.selectAll()
+        selected_text = debug.debugTextEdit.textCursor().selectedText()
+        assert selected_text.replace("\u2029", "\n") == snapshot
         timestamp = debug.last_refresh_label.text()
         assert timestamp == "Last refresh: 12:00:01"
 
@@ -172,7 +175,7 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         controller.analyze_io_view,
         controller.analyze_speed_view,
         controller.analyze_tetanus_view,
-        controller.analyze_yolo_view,
+        controller.preview_view,
     )
     draws = [MagicMock() for view in views]
     for view, draw in zip(views, draws, strict=True):
@@ -191,19 +194,131 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
             assert draw.call_count == 1
             assert draw.call_args.args[0] is filtered
 
-        # Only the active Yolo tab draws immediately. Already clean tabs skip activation.
+        # Only the active Preview tab draws immediately. Already clean tabs skip activation.
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 1
         controller.app_view.set_current_tab(views[-1])
         model.clear_experiment_data()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
-        draws[-1].assert_called_with(None, {}, {}, preserve_range=False)
+        draws[-1].assert_called_with(
+            None, {}, {}, preserve_range=False, refit_amplitude=True
+        )
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
-        draws[0].assert_called_with(None, {}, {}, preserve_range=False)
+        draws[0].assert_called_with(
+            None, {}, {}, preserve_range=False, refit_amplitude=True
+        )
     finally:
         controller.app_view.close()
+        app.processEvents()
+
+
+def test_io_speed_and_preview_share_pin_and_stimulus_selections():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    window = controller.app_view
+    io = controller.analyze_io_view
+    speed = controller.analyze_speed_view
+    preview = controller.preview_view
+    preview_changes = QSignalSpy(preview.display_selection_changed)
+
+    try:
+        data, payload = gen_dummy_recording(0.02, 5, 4)
+        controller.app_model.update_recording(
+            data, payload["metadata"], payload["experiment_config"]
+        )
+        window.set_current_tab(speed)
+        speed.pins_selector.setText("3, 5-6")
+        speed.pins_selector.editingFinished.emit()
+        speed.ui.stimulusComboBox.setCurrentIndex(2)
+
+        assert preview.ui.pinsLineEdit.text() == "3, 5-6"
+        assert preview.ui.stimuliLineEdit.text() == "3"
+        assert preview_changes.count() == 0
+        assert not preview.curves
+        window.set_current_tab(preview)
+        assert preview._displayed_pins == [3, 5, 6]
+        assert preview._displayed_stimuli == [3]
+
+        preview.ui.pinsLineEdit.setText("6, 8")
+        preview.ui.pinsLineEdit.editingFinished.emit()
+        preview.ui.stimuliLineEdit.setText("2, 4")
+        preview.ui.stimuliLineEdit.editingFinished.emit()
+        window.set_current_tab(io)
+        assert io.pin_selector.currentText().startswith("Pin 6:")
+        assert io.stimuli_selector.text() == "2, 4"
+        assert [response.number for response in io._displayed_responses] == [2, 4]
+        window.set_current_tab(speed)
+        assert speed.ui.stimulusComboBox.currentIndex() == 1
+        assert [label.toPlainText() for label in speed.pin_labels] == ["Pin 6", "Pin 8"]
+
+        window.set_current_tab(io)
+        io.pin_selector.setCurrentIndex(7)
+        io.stimuli_selector.setText("4")
+        io.stimuli_selector.editingFinished.emit()
+        io.stimuli_selector.setText("99")
+        io.stimuli_selector.editingFinished.emit()
+        window.set_current_tab(preview)
+        assert preview._displayed_pins == [8]
+        assert preview._displayed_stimuli == [4]
+        assert preview_changes.count() == 2
+    finally:
+        window.close()
+        app.processEvents()
+
+
+def test_preview_precedes_analysis_tabs_and_uses_its_own_view_actions():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    view = controller.app_view
+    menu = view.ui.menuView
+    tabs = view.ui.tabWidget
+    views = (
+        controller.analyze_io_view,
+        controller.analyze_speed_view,
+        controller.analyze_tetanus_view,
+    )
+
+    def visible_actions():
+        return [
+            action
+            for action in menu.actions()
+            if action.isVisible() and not action.isSeparator()
+        ]
+
+    try:
+        assert [
+            tabs.tabText(index) for index in range(tabs.count())
+            if tabs.isTabVisible(index)
+        ] == ["1. Stimulus", "2. Record", "3. Preview", "4a. IO", "4b. Speed", "4c. Tetanus"]
+        assert visible_actions() == [view.ui.actionDebug]
+
+        view.set_current_tab(controller.preview_view)
+        assert visible_actions() == [
+            view.ui.actionDebug,
+            controller.preview_view.show_stimulus_onsets,
+            controller.preview_view.trace_clipping.action,
+        ]
+        for analysis_view in views:
+            view.set_current_tab(analysis_view)
+            options = analysis_view.display_options
+            assert visible_actions() == [
+                view.ui.actionDebug, *options.actions, analysis_view.trace_clipping.action
+            ]
+            assert all(action.isCheckable() for action in options.actions)
+            assert options.detection_bounds.isChecked()
+
+        views[-1].display_options.detection_bounds.trigger()
+        view.set_current_tab(views[0])
+        assert views[0].display_options.detection_bounds.isChecked()
+        view.set_current_tab(views[-1])
+        assert not views[-1].display_options.detection_bounds.isChecked()
+
+        view.set_current_tab(controller.protocol_view)
+        assert visible_actions() == [view.ui.actionDebug]
+    finally:
+        view.close()
         app.processEvents()
 
 
@@ -217,7 +332,7 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         controller.analyze_io_view,
         controller.analyze_speed_view,
         controller.analyze_tetanus_view,
-        controller.analyze_yolo_view,
+        controller.preview_view,
     )
     editors = []
     for view in views:
@@ -239,8 +354,8 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         assert filter_index >= 0
         assert not tabs.isTabVisible(filter_index)
         for view, editor in zip(views, editors, strict=True):
-            plot_layout = view.ui.rightLayout
-            editor_item = plot_layout.itemAt(plot_layout.count() - 1)
+            sidebar = view.ui.leftLayout
+            editor_item = sidebar.itemAt(sidebar.count() - 1)
             assert editor_item is not None and editor_item.widget() is editor
 
             toggle = editor.findChild(QToolButton)
@@ -257,19 +372,19 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         original = raw.copy()
         model.update_recording(raw, payload["metadata"], payload["experiment_config"])
         controller.app_view.set_current_tab(views[-1])
-        yolo_editor = editors[-1]
-        assert yolo_editor.cutoff_slider.isEnabled()
+        preview_editor = editors[-1]
+        assert preview_editor.cutoff_slider.isEnabled()
 
         # Wait for an update while the active analysis slider is still held down.
-        yolo_editor.cutoff_slider.setSliderDown(True)
+        preview_editor.cutoff_slider.setSliderDown(True)
         update = QEventLoop()
         model.experiment_data_changed.connect(update.quit)
-        yolo_editor.cutoff_slider.setSliderPosition(160)
+        preview_editor.cutoff_slider.setSliderPosition(160)
         QTimer.singleShot(3000, update.quit)
         update.exec()
         model.experiment_data_changed.disconnect(update.quit)
 
-        assert yolo_editor.cutoff_slider.isSliderDown()
+        assert preview_editor.cutoff_slider.isSliderDown()
         assert model.filtered_data_df is not None
         assert model.filtered_data_df is not raw
         assert not model.filtered_data_df.equals(raw)
@@ -282,7 +397,7 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
         assert draws[-1].call_args.args[0] is model.filtered_data_df
         preview.assert_not_called()
-        yolo_editor.cutoff_slider.setSliderDown(False)
+        preview_editor.cutoff_slider.setSliderDown(False)
 
         tabs.setTabVisible(filter_index, True)
         controller.app_view.set_current_tab(controller.filter_view)
@@ -365,7 +480,7 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
     )
     messages = []
     monkeypatch.setattr(
-        QMessageBox, "exec", lambda dialog: messages.append(dialog.text())
+        QMessageBox, "exec", lambda dialog: messages.append(dialog.windowTitle())
     )
     previous_metadata = model.experiment_metadata
     previous_config = model.experiment_config
@@ -378,7 +493,118 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
         assert model.experiment_metadata is previous_metadata
         assert model.experiment_config is previous_config
         assert model.raw_data_df is previous_data
-        assert bool(messages) == (case != "cancel")
+        expected = "Load data" if case == "sidecar_count" else "Load metadata"
+        assert messages == ([] if case == "cancel" else [expected])
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("method", "chooser", "file_operation", "title", "filename"),
+    [
+        (
+            "save_experiment_data",
+            "show_save_dialog",
+            "write_recording",
+            "Save data",
+            "test.csv",
+        ),
+        (
+            "load_experiment_data",
+            "show_load_dialog",
+            "read_data",
+            "Load data",
+            "test.csv",
+        ),
+        (
+            "save_recording_metadata",
+            "show_save_json_dialog",
+            "write_metadata",
+            "Save metadata",
+            "test.json",
+        ),
+        (
+            "load_experiment_metadata",
+            "show_load_json_dialog",
+            "read_recording_metadata",
+            "Load metadata",
+            "test.json",
+        ),
+        (
+            "save_stimulus_state",
+            "show_save_json_dialog",
+            "write_metadata",
+            "Save stimulus",
+            "test.stimulus.json",
+        ),
+        (
+            "load_protocol_state",
+            "show_load_json_dialog",
+            "read_metadata",
+            "Load protocol",
+            "test.json",
+        ),
+    ],
+)
+def test_file_error_names_the_attempted_operation(
+    monkeypatch, tmp_path, method, chooser, file_operation, title, filename
+):
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    controller.app_model.update_recording(pd.DataFrame({"pin1": [0.0]}), {}, {})
+    chosen_path = tmp_path / ("test.csv" if filename.endswith(".csv") else "test.json")
+    monkeypatch.setattr(data_dialog, chooser, lambda: str(chosen_path))
+    monkeypatch.setattr(
+        data_io, file_operation, lambda *args, **kwargs: "Permission denied."
+    )
+
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "exec",
+        lambda dialog: messages.append(
+            (dialog.windowTitle(), dialog.text(), dialog.detailedText())
+        ),
+    )
+    try:
+        getattr(controller, method)()
+        assert messages == [
+            (
+                title,
+                f"Could not {title.lower()}.\n\nPermission denied.",
+                str(tmp_path / filename),
+            )
+        ]
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+
+def test_load_invalid_protocol_reports_the_operation_and_preserves_settings(
+    monkeypatch, tmp_path
+):
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    model = controller.app_model
+    previous = model.export_state()
+    filename = tmp_path / "test.protocol.json"
+    data_io.write_metadata(
+        filename,
+        {
+            "protocol_config": previous["protocol_config"] | {"sample_rate_divider": 2},
+            "filter_config": [],
+        },
+    )
+    monkeypatch.setattr(data_dialog, "show_load_json_dialog", lambda: str(filename))
+    messages = []
+    monkeypatch.setattr(
+        QMessageBox, "exec", lambda dialog: messages.append(dialog.windowTitle())
+    )
+    try:
+        controller.load_protocol_state()
+        assert messages == ["Load protocol"]
+        assert model.export_state() == previous
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -489,6 +715,19 @@ def test_load_csv_without_json_clears_previous_recording_metadata(
         app.processEvents()
 
 
+def test_app_starts_on_stimulus_tab():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    try:
+        controller.start()
+        tabs = controller.app_view.ui.tabWidget
+        assert tabs.currentIndex() == 0
+        assert tabs.currentWidget() is controller.stimulus_view.parentWidget()
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+
 @pytest.mark.parametrize("confirm", [False, True])
 def test_new_experiment_requires_confirmation(monkeypatch, confirm):
     app = QApplication.instance() or QApplication([])
@@ -502,6 +741,7 @@ def test_new_experiment_requires_confirmation(monkeypatch, confirm):
     model.experiment_metadata = {"run": 3}
     original_state = model.export_state()
     tabs = controller.app_view.ui.tabWidget
+    controller.app_view.set_current_tab(controller.protocol_view)
     original_tab = tabs.currentWidget()
     dialogs = []
 

@@ -1,4 +1,5 @@
 import os
+from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -8,6 +9,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from app.app_model import AppModel
+from app.feature.analysis import analyze_view_io as io_module
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.io_recording import StimulusResponse, split_stimulus_responses
@@ -94,14 +96,14 @@ def test_io_amplitude_centers_raw_selected_trace_and_preserves_time_zoom(io_anal
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 2, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
-    view.ui.amplitudeSpinBox.setValue(4.0)
     view.plot_widget.setXRange(0.001, 0.005, padding=0)
     previous_x_range = view.plot_widget.viewRange()[0]
 
-    view.ui.amplitudeSpinBox.setValue(10.0)
+    maximum = view.plot_widget.viewRange()[1][1]
+    view.vertical_zoom.slider.setValue(100)
 
     assert view.plot_widget.viewRange()[0] == pytest.approx(previous_x_range)
-    assert view.plot_widget.viewRange()[1] == pytest.approx((-5.0, 5.0))
+    assert view.plot_widget.viewRange()[1] == pytest.approx((-maximum / 10, maximum / 10))
     np.testing.assert_array_equal(view.curve.getOriginalDataset()[1], data["ai0_(V)"])
     point = view.peak_markers.points()[0]
     assert (
@@ -118,7 +120,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     metadata = payload["metadata"]
     size = metadata["stimulus_size_samples"]
     model.update_recording(data, metadata, payload["experiment_config"])
-    view.ui.minCheckBox.setChecked(False)
+    view.display_options.minimum.setChecked(False)
     assert view.pin_selector.count() == 16
     assert view.plot_widget.listDataItems() == [view.curve, view.peak_markers]
     original_curve = view.curve
@@ -188,11 +190,11 @@ def test_extrema_checkboxes_update_markers_only(io_analysis, show_min, show_max)
     # Tied values make the expected first positions unambiguous for each stimulus.
     data["ai0_(V)"] = np.tile(np.resize([-0.8, -0.8, 0.4, 0.4], size), 3)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
-    assert view.ui.minCheckBox.isChecked() and view.ui.maxCheckBox.isChecked()
+    assert view.display_options.minimum.isChecked() and view.display_options.maximum.isChecked()
     view.plot_widget.setRange(xRange=(0.001, 0.005), yRange=(-1, 1), padding=0)
     previous_range = view.plot_widget.viewRange()
-    view.ui.minCheckBox.setChecked(show_min)
-    view.ui.maxCheckBox.setChecked(show_max)
+    view.display_options.minimum.setChecked(show_min)
+    view.display_options.maximum.setChecked(show_max)
     assert view.plot_widget.viewRange() == previous_range
     # getData() may clip to the visible range; the original dataset stays intact.
     x, y = view.curve.getOriginalDataset()
@@ -207,8 +209,8 @@ def test_extrema_checkboxes_update_markers_only(io_analysis, show_min, show_max)
         assert point.pos().x() == data["t_(s)"].iloc[index]
         assert point.pos().y() == (-0.8 if minimum else 0.4)
     view.pin_selector.setCurrentIndex(1)
-    assert view.ui.minCheckBox.isChecked() == show_min
-    assert view.ui.maxCheckBox.isChecked() == show_max
+    assert view.display_options.minimum.isChecked() == show_min
+    assert view.display_options.maximum.isChecked() == show_max
     assert len(view.peak_markers.points()) == len(points)
 
 
@@ -222,6 +224,148 @@ def test_stimulation_voltages_use_recorded_clipped_samples():
     voltages = [response.stimulus_voltage_v for response in responses]
     assert all(voltage is not None for voltage in voltages)
     np.testing.assert_allclose(np.asarray(voltages, dtype=float), [0.2, 0.25, 0.25])
+
+
+def test_io_reuses_recorded_layout_and_shares_extrema(io_analysis, monkeypatch):
+    model, view, _ = io_analysis
+    layout_type = io_module.RecordedStimulusLayout
+    build_layout = MagicMock(wraps=layout_type.from_recording)
+    measure = MagicMock(wraps=io_module.bounded_extrema)
+    monkeypatch.setattr(layout_type, "from_recording", build_layout)
+    monkeypatch.setattr(io_module, "bounded_extrema", measure)
+    data, payload = gen_dummy_recording(0.01, 3, 4)
+    metadata = payload["metadata"]
+    config = payload["experiment_config"]
+
+    model.update_recording(data, metadata, config)
+    view.ui.detectionStartLineEdit.setText("1")
+    view.ui.detectionEndLineEdit.setText("9")
+    measure.reset_mock()
+    view._apply_detection_region()
+    assert measure.call_count == 3
+    view.display_options.minimum.setChecked(False)
+    assert measure.call_count == 3
+    assert len(view.response_plot.response_points.points()) == 3
+
+    view.pin_selector.setCurrentIndex(1)
+    model.update_filtered_data(data.copy())
+    assert build_layout.call_count == 1
+    model.update_recording_metadata(metadata, config)
+    assert build_layout.call_count == 2
+
+
+def test_io_stimulus_selection_controls_both_plots(io_analysis):
+    model, view, _ = io_analysis
+    data, payload = gen_dummy_recording(0.01, 5, 4)
+    metadata = payload["metadata"]
+    model.update_recording(data, metadata, payload["experiment_config"])
+    size = metadata["stimulus_size_samples"]
+    times = data["t_(s)"].to_numpy()
+    view.ui.detectionStartLineEdit.setText("1")
+    view.ui.detectionEndLineEdit.setText("9")
+    view._apply_detection_region()
+
+    selector = view.stimuli_selector
+    selector.setText("2, 4-5")
+    selector.editingFinished.emit()
+    expected_times = np.r_[times[size : 2 * size], times[2 * size - 1], times[3 * size :]]
+    np.testing.assert_array_equal(view.curve.getOriginalDataset()[0], expected_times)
+    sample_period = 1 / metadata["sample_rate_hz"]
+    selected_range = [times[size], times[-1]]
+    assert view.plot_widget.viewRange()[0] == pytest.approx(selected_range)
+    assert {point.data()["number"] for point in view.peak_markers.points()} == {2, 4, 5}
+    assert len(view.guide_lines["start"]) == 3
+    graph = view.response_plot
+    np.testing.assert_allclose(graph.response_points.getData()[0], [0.2, 0.4, 0.5])
+    graph.minimum_peak.setValue(0.001)
+    assert graph.threshold_line.value() == pytest.approx(0.2)
+
+    selector.setText("7")
+    selector.editingFinished.emit()
+    assert view.stimuli_error.text()
+    filtered = data.copy()
+    filtered["ai0_(V)"] *= 2
+    model.update_filtered_data(filtered)
+    np.testing.assert_array_equal(view.curve.getOriginalDataset()[0], expected_times)
+    assert view.plot_widget.viewRange()[0] == pytest.approx(selected_range)
+    assert len(graph.response_points.points()) == 3
+
+    selector.setText("3")
+    selector.editingFinished.emit()
+    assert view.plot_widget.viewRange()[0] == pytest.approx(
+        [times[2 * size], times[3 * size]]
+    )
+
+    selector.clear()
+    selector.editingFinished.emit()
+    assert view.stimuli_error.isHidden()
+    np.testing.assert_array_equal(view.curve.getOriginalDataset()[0], times)
+    assert view.plot_widget.viewRange()[0] == pytest.approx(
+        [times[0], times[-1] + sample_period]
+    )
+    assert len(graph.response_points.points()) == 5
+    assert graph.threshold_line.value() == pytest.approx(0.1)
+
+
+def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
+    model, view, _ = io_analysis
+    data, payload = gen_dummy_recording(0.01, 3, 4)
+    metadata = payload["metadata"]
+    config = payload["experiment_config"]
+    pulse = config["stim_config"]["pulses"][0]
+    pulse.update(amp_v=0.3, step_amp_v=-0.1)
+
+    # Put a large artifact before the window and the true response four samples later.
+    size = metadata["stimulus_size_samples"]
+    for column, amplitudes in (
+        ("ai0_(V)", [0.1, 0.5, 0.2]),
+        ("ai1_(V)", [0.4, 0.05, 0.01]),
+    ):
+        samples = np.zeros((3, size))
+        samples[:, 0] = 8.0
+        samples[:, 4] = -np.array(amplitudes)
+        data[column] = samples.ravel()
+
+    model.update_recording(data, metadata, config)
+    graph = view.response_plot
+    assert not graph.minimum_peak.isEnabled()
+    assert "detection start and end" in graph.status.text()
+
+    view.ui.detectionStartLineEdit.setText("1")
+    view.ui.detectionEndLineEdit.setText("2")
+    view._apply_detection_region()
+    x, y = graph.response_points.getData()
+    np.testing.assert_allclose(x, [0.3, 0.2, 0.1])
+    np.testing.assert_allclose(y, [0.1, 0.5, 0.2])
+    assert graph.minimum_peak.isEnabled()
+    assert not graph.threshold_line.isVisible()
+
+    graph.minimum_peak.setValue(0.15)
+    assert graph.threshold_line.isVisible()
+    assert graph.threshold_line.value() == pytest.approx(0.1)
+    assert "0.1 V" in graph.status.text()
+
+    view.pin_selector.setCurrentIndex(1)
+    assert graph.threshold_line.value() == pytest.approx(0.3)
+    view.pin_selector.setCurrentIndex(0)
+    previous_range = graph.plot_widget.viewRange()
+
+    filtered = data.copy()
+    filtered["ai0_(V)"] /= 10
+    model.update_filtered_data(filtered)
+    np.testing.assert_allclose(graph.response_points.getData()[1], [0.01, 0.05, 0.02])
+    assert graph.plot_widget.viewRange() == previous_range
+    assert not graph.threshold_line.isVisible()
+    assert "No tested voltage" in graph.status.text()
+
+    view.ui.detectionEndLineEdit.setText("1")
+    view._apply_detection_region()
+    assert not graph.response_points.points().size
+    assert "No finite responses" in graph.status.text()
+
+    model.update_recording_metadata(metadata, {})
+    assert not graph.response_points.points().size
+    assert "Recorded stimulation voltages" in graph.status.text()
 
 
 @pytest.mark.parametrize(

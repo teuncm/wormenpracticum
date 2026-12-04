@@ -102,15 +102,7 @@
     </layout>
    </item>
    <item>
-    <layout class="QVBoxLayout" name="rightLayout">
-     <item>
-      <widget class="QLabel" name="title_lanes">
-       <property name="text">
-        <string>Pin assignments</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
+    <layout class="QVBoxLayout" name="rightLayout"/>
    </item>
   </layout>
  </widget>

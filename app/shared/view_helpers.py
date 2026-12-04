@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSpinBox,
     QTabBar,
-    QVBoxLayout,
+    QWidget,
 )
 
 from app.shared.constants import (
@@ -25,6 +25,7 @@ from app.shared.constants import (
     VIEW_MARGIN_DEFAULT,
     VIEW_SPACING_DEFAULT,
 )
+from app.shared.plot_axis import PlotAxis
 
 
 def set_global_plot_config() -> None:
@@ -44,16 +45,24 @@ def create_plot_widget(
     y_units=None,
     frame: QFrame | None = None,
     view_box: pg.ViewBox | None = None,
+    *,
+    left_widget: QWidget | None = None,
+    axis_items: dict[str, pg.AxisItem] | None = None,
 ) -> tuple[QFrame, pg.PlotWidget]:
-    """Create a plot widget in a frame."""
+    """Create a plot in a frame with optional space for a control on the left."""
     if frame is None:
         frame = QFrame()
         frame.setFrameShape(QFrame.Shape.StyledPanel)
 
-    layout = QVBoxLayout(frame)
+    layout = QHBoxLayout(frame)
     layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
 
-    plot = pg.PlotWidget(viewBox=view_box)
+    axes = dict(axis_items or {})
+    for orientation in ("bottom", "left"):
+        if orientation not in axes:
+            axes[orientation] = PlotAxis(orientation)
+    plot = pg.PlotWidget(viewBox=view_box, axisItems=axes)
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)
@@ -68,7 +77,9 @@ def create_plot_widget(
     if y_label:
         plot.setLabel("left", y_label, units=y_units)
 
-    layout.addWidget(plot)
+    if left_widget is not None:
+        layout.addWidget(left_widget)
+    layout.addWidget(plot, 1)
 
     return frame, plot
 
@@ -119,6 +130,32 @@ def create_guide_line(
     guide_line.setZValue(zValue)
 
     return guide_line
+
+
+def sync_vertical_guides(
+    plot: pg.PlotWidget,
+    lines: list[pg.InfiniteLine],
+    positions: list[float],
+    *,
+    color: str,
+    z_value: int,
+) -> None:
+    """Keep guide graphics in place across redraws and only apply position changes."""
+    for line, position in zip(lines, positions):
+        if line.value() != position:
+            line.setValue(position)
+
+    count = len(positions)
+    if len(lines) > count:
+        for line in lines[count:]:
+            plot.removeItem(line)
+        del lines[count:]
+    elif len(lines) < count:
+        plot_item = active_plot_item(plot)
+        for position in positions[len(lines) :]:
+            line = create_guide_line(position, 90, color=color, zValue=z_value)
+            plot_item.addItem(line, ignoreBounds=True)
+            lines.append(line)
 
 
 def double_spin_helper(

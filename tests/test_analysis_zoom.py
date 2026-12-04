@@ -7,31 +7,172 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pandas as pd
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QPalette, QWheelEvent
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QFrame
 
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.analyze_view_yolo import AnalyzeYoloView
+from app.feature.analysis.preview_view import PreviewView
+from app.feature.analysis.vertical_scale import create_analysis_trace_plot
 from tools.worm_recording_gen import gen_dummy_recording
 
 
 @pytest.mark.parametrize(
+    "view_type", [PreviewView, AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
+)
+def test_recording_trace_zoom_stops_at_twenty_sample_periods(view_type):
+    app = QApplication.instance() or QApplication([])
+    view = view_type()
+    data, payload = gen_dummy_recording(0.02, 2, 4)
+    metadata = payload["metadata"]
+    try:
+        view.set_data(data, metadata, payload["experiment_config"])
+        box = view.plot_widget.getViewBox()
+        box.scaleBy(x=0.0001)
+        lower, upper = box.viewRange()[0]
+        assert upper - lower == pytest.approx(20 / metadata["sample_rate_hz"])
+
+        trace = view.curve if isinstance(view, AnalyzeIOView) else view.curves[0]
+        times, _ = trace.getOriginalDataset()
+        assert times is not None
+        assert np.count_nonzero((lower <= times) & (times <= upper)) >= 20
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_voltage_ticks_change_units_without_moving_the_trace_plot():
+    app = QApplication.instance() or QApplication([])
+    frame, plot, _ = create_analysis_trace_plot()
+    try:
+        frame.resize(700, 400)
+        frame.show()
+        axis = plot.getAxis("left")
+        box = plot.getViewBox()
+        box.setXRange(0, 0.02, padding=0)
+        box.setYRange(-0.2, 0.2, padding=0)
+        app.processEvents()
+        original_geometry = box.geometry()
+        assert axis.labelUnitPrefix == "m"
+
+        box.setXRange(0, 0.000002, padding=0)
+        box.setYRange(-2e-7, 2e-7, padding=0)
+        app.processEvents()
+
+        assert axis.labelUnitPrefix == "n"
+        assert axis.tickStrings([1e-7], axis.autoSIPrefixScale, 1e-7) == ["100"]
+        assert box.geometry() == original_geometry
+
+        # A tight range away from zero needs extra digits in the tick labels.
+        box.setYRange(0.7812, 0.7815, padding=0)
+        app.processEvents()
+        frame.grab()
+        assert axis.labelUnitPrefix == "m"
+        assert box.geometry() == original_geometry
+    finally:
+        frame.close()
+        frame.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("window_type", [AnalyzeIOView, AnalyzeSpeedView])
+def test_io_and_speed_plot_navigation_is_horizontal_and_bounded(window_type):
+    app = QApplication.instance() or QApplication([])
+    view = window_type()
+    data, payload = gen_dummy_recording(0.02, 3, 4)
+    view.set_data(data, payload["metadata"], payload["experiment_config"])
+    if isinstance(view, AnalyzeIOView):
+        view.ui.detectionStartLineEdit.setText("1")
+        view.ui.detectionEndLineEdit.setText("15")
+        view._apply_detection_region()
+        secondary = view.response_plot.plot_widget
+    else:
+        secondary = view.timing_plot
+
+    try:
+        view.resize(1050, 620)
+        view.show()
+        app.processEvents()
+        for plot in (view.plot_widget, secondary):
+            box = plot.getViewBox()
+            assert box.mouseEnabled() == [True, False]
+            full_x, original_y = plot.viewRange()
+            span = full_x[1] - full_x[0]
+            viewport = plot.viewport()
+            center = plot.mapFromScene(box.sceneBoundingRect().center())
+
+            wheel = QWheelEvent(
+                QPointF(center),
+                QPointF(viewport.mapToGlobal(center)),
+                QPoint(),
+                QPoint(0, 120),
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+                Qt.ScrollPhase.NoScrollPhase,
+                False,
+            )
+            app.sendEvent(viewport, wheel)
+            zoomed_x, y_range = plot.viewRange()
+            assert zoomed_x[1] - zoomed_x[0] < span
+            assert y_range == pytest.approx(original_y)
+
+            QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=center)
+            QTest.mouseMove(viewport, center + QPoint(40, 20))
+            QTest.mouseRelease(
+                viewport, Qt.MouseButton.LeftButton, pos=center + QPoint(40, 20)
+            )
+            assert plot.viewRange()[0][0] < zoomed_x[0]
+            assert plot.viewRange()[1] == pytest.approx(original_y)
+
+            # Pan and zoom requests well beyond the data are clamped at both edges.
+            box.translateBy(x=-10 * span)
+            assert plot.viewRange()[0][0] == pytest.approx(full_x[0])
+            box.translateBy(x=10 * span)
+            assert plot.viewRange()[0][1] == pytest.approx(full_x[1])
+            box.scaleBy(x=100)
+            assert plot.viewRange()[0] == pytest.approx(full_x)
+            assert plot.viewRange()[1] == pytest.approx(original_y)
+
+            plot.setFocus()
+            box.setFocus()
+            QTest.keyClick(viewport, Qt.Key.Key_Plus)
+            assert np.ptp(plot.viewRange()[0]) < span
+            QTest.keyClick(viewport, Qt.Key.Key_Backspace)
+            assert plot.viewRange()[0] == pytest.approx(full_x)
+            assert plot.viewRange()[1] == pytest.approx(original_y)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize(
     "window_type",
-    [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView, AnalyzeYoloView],
+    [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView, PreviewView],
 )
 def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_type):
     app = QApplication.instance() or QApplication([])
     view = window_type()
     try:
+        frame = view.plot_widget.parentWidget()
+        assert isinstance(frame, QFrame)
+        assert view.vertical_zoom.parentWidget() is frame
+        assert view.vertical_zoom.autoFillBackground()
+        background = view.vertical_zoom.palette().brush(QPalette.ColorRole.Window)
+        assert background == view.plot_widget.backgroundBrush()
         assert not view.vertical_zoom.isEnabled()
+
         data, payload = gen_dummy_recording(0.02, 2, 4)
         original = data.copy(deep=True)
         view.set_data(data, payload["metadata"], payload["experiment_config"])
-        view.ui.amplitudeSpinBox.setValue(16.0)
         view.plot_widget.setXRange(0.002, 0.008, padding=0)
         time_range = view.plot_widget.viewRange()[0]
         count = 1 if isinstance(view, AnalyzeIOView) else 16
+        base_span = 2.4 * data.drop(columns="t_(s)").abs().max().max() * count
         assert view.vertical_zoom.isEnabled()
 
         for position in (0, 50, 100, 150, 200, 0):
@@ -39,9 +180,8 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
             factor = 100 ** (position / 200)
             assert view.vertical_zoom.factor == pytest.approx(factor)
             lower, upper = view.plot_widget.viewRange()[1]
-            span = 16.0 / factor
+            span = base_span / factor
             assert upper - lower == pytest.approx(span)
-            assert view.ui.amplitudeSpinBox.value() == 16.0
             assert view.plot_widget.viewRange()[0] == pytest.approx(time_range)
             if isinstance(view, AnalyzeIOView):
                 assert (lower, upper) == pytest.approx((-span / 2, span / 2))
@@ -53,18 +193,23 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
                     assert (label.pos().y() - lower) / span == pytest.approx(
                         (rank + 0.5) / count
                     )
-                # Zoom never scales measured voltage stored in marker tooltips.
-                assert all(
-                    np.isfinite(point.data()["voltage_v"])
-                    for point in view.peak_markers.points()
-                )
+                if isinstance(view, PreviewView):
+                    np.testing.assert_array_equal(
+                        view.curves[0].getOriginalDataset()[1], data["ai0_(V)"]
+                    )
+                else:
+                    # Zoom never scales measured voltage stored in marker tooltips.
+                    assert all(
+                        np.isfinite(point.data()["voltage_v"])
+                        for point in view.peak_markers.points()
+                    )
 
         view.vertical_zoom.slider.setValue(200)
-        view.set_data(data.copy(), payload["metadata"], payload["experiment_config"])
+        smaller = data.copy()
+        smaller.iloc[:, 1:] *= 0.5
+        view.set_data(smaller, payload["metadata"], payload["experiment_config"])
         assert view.vertical_zoom.factor == 100.0
-        assert np.ptp(view.plot_widget.viewRange()[1]) == pytest.approx(0.16)
-        view.ui.amplitudeSpinBox.setValue(8.0)
-        assert np.ptp(view.plot_widget.viewRange()[1]) == pytest.approx(0.08)
+        assert np.ptp(view.plot_widget.viewRange()[1]) == pytest.approx(base_span / 200)
         pd.testing.assert_frame_equal(data, original)
 
         view.set_data(None)

@@ -3,6 +3,9 @@
 from collections.abc import Iterable
 from math import isfinite
 
+import numpy as np
+import pandas as pd
+
 
 def validate_sample_rate(value: object) -> float:
     """Return a positive finite clock rate in Hz."""
@@ -13,6 +16,25 @@ def validate_sample_rate(value: object) -> float:
         except OverflowError:
             pass
     raise ValueError("Recorded sample rate must be positive and finite.")
+
+
+def recording_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float:
+    """Use the recorded clock rate or infer it from uniform CSV timestamps."""
+    if recorded_rate is not None:
+        return validate_sample_rate(recorded_rate)
+    if "t_(s)" in raw and len(raw) >= 2:
+        intervals = np.diff(raw["t_(s)"].to_numpy(dtype=float))
+        interval = float(np.median(intervals))
+        # CSV export rounds timestamps, so allow small differences between samples.
+        if (
+            interval > 0
+            and np.isfinite(interval)
+            and np.allclose(intervals, interval, rtol=1e-3, atol=0)
+        ):
+            return 1 / interval
+    raise ValueError(
+        "Load recording metadata or use data with evenly spaced timestamps."
+    )
 
 
 def _pin_number(value: object) -> int | None:

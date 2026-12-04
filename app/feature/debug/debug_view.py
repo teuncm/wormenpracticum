@@ -14,13 +14,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QPlainTextEdit,
     QPushButton,
     QTextEdit,
     QWidget,
 )
 
 from app.app_model import AppModel
+from app.feature.debug.debug_text import DebugTextEdit
 from app.shared.view_helpers import setup_ui_custom
 from app.ui.generated.debug_window import Ui_DebugWindow
 
@@ -43,7 +43,7 @@ class DebugView(QWidget):
 
         setup_ui_custom(self)
 
-        self.resize(800, 600)
+        self.resize(800, 660)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
         self.setup_widgets()
@@ -92,10 +92,8 @@ class DebugView(QWidget):
         sections.addStretch()
         self.ui.verticalLayout.addLayout(sections)
 
-        self.debugTextEdit = QPlainTextEdit()
-        self.debugTextEdit.setReadOnly(True)
+        self.debugTextEdit = DebugTextEdit()
         self.debugTextEdit.setPlaceholderText("Click Refresh to load the app state.")
-        self.debugTextEdit.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         debug_font = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
         if debug_font.pointSize() > 0:
             debug_font.setPointSize(debug_font.pointSize() + 1)
