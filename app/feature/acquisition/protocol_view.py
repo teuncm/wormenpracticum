@@ -296,6 +296,7 @@ class ProtocolView(QWidget):
             view_box=self._sampled_stimulus_view_box,
             left_widget=self.sampled_stimulus_zoom,
             bottom_widget=selector,
+            export_name="Sampled stimuli",
         )
         self.sampled_stimulus_zoom.zoomChanged.connect(self._apply_sampled_stimulus_zoom)
         self.sampled_stimulus_selector.valueChanged.connect(self._draw_sampled_selection)

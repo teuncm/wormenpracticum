@@ -19,6 +19,7 @@ from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
+from app.feature.analysis.display_options import share_display_option
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.debug.debug_view import DebugView
 from app.feature.filter.filter_controller import FilterController
@@ -127,6 +128,23 @@ class AppController:
                 self.preview_view.show_stimulus_onsets,
                 self.preview_view.trace_clipping.action,
             ),
+        )
+
+        for option in ("detection_bounds", "minimum", "maximum"):
+            share_display_option(
+                tabs,
+                ((view, getattr(view.display_options, option)) for view in analysis_views),
+            )
+        share_display_option(
+            tabs,
+            (
+                (self.preview_view, self.preview_view.show_stimulus_onsets),
+                *((view, view.display_options.stimulus_onsets) for view in analysis_views),
+            ),
+        )
+        share_display_option(
+            tabs,
+            ((view, view.trace_clipping.action) for view in (self.preview_view, *analysis_views)),
         )
 
         for view in (self.preview_view, *analysis_views):

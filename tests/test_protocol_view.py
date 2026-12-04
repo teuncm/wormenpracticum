@@ -166,6 +166,8 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         selector_row = selector.parentWidget()
         assert selector_row is not None and selector_row.parentWidget() is stimulus_frame
         assert selector_row.geometry().top() > plot.geometry().bottom()
+        assert selector_row.geometry().left() == plot.geometry().left()
+        assert selector_row.width() == plot.width()
         assert selector.value() == selector.minimum() == 0
         assert selector.maximum() == model.stim_config.n_steps
         assert selector.isEnabled()

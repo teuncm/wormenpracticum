@@ -19,7 +19,7 @@
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">
-        <string>Stimulation parameters</string>
+        <string>Recording protocol</string>
        </property>
       </widget>
      </item>

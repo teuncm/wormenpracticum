@@ -48,7 +48,7 @@ class FilterControls(QWidget):
 
     settings_changed = Signal()
     apply_requested = Signal()
-    auto_update_changed = Signal(bool)
+    auto_apply_changed = Signal(bool)
     _cutoff_steps = 300
     _gaussian_steps_per_ms = 1000
     _gaussian_slider_max_ms = 2.0
@@ -91,9 +91,9 @@ class FilterControls(QWidget):
         self.suppress_50hz = QCheckBox("Suppress 50 Hz interference")
         self.remove_dc = QCheckBox("Remove DC offset")
 
-        self.auto_update = QCheckBox("Auto update")
-        self.auto_update.setChecked(True)
-        self.auto_update.setToolTip("Update the plot while dragging the cutoff slider.")
+        self.auto_apply = QCheckBox("Auto apply")
+        self.auto_apply.setChecked(True)
+        self.auto_apply.setToolTip("Apply filter settings automatically while editing.")
 
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -131,7 +131,7 @@ class FilterControls(QWidget):
         settings.addRow(self._smoothing_parameters)
         settings.addRow(self.suppress_50hz)
         settings.addRow(self.remove_dc)
-        settings.addRow(self.auto_update)
+        settings.addRow(self.auto_apply)
 
         # QFormLayout redistributes its rows when a child is hidden. Keep one
         # visible footer row so its controls can change without moving the form.
@@ -159,7 +159,7 @@ class FilterControls(QWidget):
         else:
             layout.addWidget(form)
 
-        self.auto_update.toggled.connect(self.auto_update_changed.emit)
+        self.auto_apply.toggled.connect(self.auto_apply_changed.emit)
         self.smoothing_enabled.toggled.connect(self._smoothing_changed)
         self.smoothing_type.currentIndexChanged.connect(self._smoothing_changed)
         self.cutoff_slider.valueChanged.connect(self._cutoff_dragged)
@@ -220,14 +220,12 @@ class FilterControls(QWidget):
             )
         self._sync_gaussian_slider()
 
-    def set_auto_update(self, enabled: bool) -> None:
-        """Choose whether dragging and typing apply continuously or on commit."""
-        with Blocker(self.auto_update):
-            self.auto_update.setChecked(enabled)
+    def set_auto_apply(self, enabled: bool) -> None:
+        """Set Auto apply while keeping sliders and spinboxes in sync."""
+        with Blocker(self.auto_apply):
+            self.auto_apply.setChecked(enabled)
 
-        self.cutoff_slider.setTracking(enabled)
         self.cutoff.setKeyboardTracking(enabled)
-        self.gaussian_slider.setTracking(enabled)
         self.gaussian_sigma.setKeyboardTracking(enabled)
 
     def set_recording_available(
@@ -256,12 +254,12 @@ class FilterControls(QWidget):
         self.status.setVisible(bool(message))
 
     def show_applied_config(self, applied: FilterConfig | None) -> None:
-        """Enable Apply for unapplied settings when Auto update is off."""
+        """Enable Apply for unapplied settings when Auto apply is off."""
         identity = FilterConfig(0, False, False)
         pending = self._recording_available and self.to_config() != (
             applied or identity
         )
-        self.apply_button.setEnabled(pending and not self.auto_update.isChecked())
+        self.apply_button.setEnabled(pending and not self.auto_apply.isChecked())
 
     @property
     def selected_method(self) -> SmoothingMethod:

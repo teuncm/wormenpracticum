@@ -61,9 +61,10 @@ class FilterController(QObject):
             method if method is not None else SmoothingMethod.BUTTERWORTH
         )
 
-        self._auto_update = True
+        self._auto_apply = True
         self._editors: list[FilterControls] = []
-        self._pending_editor: FilterControls | None = None
+        self._pending_request: _FilterRequest | None = None
+        self._editor_with_unapplied_changes: FilterControls | None = None
         self._generation = 0
         self._running: tuple[_FilterRequest, Future[pd.DataFrame]] | None = None
 
@@ -85,19 +86,20 @@ class FilterController(QObject):
         """Connect another editor to the same recording and filter settings."""
         self._editors.append(controls)
         self._set_editor_config(controls)
-        controls.set_auto_update(self._auto_update)
+        controls.set_auto_apply(self._auto_apply)
         controls.set_recording_available(self._has_channels, self._sample_rate)
         controls.show_applied_config(self.app_model.applied_filter_config)
-        controls.settings_changed.connect(
-            partial(self.schedule_filter_update, controls)
-        )
-        controls.apply_requested.connect(partial(self.schedule_filter_update, controls))
-        controls.auto_update_changed.connect(self._set_auto_update)
+        controls.settings_changed.connect(partial(self._editor_settings_changed, controls))
+        controls.apply_requested.connect(partial(self._schedule_filter_update, controls))
+        controls.auto_apply_changed.connect(self._set_auto_apply)
 
-    def _set_auto_update(self, enabled: bool) -> None:
-        self._auto_update = enabled
+    def _set_auto_apply(self, enabled: bool) -> None:
+        self._auto_apply = enabled
+        if not enabled:
+            self._cancel_pending_update()
+
         for controls in self._editors:
-            controls.set_auto_update(enabled)
+            controls.set_auto_apply(enabled)
         self._show_applied_settings()
 
     def update_recording(self) -> None:
@@ -126,18 +128,24 @@ class FilterController(QObject):
 
         self._show_applied_settings()
 
-    def schedule_filter_update(self, controls: FilterControls) -> None:
-        if not self._has_channels:
+    def _editor_settings_changed(self, controls: FilterControls) -> None:
+        controls.show_applied_config(self.app_model.applied_filter_config)
+        if self._auto_apply:
+            self._schedule_filter_update(controls)
+
+    def _schedule_filter_update(self, controls: FilterControls) -> None:
+        # Capture the requested settings now, even if a worker is still busy.
+        request = self._prepare_request(controls)
+        if request is None:
             return
 
-        self._pending_editor = controls
-        controls.show_applied_config(self.app_model.applied_filter_config)
+        self._pending_request = request
         if not self._live_update.isActive():
             self._live_update.start()
 
     def _cancel_pending_update(self) -> None:
         self._live_update.stop()
-        self._pending_editor = None
+        self._pending_request = None
         self._generation += 1
 
     def _prepare_request(self, controls: FilterControls) -> _FilterRequest | None:
@@ -169,17 +177,15 @@ class FilterController(QObject):
         )
 
     def _apply_pending_filters(self) -> None:
-        if self._running is not None or self._pending_editor is None:
+        if self._running is not None or self._pending_request is None:
             return
 
-        controls, self._pending_editor = self._pending_editor, None
-        request = self._prepare_request(controls)
-        if request is not None:
-            future = _filter_workers.submit(
-                filter_recording, request.raw, request.config, request.sample_rate
-            )
-            self._running = request, future
-            self._result_timer.start()
+        request, self._pending_request = self._pending_request, None
+        future = _filter_workers.submit(
+            filter_recording, request.raw, request.config, request.sample_rate
+        )
+        self._running = request, future
+        self._result_timer.start()
 
     def _poll_result(self) -> None:
         if self._running is None:
@@ -198,7 +204,7 @@ class FilterController(QObject):
             except (ValueError, TypeError) as error:
                 request.controls.show_status(f"Could not apply filters. {error}")
             else:
-                self._publish(request, filtered, latest=self._pending_editor is None)
+                self._publish(request, filtered, latest=self._pending_request is None)
         if not self._live_update.isActive():
             self._apply_pending_filters()
 
@@ -229,9 +235,19 @@ class FilterController(QObject):
             return
         self._smoothing_method = request.method
         config_changed = self.app_model.filter_config != request.config
-        self.app_model.update_filtered_data(filtered, applied_config=request.config)
-        if not config_changed:
-            self.update_ui_from_model()
+        if (
+            request.controls.to_config() != request.config
+            or request.controls.selected_method != request.method
+        ):
+            # Keep any edits made after clicking Apply available for the next request.
+            self._editor_with_unapplied_changes = request.controls
+        try:
+            self.app_model.update_filtered_data(filtered, applied_config=request.config)
+            if not config_changed:
+                self.update_ui_from_model()
+        finally:
+            self._editor_with_unapplied_changes = None
+
         for controls in self._editors:
             controls.show_status("")
 
@@ -249,6 +265,9 @@ class FilterController(QObject):
 
         # Skip matching editors so they keep their slider position during a drag.
         for controls in self._editors:
+            if controls is self._editor_with_unapplied_changes:
+                continue
+
             if (
                 controls.to_config() != config
                 or controls.selected_method != self._smoothing_method

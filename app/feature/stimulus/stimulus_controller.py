@@ -197,7 +197,7 @@ class StimulusController:
         train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
 
         cur_step = self.stimulus_view.stimulus_cards.current_step
-        self.stimulus_view.plotWidget.setTitle(f"Stimulus {cur_step + 1}")
+        self.stimulus_view.plotWidget.setTitle(f"Stimulus {cur_step + 1}/{config.n_steps}")
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
         color = self.stimulus_view.plotWidget.getAxis("left").textPen().color()
         self.stimulus_view.update_train_plot((t, y), color=color, width=1)

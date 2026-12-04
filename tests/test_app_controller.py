@@ -283,12 +283,13 @@ def test_analysis_tabs_share_pin_and_stimulus_selections():
         app.processEvents()
 
 
-def test_preview_precedes_analysis_tabs_and_uses_its_own_view_actions():
+def test_preview_and_analysis_tabs_share_applicable_view_options():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     view = controller.app_view
     menu = view.ui.menuView
     tabs = view.ui.tabWidget
+    preview = controller.preview_view
     views = (
         controller.analyze_io_view,
         controller.analyze_speed_view,
@@ -309,11 +310,11 @@ def test_preview_precedes_analysis_tabs_and_uses_its_own_view_actions():
         ] == ["1. Stimulus", "2. Record", "3. Preview", "4a. IO", "4b. Speed", "4c. Tetanus"]
         assert visible_actions() == [view.ui.actionDebug]
 
-        view.set_current_tab(controller.preview_view)
+        view.set_current_tab(preview)
         assert visible_actions() == [
             view.ui.actionDebug,
-            controller.preview_view.show_stimulus_onsets,
-            controller.preview_view.trace_clipping.action,
+            preview.show_stimulus_onsets,
+            preview.trace_clipping.action,
         ]
         for analysis_view in views:
             view.set_current_tab(analysis_view)
@@ -324,11 +325,40 @@ def test_preview_precedes_analysis_tabs_and_uses_its_own_view_actions():
             assert all(action.isCheckable() for action in options.actions)
             assert options.detection_bounds.isChecked()
 
-        views[-1].display_options.detection_bounds.trigger()
-        view.set_current_tab(views[0])
-        assert views[0].display_options.detection_bounds.isChecked()
-        view.set_current_tab(views[-1])
-        assert not views[-1].display_options.detection_bounds.isChecked()
+        data, payload = gen_dummy_recording(0.02, 3, 4)
+        controller.app_model.update_recording(
+            data, payload["metadata"], payload["experiment_config"]
+        )
+        view.set_current_tab(preview)
+        onsets = tuple(preview.onset_lines)
+        assert onsets
+
+        tetanus = views[-1]
+        view.set_current_tab(tetanus)
+        for action in tetanus.display_options.actions:
+            action.trigger()
+            assert not action.isChecked()
+        tetanus.trace_clipping.action.trigger()
+        assert tetanus.trace_clipping.action.isChecked()
+        assert tuple(preview.onset_lines) == onsets
+
+        view.set_current_tab(preview)
+        assert not preview.show_stimulus_onsets.isChecked()
+        assert not preview.onset_lines
+        assert preview.trace_clipping.action.isChecked()
+        assert visible_actions() == [
+            view.ui.actionDebug, preview.show_stimulus_onsets, preview.trace_clipping.action
+        ]
+
+        preview.show_stimulus_onsets.trigger()
+        for analysis_view in views:
+            view.set_current_tab(analysis_view)
+            options = analysis_view.display_options
+            assert options.stimulus_onsets.isChecked()
+            assert not options.detection_bounds.isChecked()
+            assert not options.minimum.isChecked()
+            assert not options.maximum.isChecked()
+            assert analysis_view.trace_clipping.action.isChecked()
 
         view.set_current_tab(controller.protocol_view)
         assert visible_actions() == [view.ui.actionDebug]
@@ -449,10 +479,11 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         assert all(editor.to_config() == model.filter_config for editor in editors)
         assert all(not editor.smoothing_enabled.isEnabled() for editor in editors)
 
-        editors[-1].auto_update.setChecked(False)
+        editors[-1].auto_apply.setChecked(False)
         assert all(
-            not editor.auto_update.isChecked()
-            and not editor.cutoff_slider.hasTracking()
+            not editor.auto_apply.isChecked()
+            and editor.cutoff_slider.hasTracking()
+            and editor.gaussian_slider.hasTracking()
             for editor in [main_editor, *editors]
         )
     finally:

@@ -39,14 +39,14 @@ def test_filter_editor_offers_apply_without_resizing_the_form():
         pending_size = controls.sizeHint()
         assert not controls.apply_button.isEnabled()
 
-        controls.auto_update.setChecked(False)
+        controls.auto_apply.setChecked(False)
         assert controls.apply_button.isEnabled()
-        controls.auto_update.setChecked(True)
+        controls.auto_apply.setChecked(True)
         assert not controls.apply_button.isHidden()
         assert not controls.apply_button.isEnabled()
         assert controls.sizeHint() == pending_size
 
-        controls.auto_update.setChecked(False)
+        controls.auto_apply.setChecked(False)
         update = QEventLoop()
         model.experiment_data_changed.connect(update.quit)
         controls.apply_button.click()
@@ -75,6 +75,49 @@ def test_filter_editor_offers_apply_without_resizing_the_form():
         app.processEvents()
 
 
+@pytest.mark.parametrize("control_name", ["smoothing_enabled", "suppress_50hz", "remove_dc"])
+def test_filter_checkboxes_wait_for_manual_apply(control_name):
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+
+    try:
+        initial = FilterConfig(0, False, False)
+        raw = pd.DataFrame({"t_(s)": np.arange(100) / 1000, "pin1": np.arange(100) % 2})
+        model.update_filter_config(initial)
+        model.update_recording(raw, {}, {})
+        assert controls.auto_apply.text() == "Auto apply"
+        controls.auto_apply.setChecked(False)
+
+        getattr(controls, control_name).setChecked(True)
+        requested = controls.to_config()
+        assert requested != initial
+        assert controls.apply_button.isEnabled()
+
+        controller._apply_pending_filters()
+        assert controller._running is None
+        assert model.filter_config == initial
+        assert model.applied_filter_config is None
+        assert model.filtered_data_df is raw
+
+        controls.apply_button.click()
+        controller._apply_pending_filters()
+        running = controller._running
+        assert running is not None
+        running[1].result(timeout=3)
+        controller._poll_result()
+
+        assert model.filter_config == requested
+        assert model.applied_filter_config == requested
+        assert model.filtered_data_df is not raw
+        assert not controls.apply_button.isEnabled()
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
 def test_open_filter_menu_keeps_slider_and_checkbox_positions():
     app = QApplication.instance() or QApplication([])
     controls = FilterControls(dropdown=True)
@@ -90,7 +133,7 @@ def test_open_filter_menu_keeps_slider_and_checkbox_positions():
         controls.cutoff_slider,
         controls.suppress_50hz,
         controls.remove_dc,
-        controls.auto_update,
+        controls.auto_apply,
     )
 
     try:
@@ -137,7 +180,7 @@ def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
     monkeypatch.setattr(filter_module, "filter_recording", filter_after_release)
     try:
         model.update_recording(pd.DataFrame({"pin1": [2.0, 3.0]}), {}, {})
-        controls.auto_update.setChecked(False)
+        controls.auto_apply.setChecked(False)
         controls.apply_button.click()
         controller._apply_pending_filters()
         assert started.wait(3)
@@ -376,8 +419,8 @@ def test_cutoff_slider_maps_linear_steps_to_frequency():
         app.processEvents()
 
 
-@pytest.mark.parametrize("auto_update", [True, False])
-def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_update):
+@pytest.mark.parametrize("auto_apply", [True, False])
+def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_apply):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = FilterView()
@@ -394,23 +437,29 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_update):
         controller.app_model.update_recording(raw, {}, {})
         controls.suppress_50hz.setChecked(False)
         controls.remove_dc.setChecked(False)
-        controls.auto_update.setChecked(auto_update)
+        controls.auto_apply.setChecked(auto_apply)
         controls.cutoff_slider.setSliderDown(True)
 
         update = QEventLoop()
         model.experiment_data_changed.connect(update.quit)
         controls.cutoff_slider.setSliderPosition(30)
-        if not auto_update:
-            # Wait beyond the live-update interval to check that the drag hasn't applied.
+        assert controls.cutoff.value() == pytest.approx(49.91)
+        if not auto_apply:
+            # Neither dragging nor releasing should commit a manual edit.
             QTest.qWait(80)
             assert model.filtered_data_df is raw
             controls.cutoff_slider.setSliderDown(False)
+            QTest.qWait(80)
+            assert model.filtered_data_df is raw
+            assert model.applied_filter_config is None
+            assert controls.apply_button.isEnabled()
+            controls.apply_button.click()
 
         QTimer.singleShot(3000, update.quit)
         update.exec()
         model.experiment_data_changed.disconnect(update.quit)
 
-        assert controls.cutoff_slider.isSliderDown() == auto_update
+        assert controls.cutoff_slider.isSliderDown() == auto_apply
         assert controls.status.isHidden()
         assert model.filtered_data_df is not raw
         filtered = model.filtered_data_df
@@ -441,4 +490,47 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_update):
     finally:
         view.close()
         view.deleteLater()
+        app.processEvents()
+
+
+def test_manual_gaussian_apply_keeps_edits_made_after_clicking_apply():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    peer = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+    controller.register_controls(peer)
+
+    try:
+        initial = FilterConfig(0, False, False, gaussian_sigma_ms=0.25)
+        model.update_filter_config(initial)
+        raw = pd.DataFrame({"t_(s)": np.arange(30) / 1000, "pin1": np.arange(30) % 2})
+        model.update_recording(raw, {}, {})
+        controls.auto_apply.setChecked(False)
+
+        slider = controls.gaussian_slider
+        slider.setSliderDown(True)
+        slider.setSliderPosition(500)
+        assert controls.gaussian_sigma.value() == 0.5
+        assert peer.gaussian_sigma.value() == 0.25
+        assert model.filter_config == initial
+
+        slider.setSliderDown(False)
+        controls.apply_button.click()
+        slider.setValue(750)
+        controller._apply_pending_filters()
+        running = controller._running
+        assert running is not None
+        running[1].result(timeout=3)
+        controller._poll_result()
+
+        assert model.filter_config.gaussian_sigma_ms == 0.5
+        assert model.applied_filter_config == model.filter_config
+        assert peer.gaussian_sigma.value() == 0.5
+        assert controls.gaussian_sigma.value() == 0.75
+        assert controls.apply_button.isEnabled()
+    finally:
+        controls.deleteLater()
+        peer.deleteLater()
         app.processEvents()

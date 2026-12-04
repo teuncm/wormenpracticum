@@ -50,8 +50,9 @@ def create_plot_widget(
     left_widget: QWidget | None = None,
     bottom_widget: QWidget | None = None,
     axis_items: dict[str, pg.AxisItem] | None = None,
+    export_name: str | None = None,
 ) -> tuple[QFrame, ThemedPlotWidget]:
-    """Create a plot frame with optional controls to the left and below."""
+    """Create a plot frame with optional controls to the left and directly below the plot."""
     if frame is None:
         frame = QFrame()
         frame.setFrameShape(QFrame.Shape.StyledPanel)
@@ -67,7 +68,7 @@ def create_plot_widget(
         if orientation not in axes:
             axes[orientation] = PlotAxis(orientation)
     plot = ThemedPlotWidget(viewBox=view_box, axisItems=axes)
-    install_plot_save_menu(plot)
+    install_plot_save_menu(plot, export_name or title or "Traces")
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)
@@ -86,7 +87,7 @@ def create_plot_widget(
         layout.addWidget(left_widget, 0, 0)
     layout.addWidget(plot, 0, 1)
     if bottom_widget is not None:
-        layout.addWidget(bottom_widget, 1, 0, 1, 2)
+        layout.addWidget(bottom_widget, 1, 1)
 
     return frame, plot
 

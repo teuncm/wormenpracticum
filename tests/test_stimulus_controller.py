@@ -161,33 +161,35 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         assert cards.parentWidget() is frame
         assert view.amplitude_slider.parentWidget() is frame
         assert cards.geometry().top() > view.plotWidget.geometry().bottom()
-        assert cards.geometry().right() == view.plotWidget.geometry().right()
+        assert cards.geometry().left() == view.plotWidget.geometry().left()
+        assert cards.width() == view.plotWidget.width()
 
         scrollbar = cards.horizontalScrollBar()
         assert scrollbar.isVisible()
         scrollable_height = cards.height()
+        title = active_plot_item(view.plotWidget).titleLabel
+        assert title.text == "Stimulus 1/10"
 
         configure_steps(3)
         start_range = view.plotWidget.viewRange()[1]
         assert start_range == pytest.approx([-1.575, 1.575])
-        title = active_plot_item(view.plotWidget).titleLabel
         assert not cards.isHidden()
         assert cards.model().rowCount() == 3
         assert cards.currentIndex().row() == 0
-        assert title.text == "Stimulus 1"
+        assert title.text == "Stimulus 1/3"
 
         cards.setCurrentIndex(cards.model().index(1, 0))
         assert cards.current_step == 1
 
         view.stimulus_cards.select_step(2)
         assert cards.currentIndex().row() == 2
-        assert title.text == "Stimulus 3"
+        assert title.text == "Stimulus 3/3"
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
 
         configure_steps(1)
         assert cards.current_step == 0
         assert cards.model().rowCount() == 1
-        assert title.text == "Stimulus 1"
+        assert title.text == "Stimulus 1/1"
         assert cards.currentIndex().row() == 0
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
         app.processEvents()

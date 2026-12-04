@@ -1,40 +1,58 @@
-"""Save the current plot as a PNG, PDF, or SVG from its context menu."""
+"""Save the current plot as a PNG or PDF from its context menu."""
 
+import re
+from datetime import datetime
 from pathlib import Path
 
 import pyqtgraph as pg
 from pyqtgraph.exporters import ImageExporter
 from pyqtgraph.exporters.Exporter import Exporter
-from PySide6.QtCore import QIODevice, QMarginsF, QRectF, QSaveFile, Qt
-from PySide6.QtGui import QPageSize, QPaintDevice, QPainter, QPdfWriter
-from PySide6.QtSvg import QSvgGenerator
-from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox
+from PySide6.QtCore import QMarginsF, QRectF, Qt
+from PySide6.QtGui import QPageSize, QPainter, QPdfWriter
+from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox, QTabWidget
 
 _FILE_FILTERS = {
     "png": "PNG Image (*.png)",
     "pdf": "PDF Document (*.pdf)",
-    "svg": "SVG Image (*.svg)",
 }
+_SAVE_TIMESTAMP_FORMAT = "%y%m%d-%H%M%S"
 
 
-def install_plot_save_menu(plot: pg.PlotWidget) -> None:
+def install_plot_save_menu(plot: pg.PlotWidget, name: str) -> None:
     """Replace pyqtgraph's menus with the app's plot save actions."""
     plot.setMenuEnabled(False)
     plot.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
 
     menu = QMenu(plot)
-    menu.addAction("Save as PNG…").triggered.connect(lambda: _save_plot(plot, "png"))
+    menu.addAction("Save as PNG…").triggered.connect(lambda: _save_plot(plot, name, "png"))
     menu.addAction("Save as PNG (HQ)…").triggered.connect(
-        lambda: _save_plot(plot, "png", scale=2)
+        lambda: _save_plot(plot, name, "png", scale=2)
     )
-    menu.addAction("Save as PDF…").triggered.connect(lambda: _save_plot(plot, "pdf"))
-    menu.addAction("Save as SVG…").triggered.connect(lambda: _save_plot(plot, "svg"))
+    menu.addAction("Save as PDF…").triggered.connect(lambda: _save_plot(plot, name, "pdf"))
     plot.customContextMenuRequested.connect(
         lambda position: menu.popup(plot.viewport().mapToGlobal(position))
     )
 
 
-def _save_plot(plot: pg.PlotWidget, suffix: str, *, scale: int = 1) -> None:
+def _plot_filename_stem(plot: pg.PlotWidget, name: str) -> str:
+    """Combine the plot name with its tab label, omitting the tab's step number."""
+    plot_name = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "plot"
+    parent = plot.parentWidget()
+    while parent is not None:
+        if isinstance(parent, QTabWidget):
+            for index in range(parent.count()):
+                page = parent.widget(index)
+                if page is not None and page.isAncestorOf(plot):
+                    label = re.sub(r"^\d+[a-z]?\.\s*", "", parent.tabText(index).lower())
+                    tab_name = re.sub(r"[^a-z0-9]+", "-", label).strip("-")
+                    if tab_name and tab_name != plot_name:
+                        return f"{tab_name}-{plot_name}"
+                    return plot_name
+        parent = parent.parentWidget()
+    return plot_name
+
+
+def _save_plot(plot: pg.PlotWidget, name: str, suffix: str, *, scale: int = 1) -> None:
     """Choose a destination and save the plot with its current axes and overlays."""
     item = plot.getPlotItem()
     if item is None:
@@ -45,19 +63,31 @@ def _save_plot(plot: pg.PlotWidget, suffix: str, *, scale: int = 1) -> None:
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
     dialog.setNameFilter(_FILE_FILTERS[suffix])
     dialog.setDefaultSuffix(suffix)
-    dialog.selectFile("plot")
+    # Confirm replacement against the final timestamped path after the dialog closes.
+    dialog.setOption(QFileDialog.Option.DontConfirmOverwrite)
+    suggested_stem = _plot_filename_stem(plot, name)
+    timestamp = datetime.now().strftime(_SAVE_TIMESTAMP_FORMAT)
+    dialog.selectFile(f"{suggested_stem}_{timestamp}")
     if not dialog.exec():
         return
 
-    path = dialog.selectedFiles()[0]
-    if Path(path).suffix.lower() != f".{suffix}":
+    selected = Path(dialog.selectedFiles()[0])
+    if selected.suffix.lower() != f".{suffix}":
         QMessageBox.warning(plot, "Plot Save Failed", f"Use a .{suffix} file extension.")
         return
 
+    stem = re.sub(r"_\d{6}-\d{6}$", "", selected.stem) or suggested_stem
+    timestamp = datetime.now().strftime(_SAVE_TIMESTAMP_FORMAT)
+    destination = selected.with_name(f"{stem}_{timestamp}{selected.suffix}")
+    if destination.exists() and QMessageBox.question(
+        plot, "Replace Plot", f"Replace the existing file {destination.name}?",
+        defaultButton=QMessageBox.StandardButton.No,
+    ) != QMessageBox.StandardButton.Yes:
+        return
+
+    path = str(destination)
     try:
-        if suffix == "svg":
-            saved = _save_svg(item, plot, path)
-        elif suffix == "pdf":
+        if suffix == "pdf":
             saved = _save_pdf(item, plot, path)
         else:
             saved = _save_png(item, path, scale)
@@ -104,35 +134,9 @@ def _save_pdf(item: pg.PlotItem, plot: pg.PlotWidget, path: str) -> bool:
     )
     writer.setPageMargins(QMarginsF())
     target = QRectF(writer.pageLayout().paintRectPixels(dpi))
-    return _render_vector_plot(exporter, plot, writer, target)
 
-
-def _save_svg(item: pg.PlotItem, plot: pg.PlotWidget, path: str) -> bool:
-    """Render the visible plot as SVG 1.1 so its view-box clipping is preserved."""
-    exporter = Exporter(item)
-    size = QRectF(exporter.getSourceRect()).size().toSize()
-    if size.isEmpty():
-        return False
-
-    output = QSaveFile(path)
-    if not output.open(QIODevice.OpenModeFlag.WriteOnly):
-        return False
-
-    generator = QSvgGenerator(QSvgGenerator.SvgVersion.Svg11)
-    generator.setOutputDevice(output)
-    generator.setResolution(96)
-    generator.setSize(size)
-    target = QRectF(0, 0, size.width(), size.height())
-    generator.setViewBox(target)
-    return _render_vector_plot(exporter, plot, generator, target) and output.commit()
-
-
-def _render_vector_plot(
-    exporter: Exporter, plot: pg.PlotWidget, device: QPaintDevice, target: QRectF
-) -> bool:
-    """Render the plot scene onto a vector page with its current theme."""
     painter = QPainter()
-    if not painter.begin(device):
+    if not painter.begin(writer):
         return False
 
     background = plot.backgroundBrush()
@@ -148,7 +152,7 @@ def _render_vector_plot(
                 "resolutionScale": 1.0,
             },
         )
-        exporter.render(painter, target, exporter.getSourceRect())
+        exporter.render(painter, target, source)
     finally:
         exporter.setExportMode(False)
         saved = painter.end()
