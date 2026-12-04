@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QPalette, QWheelEvent
+from PySide6.QtGui import QColor, QPalette, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFrame
 
@@ -31,6 +31,7 @@ def test_recording_trace_zoom_stops_at_twenty_sample_periods(view_type):
     try:
         view.set_data(data, metadata, payload["experiment_config"])
         box = view.plot_widget.getViewBox()
+        assert box.mouseEnabled() == [True, False]
         box.scaleBy(x=0.0001)
         lower, upper = box.viewRange()[0]
         assert upper - lower == pytest.approx(20 / metadata["sample_rate_hz"])
@@ -161,9 +162,14 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
         frame = view.plot_widget.parentWidget()
         assert isinstance(frame, QFrame)
         assert view.vertical_zoom.parentWidget() is frame
-        assert view.vertical_zoom.autoFillBackground()
-        background = view.vertical_zoom.palette().brush(QPalette.ColorRole.Window)
-        assert background == view.plot_widget.backgroundBrush()
+        assert not view.vertical_zoom.autoFillBackground()
+        palette = frame.palette()
+        palette.setColor(QPalette.ColorRole.Window, QColor("#202124"))
+        palette.setColor(QPalette.ColorRole.WindowText, QColor("#f0f0f0"))
+        frame.setPalette(palette)
+        inherited = view.vertical_zoom.palette()
+        assert inherited.color(QPalette.ColorRole.Window) == QColor("#202124")
+        assert inherited.color(QPalette.ColorRole.WindowText) == QColor("#f0f0f0")
         assert not view.vertical_zoom.isEnabled()
 
         data, payload = gen_dummy_recording(0.02, 2, 4)

@@ -6,6 +6,7 @@ from PySide6.QtCore import QObject, Signal
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.filter.filter_config import FilterConfig
+from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
@@ -43,6 +44,7 @@ class AppModel(QObject):
         super().__init__()
 
         self.stim_config = DEFAULT_STIMULUS_CONFIG
+        self._stimulus_voltage_limit_v = DEFAULT_LIMIT_V
         self.protocol_config = DEFAULT_PROTOCOL_CONFIG
         self.filter_config = DEFAULT_FILTER_CONFIG
 
@@ -163,12 +165,22 @@ class AppModel(QObject):
         self.recording_revision += 1
         self.experiment_data_changed.emit()
 
+    def set_stimulus_voltage_limit(self, limit_v: float) -> None:
+        """Apply the user limit to the current design and subsequent stimulus edits."""
+        if not 0 < limit_v <= NI_DAQ_MAX_OUTPUT_V:
+            raise ValueError(
+                f"Stimulus voltage limit must be above 0 and at most {NI_DAQ_MAX_OUTPUT_V:g} V."
+            )
+        if limit_v != self._stimulus_voltage_limit_v:
+            self._stimulus_voltage_limit_v = limit_v
+            self.update_stim_config(self.stim_config)
+
     def update_stim_config(self, stim_config: StimulusConfig):
-        """Update the stimulus config while enforcing the fixed voltage limit."""
-        # Saved configurations may contain a previously configurable limit.
+        """Update the editable stimulus design using the current output limit."""
+        # Keep the legacy limit field when saving, but take the active limit from Preferences.
         stim_config = StimulusConfig(
             dur_s=stim_config.stim.dur_s,
-            limit_v=DEFAULT_LIMIT_V,
+            limit_v=self._stimulus_voltage_limit_v,
             pulses=stim_config.stim.pulses,
             n_steps=stim_config.n_steps,
         )

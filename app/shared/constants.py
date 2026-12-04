@@ -24,6 +24,9 @@ TITLE_LABEL_POINT_SIZE_INCREASE = 5
 DEFAULT_LIMIT_V = 1.5
 DEFAULT_DUR_S = 0.01
 
+# Adjacent pin distance used by the original MATLAB speed calculation.
+DEFAULT_PIN_SPACING_MM = 3.0
+
 # Default pulse duration (0.2 ms).
 DEFAULT_PULSE_DUR_S = 0.0002
 
@@ -41,7 +44,6 @@ TARGET_N_SAMPLES_PULSE_PLOT = 9001
 DOUBLE_SPIN_STEP_S = 0.0001
 DOUBLE_SPIN_STEP_V = 0.1
 DOUBLE_SPIN_MAX_S = 1.0
-DOUBLE_SPIN_MAX_V = 2.0
 
 # Segment highlighting
 
@@ -62,7 +64,7 @@ DEFAULT_FILTER_CONFIG = FilterConfig(
 
 DEFAULT_STIMULUS_CONFIG = StimulusConfig(
     dur_s=0.02,
-    limit_v=1.5,
+    limit_v=DEFAULT_LIMIT_V,
     n_steps=10,
     pulses=[
         Pulse(

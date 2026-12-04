@@ -12,7 +12,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QApplication, QListView, QSizePolicy
+from PySide6.QtWidgets import QApplication, QFrame, QListView, QSizePolicy
 
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import TARGET_N_SAMPLES_PULSE_PLOT
@@ -137,6 +137,7 @@ class StimulusCards(QListView):
     def __init__(self):
         super().__init__()
         self.setAccessibleName("Stimulus overview")
+        self.setFrameShape(QFrame.Shape.NoFrame)
         self.setViewMode(QListView.ViewMode.IconMode)
         self.setMovement(QListView.Movement.Static)
         self.setFlow(QListView.Flow.LeftToRight)

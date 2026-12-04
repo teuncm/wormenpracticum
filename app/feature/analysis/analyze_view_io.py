@@ -15,7 +15,6 @@ from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
     display_pin_numbers,
     focused_display_id,
-    parse_display_selection,
     selected_stimulus_slices,
     slice_stimulus_trace,
 )
@@ -25,20 +24,17 @@ from app.feature.analysis.io_recording import (
     bounded_extrema,
 )
 from app.feature.analysis.io_response_plot import IOResponsePlot
+from app.feature.analysis.range_selection_editor import (
+    RangeSelectionEditor,
+    bind_range_errors,
+)
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     clear_region_guides,
     create_peak_markers,
     draw_region_guides,
 )
-from app.feature.analysis.trace_clipping import TraceClipping
-from app.feature.analysis.trace_rendering import RecordingTrace
-from app.feature.analysis.vertical_scale import (
-    apply_vertical_range,
-    create_analysis_trace_plot,
-    set_sample_zoom_limit,
-)
-from app.shared.plot_navigation import HorizontalViewBox
+from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
     Blocker,
@@ -77,10 +73,11 @@ class AnalyzeIOView(QWidget):
         self.stimuli_selector.setToolTip(
             "Enter stimulus numbers or ranges, for example 1, 3-5."
         )
-        self.stimuli_selector.editingFinished.connect(self._apply_stimulus_selection)
+        self._stimulus_selection = RangeSelectionEditor(self.stimuli_selector)
+        self._stimulus_selection.changed.connect(self._stimulus_selection_changed)
         self.stimuli_error = QLabel(self)
         self.stimuli_error.setWordWrap(True)
-        self.stimuli_error.hide()
+        bind_range_errors(self.stimuli_error, self._stimulus_selection, hide_when_empty=True)
         self.ui.leftLayout.insertWidget(3, QLabel("Stimuli on display"))
         self.ui.leftLayout.insertWidget(4, self.stimuli_selector)
         self.ui.leftLayout.insertWidget(5, self.stimuli_error)
@@ -92,27 +89,24 @@ class AnalyzeIOView(QWidget):
 
         setup_ui_custom(self)
 
-        self._trace_view_box = HorizontalViewBox()
-        trace_panel, self.plot_widget, self.vertical_zoom = create_analysis_trace_plot(
-            view_box=self._trace_view_box
-        )
+        self.trace_panel = AnalysisTracePanel(self, stacked=False)
+        self.plot_widget = self.trace_panel.plot
+        self.vertical_zoom = self.trace_panel.zoom
+        self.trace_clipping = self.trace_panel.clipping
         self.response_plot = IOResponsePlot()
 
         plots = QSplitter(Qt.Orientation.Vertical)
         plots.setChildrenCollapsible(False)
-        plots.addWidget(trace_panel)
+        plots.addWidget(self.trace_panel.frame)
         plots.addWidget(self.response_plot)
         plots.setSizes([280, 280])
         self.ui.rightLayout.addWidget(plots, 1)
 
-        self.trace_clipping = TraceClipping(self, self.plot_widget)
-        self.curve = RecordingTrace(self.plot_widget, self.trace_clipping)
-        self.trace_clipping.changed.connect(self._update_clipping)
+        self.curve = self.trace_panel.stack.curves[0]
         self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.responses = []
         self._displayed_responses = []
         self._response_peaks: list[StimulusPeaks] = []
-        self._stimulus_selection = ""
         self._shared_pins = ""
         self._pin_ids: list[int] = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
@@ -127,14 +121,12 @@ class AnalyzeIOView(QWidget):
 
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
         self.ui.channelSlider.valueChanged.connect(self._channel_changed)
-        self.vertical_zoom.zoomChanged.connect(self._apply_amplitude_range)
+        self.trace_clipping.changed.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
-        self.plot_widget.getViewBox().setMenuEnabled(False)
-        self.plot_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
             self._set_region_from_click
         )
@@ -166,8 +158,6 @@ class AnalyzeIOView(QWidget):
         selected = self._channels[index] if self._channels else None
 
         self._data = data
-        if refit_amplitude:
-            set_sample_zoom_limit(self.plot_widget, data, metadata or {})
         self._metadata = metadata or {}
         self._pin_channels = recording_pin_channels(self._metadata)
         self._channels = (
@@ -210,8 +200,10 @@ class AnalyzeIOView(QWidget):
             self.pin_selector.setEnabled(bool(self._channels))
 
 
-        if refit_amplitude and not preserve_range and data is not None and self._channels:
-            self.vertical_zoom.fit_amplitude(data, self._channels, 1)
+        self.trace_panel.configure_recording(
+            data, metadata or {}, self._channels,
+            refit_amplitude=refit_amplitude, preserve_range=preserve_range,
+        )
 
         self.plot_channel(preserve_range=preserve_range)
 
@@ -231,29 +223,11 @@ class AnalyzeIOView(QWidget):
         if dimension == "pins":
             self._shared_pins = text
         else:
-            self._stimulus_selection = text
-            self.stimuli_selector.setText(text)
-            self.stimuli_error.hide()
+            self._stimulus_selection.receive(text)
 
-    def _apply_stimulus_selection(self) -> None:
-        """Keep the last valid selection until the new selection validates."""
-        if not self.responses:
-            return
-        text = self.stimuli_selector.text().strip()
-        try:
-            parse_display_selection(
-                text, (response.number for response in self.responses)
-            )
-        except ValueError as exc:
-            self.stimuli_error.setText(str(exc))
-            self.stimuli_error.show()
-            return
-
-        self.stimuli_error.hide()
-        if text != self._stimulus_selection:
-            self._stimulus_selection = text
-            self.plot_channel()
-            self.display_selection_changed.emit("stimuli", text)
+    def _stimulus_selection_changed(self, text: str) -> None:
+        self.plot_channel()
+        self.display_selection_changed.emit("stimuli", text)
 
     def plot_channel(self, *, preserve_range: bool = False) -> None:
         """Update the same line with all samples and refresh its peak markers."""
@@ -269,9 +243,8 @@ class AnalyzeIOView(QWidget):
         if self._data is None or not self._channels:
             clear_region_guides(self.plot_widget, self.guide_lines)
             self.curve.clear()
-            self._trace_view_box.clear_navigation()
-            self.stimuli_selector.setEnabled(False)
-            self.stimuli_error.hide()
+            self.trace_panel.view_box.clear_navigation()
+            self._stimulus_selection.set_available(())
             self.ui.channelLabel.setText("Channel: no data")
             self.trace_clipping.set_plot_title("No filtered recording available")
             self.response_plot.set_peaks(
@@ -302,25 +275,19 @@ class AnalyzeIOView(QWidget):
             self.recording_status.setText(
                 self._layout_error or "All recorded samples for the selected pin."
             )
-        self.stimuli_selector.setEnabled(bool(self.responses))
+        self._stimulus_selection.set_available(response.number for response in self.responses)
         if self.responses:
-            chosen = parse_display_selection(
-                self._stimulus_selection,
-                (response.number for response in self.responses),
-                strict=False,
-            )
+            chosen = self._stimulus_selection.selected()
             chosen_ids = set(chosen)
             self._displayed_responses = [
                 response for response in self.responses if response.number in chosen_ids
             ]
-            if self._stimulus_selection:
+            if self._stimulus_selection.text:
                 slices = selected_stimulus_slices(
                     len(times), len(self.responses[0].samples_v), chosen
                 )
                 times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
                 samples = slice_stimulus_trace(samples, slices)
-        else:
-            self.stimuli_error.hide()
         self.curve.set_samples(times, samples)
 
         if self._displayed_responses:
@@ -344,7 +311,7 @@ class AnalyzeIOView(QWidget):
         self._refresh_response_peaks(preserve_range=preserve_range)
         if not preserve_range:
             self._fit_timeframe()
-            self._apply_amplitude_range()
+            self.trace_panel.update_vertical_scale()
 
     def _fit_timeframe(self) -> None:
         """Fit the original timeline from the first selected trial to the last."""
@@ -357,13 +324,13 @@ class AnalyzeIOView(QWidget):
                 # Contiguous selections include the final sample's full interval.
                 end_s += 1 / self._metadata["sample_rate_hz"]
             if isfinite(start_s) and isfinite(end_s) and start_s < end_s:
-                self._trace_view_box.fit_x(start_s, end_s)
+                self.trace_panel.view_box.fit_x(start_s, end_s)
                 return
 
         if self.responses and not self._displayed_responses:
-            self._trace_view_box.clear_navigation()
+            self.trace_panel.view_box.clear_navigation()
         else:
-            self._trace_view_box.fit_data()
+            self.trace_panel.view_box.fit_data()
 
     def _apply_detection_region(self) -> None:
         """Validate region edits through the shared editor."""
@@ -420,15 +387,6 @@ class AnalyzeIOView(QWidget):
             show_bounds=self.display_options.detection_bounds.isChecked(),
             sample_rate_hz=rate,
         )
-
-    def _apply_amplitude_range(self, *_args) -> None:
-        """Apply the selected centered voltage span without shifting raw data."""
-        amplitude = self.vertical_zoom.visible_amplitude
-        apply_vertical_range(self.plot_widget, amplitude, 1)
-
-    def _update_clipping(self) -> None:
-        self.curve.update_clipping()
-        self.update_peak_markers()
 
     def update_peak_markers(self) -> None:
         """Show the selected extremes without changing the trace or plot zoom."""

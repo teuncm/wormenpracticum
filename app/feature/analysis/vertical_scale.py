@@ -7,6 +7,7 @@ import pandas as pd
 import pyqtgraph as pg
 from PySide6.QtWidgets import QFrame
 
+from app.shared.plot_navigation import limit_sample_zoom
 from app.shared.plot_zoom_control import LogarithmicZoomControl
 from app.shared.recording_metadata import recording_sample_rate
 from app.shared.view_helpers import create_plot_widget
@@ -48,7 +49,6 @@ def create_analysis_trace_plot(
         left_widget=control,
     )
 
-    control.match_plot_palette(plot)
     return frame, plot, control
 
 
@@ -56,15 +56,13 @@ def set_sample_zoom_limit(
     plot: pg.PlotWidget, data: pd.DataFrame | None, metadata: dict
 ) -> None:
     """Keep the visible time span at least twenty sample periods when possible."""
-    minimum_span = None
+    rate = None
     if data is not None and not data.empty:
         try:
             rate = recording_sample_rate(data, metadata.get("sample_rate_hz"))
         except (ValueError, TypeError):
             pass
-        else:
-            minimum_span = 20 / rate
-    plot.getViewBox().setLimits(minXRange=minimum_span)
+    limit_sample_zoom(plot.getViewBox(), rate)
 
 
 def default_total_amplitude(

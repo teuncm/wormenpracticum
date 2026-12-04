@@ -6,7 +6,6 @@ from app.feature.stimulus.pulse_tab_view import PulseTabView
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.constants import (
-    DEFAULT_LIMIT_V,
     DOUBLE_SPIN_PARSE_ROUND_DECIMALS,
     TARGET_N_SAMPLES_PULSE_PLOT,
 )
@@ -28,6 +27,7 @@ class StimulusController:
         self.stimulus_view.stimulusChanged.connect(self._on_view_stim_config_changed)
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
         self.stimulus_view.stepChanged.connect(self.update_plot)
+        self.stimulus_view.plotWidget.colors_changed.connect(self.update_plot)
         self.stimulus_view.previewPulseClicked.connect(
             self.stimulus_view.ui.segmentTabWidget.setCurrentIndex
         )
@@ -71,6 +71,7 @@ class StimulusController:
         if not dragging:
             self.update_ui_from_model()
 
+        self.stimulus_view.set_voltage_limit(self.app_model.stim_config.limit_v)
         self.stimulus_view.stimulus_cards.set_sequence(self.app_model.stim_generator)
         self.update_plot()
 
@@ -144,7 +145,7 @@ class StimulusController:
             pulses=pulses,
             n_steps=self.stimulus_view.ui.nSpinBox.value(),
             dur_s=self.stimulus_view.ui.durSpinBox.value(),
-            limit_v=DEFAULT_LIMIT_V,
+            limit_v=self.app_model.stim_config.limit_v,
         )
 
         self.app_model.update_stim_config(stim_config)
@@ -198,7 +199,8 @@ class StimulusController:
         cur_step = self.stimulus_view.stimulus_cards.current_step
         self.stimulus_view.plotWidget.setTitle(f"Stimulus {cur_step + 1}")
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
-        self.stimulus_view.update_train_plot((t, y), color="k", width=1)
+        color = self.stimulus_view.plotWidget.getAxis("left").textPen().color()
+        self.stimulus_view.update_train_plot((t, y), color=color, width=1)
         stimulus = self.app_model.stim_generator.stims[cur_step]
         intervals = []
         for pulse in stimulus.pulses:
@@ -224,7 +226,7 @@ class StimulusController:
         """Draw the visible pulse samples and their editing controls."""
         generator = self.app_model.stim_generator
         y, t = generator.sample_at_idx(sample_rate, step, tab)
-        self.stimulus_view.update_train_plot((t, y), color="b", width=2)
+        self.stimulus_view.update_train_plot((t, y), color="#228be6", width=2)
         if not t.size:
             return
 

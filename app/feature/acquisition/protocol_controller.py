@@ -59,7 +59,7 @@ class ProtocolController:
 
         peak_v = generator.sampled_peak_v(rate) if rate is not None else 0.0
         self.protocol_view.set_sampled_stimulus_range(
-            generator.config.stim.dur_s, peak_v or generator.config.limit_v
+            generator.config.stim.dur_s, peak_v or generator.config.limit_v, rate
         )
 
         if not generator.stims:

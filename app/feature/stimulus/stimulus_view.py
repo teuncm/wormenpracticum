@@ -131,7 +131,6 @@ class StimulusView(QDialog):
     stimulusChanged = Signal()
     stepChanged = Signal()
     previewPulseClicked = Signal(int)
-    _preview_limit_v = DEFAULT_LIMIT_V * 1.05
 
     def __init__(self):
         super().__init__()
@@ -155,15 +154,12 @@ class StimulusView(QDialog):
 
     def setup_widgets(self):
         self.stimulus_cards = StimulusCards()
-        self.ui.rightLayout.addWidget(self.stimulus_cards)
 
         self.preview_view_box = StimulusPreviewViewBox()
         self.preview_view_box.pulse_clicked.connect(self.previewPulseClicked)
+        self._preview_limit_v = 0.0
         self.amplitude_slider = LogarithmicZoomControl(0.01, 1, start_at_maximum=True)
         self.amplitude_slider.slider.setAccessibleName("Visible voltage range")
-        self.amplitude_slider.setToolTip(
-            "1× shows the ±1.5 V stimulus limits with a little room around them."
-        )
         frame, plot = create_plot_widget(
             title="Stimulus",
             x_label="Time",
@@ -172,13 +168,10 @@ class StimulusView(QDialog):
             y_units="V",
             view_box=self.preview_view_box,
             left_widget=self.amplitude_slider,
-        )
-        self.amplitude_slider.match_plot_palette(plot)
-        self.preview_view_box.setLimits(
-            yMin=-self._preview_limit_v, yMax=self._preview_limit_v
+            bottom_widget=self.stimulus_cards,
         )
         self.amplitude_slider.zoomChanged.connect(self._set_preview_amplitude)
-        self._set_preview_amplitude(self.amplitude_slider.factor)
+        self.set_voltage_limit(DEFAULT_LIMIT_V)
 
         # Display milliseconds while keeping waveform coordinates in seconds.
         time_axis = plot.getAxis("bottom")
@@ -210,6 +203,17 @@ class StimulusView(QDialog):
             max_val=1,
             step=DOUBLE_SPIN_STEP_S,
         )
+
+    def set_voltage_limit(self, limit_v: float) -> None:
+        """Fit the vertical scale to the output limit with room for its guides."""
+        preview_limit_v = limit_v * 1.05
+        if self._preview_limit_v == preview_limit_v:
+            return
+
+        self._preview_limit_v = preview_limit_v
+        self.amplitude_slider.setToolTip(f"1× shows the ±{limit_v:g} V stimulus limits.")
+        self.preview_view_box.setLimits(yMin=-preview_limit_v, yMax=preview_limit_v)
+        self._set_preview_amplitude(self.amplitude_slider.factor)
 
     def _set_preview_amplitude(self, factor: float) -> None:
         """Set the visible voltage around zero without changing the time window."""
@@ -309,7 +313,8 @@ class StimulusView(QDialog):
     def draw_zero_line(self):
         self.plotWidget.addItem(
             create_guide_line(
-                0, 0, color="k", width=1, style=Qt.PenStyle.SolidLine, alpha=30
+                0, 0, color=pg.getConfigOption("foreground"),
+                width=1, style=Qt.PenStyle.SolidLine, alpha=60
             )
         )
 
@@ -326,7 +331,7 @@ class StimulusView(QDialog):
     def draw_segment_bounds(self, start_s: float, end_s: float) -> None:
         """Mark the highlighted pulse's visible start and end."""
         for boundary in (start_s, end_s):
-            self.plotWidget.addItem(create_guide_line(boundary, 90, color="b"))
+            self.plotWidget.addItem(create_guide_line(boundary, 90, color="#228be6"))
 
     def draw_voltage_limit(self, limit_v):
         self.plotWidget.addItem(

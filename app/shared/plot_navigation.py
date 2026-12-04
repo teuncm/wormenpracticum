@@ -4,6 +4,16 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 
 
+def limit_sample_zoom(
+    view_box: pg.ViewBox, rate: float | None, *, duration_s: float | None = None
+) -> None:
+    """Keep the viewport at least twenty sample periods wide when possible."""
+    span = 20 / rate if rate is not None else None
+    if span is not None and duration_s is not None:
+        span = min(span, duration_s)
+    view_box.setLimits(minXRange=span)
+
+
 class HorizontalViewBox(pg.ViewBox):
     """Use pyqtgraph's pan and zoom with a fixed horizontal extent."""
 

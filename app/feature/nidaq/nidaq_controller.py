@@ -9,7 +9,10 @@ from nidaqmx.stream_writers import AnalogMultiChannelWriter
 from nidaqmx.system import System
 from nidaqmx.task import Task
 
-from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
+from app.feature.nidaq.nidaq_constants import (
+    NI_DAQ_MAX_OUTPUT_V,
+    NI_DAQ_UNAVAILABLE_STATUS,
+)
 from app.shared.recording_metadata import build_recording_metadata
 
 
@@ -94,7 +97,9 @@ class NidaqController:
 
             # The two analog outputs carry opposite voltages for differential stimulation.
             ao_task.ao_channels.add_ao_voltage_chan(
-                f"{self.nidaq_model.device_name}/ao0:1", min_val=-5, max_val=5
+                f"{self.nidaq_model.device_name}/ao0:1",
+                min_val=-NI_DAQ_MAX_OUTPUT_V,
+                max_val=NI_DAQ_MAX_OUTPUT_V,
             )
 
             ao_data = np.zeros((2, n_samples))

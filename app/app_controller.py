@@ -36,9 +36,12 @@ from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared import data_dialog, data_io
 from app.shared.constants import (
     DEFAULT_FILTER_CONFIG,
+    DEFAULT_LIMIT_V,
+    DEFAULT_PIN_SPACING_MM,
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
 )
+from app.shared.plot_theme import set_plot_theme
 from app.shared.settings import create_app_settings
 from app.shared.view_helpers import confirmation_box, info_box, set_font_size
 
@@ -46,6 +49,7 @@ from app.shared.view_helpers import confirmation_box, info_box, set_font_size
 class AppController:
     def __init__(self):
         self.settings = create_app_settings()
+        set_plot_theme(self._dark_plots_preference())
 
         self.init_mvc()
         self.connect_data_signals()
@@ -146,6 +150,7 @@ class AppController:
             (self.analyze_io_view, self.analyze_io_controller),
             (self.analyze_speed_view, self.analyze_speed_controller),
             (self.preview_view, self.preview_controller),
+            (self.analyze_tetanus_view, self.analyze_tetanus_controller),
         )
         for view, _ in self._selection_views:
             view.display_selection_changed.connect(
@@ -165,6 +170,44 @@ class AppController:
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
         self.preferences_view.set_font_size(point_size)
         set_font_size(self.preferences_view.font_size())
+        dark_plots = self._dark_plots_preference()
+        self.preferences_view.set_dark_plots(dark_plots)
+        set_plot_theme(dark_plots, root=self.app_view)
+
+        sample_rate_si = bool(self.settings.value("ui/sample_rate_si", True, bool))
+        self.preferences_view.set_sample_rate_si(sample_rate_si)
+        self.protocol_view.set_sample_rate_si(sample_rate_si)
+
+        spacing_mm = cast(
+            float, self.settings.value("hardware/pin_spacing_mm", DEFAULT_PIN_SPACING_MM, float)
+        )
+        limit_v = cast(
+            float, self.settings.value("hardware/stimulus_voltage_limit_v", DEFAULT_LIMIT_V, float)
+        )
+        self.preferences_view.set_hardware_preferences(spacing_mm, limit_v)
+        self.analyze_speed_view.set_pin_spacing(self.preferences_view.pin_spacing_spin.value())
+        self.app_model.set_stimulus_voltage_limit(
+            self.preferences_view.stimulus_voltage_limit_spin.value()
+        )
+
+    def _dark_plots_preference(self) -> bool:
+        return bool(self.settings.value("ui/dark_plots", False, bool))
+
+    def update_plot_theme_preference(self, dark: bool) -> None:
+        self.settings.setValue("ui/dark_plots", dark)
+        set_plot_theme(dark, root=self.app_view)
+
+    def update_sample_rate_si_preference(self, enabled: bool) -> None:
+        self.settings.setValue("ui/sample_rate_si", enabled)
+        self.protocol_view.set_sample_rate_si(enabled)
+
+    def update_pin_spacing_preference(self, spacing_mm: float) -> None:
+        self.analyze_speed_view.set_pin_spacing(spacing_mm)
+        self.settings.setValue("hardware/pin_spacing_mm", spacing_mm)
+
+    def update_stimulus_voltage_limit_preference(self, limit_v: float) -> None:
+        self.app_model.set_stimulus_voltage_limit(limit_v)
+        self.settings.setValue("hardware/stimulus_voltage_limit_v", limit_v)
 
     def update_font_size_preference(self, point_size: int):
         self.settings.setValue("ui/font_size", point_size)
@@ -191,6 +234,14 @@ class AppController:
         self.app_view.preferences_requested.connect(self.show_preferences_view)
         self.preferences_view.font_size_changed.connect(
             self.update_font_size_preference
+        )
+        self.preferences_view.dark_plots_changed.connect(self.update_plot_theme_preference)
+        self.preferences_view.sample_rate_si_changed.connect(
+            self.update_sample_rate_si_preference
+        )
+        self.preferences_view.pin_spacing_changed.connect(self.update_pin_spacing_preference)
+        self.preferences_view.stimulus_voltage_limit_changed.connect(
+            self.update_stimulus_voltage_limit_preference
         )
 
         self.protocol_view.run_requested.connect(self.run_protocol)

@@ -179,9 +179,9 @@ def test_preview_selects_pins_and_stimuli_without_bridging_gaps(preview_recordin
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
 
     view.ui.pinsLineEdit.setText("2, 1")
-    view._apply_pin_selection()
+    view.ui.pinsLineEdit.editingFinished.emit()
     view.ui.stimuliLineEdit.setText("3, 1")
-    view._apply_stimulus_selection()
+    view.ui.stimuliLineEdit.editingFinished.emit()
 
     assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 2"]
     assert len(view.curves) == 2
@@ -234,13 +234,13 @@ def test_preview_selector_errors_keep_last_view_and_refresh_intersects(preview_r
     data, payload = gen_dummy_recording(0.02, 3, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
     view.ui.pinsLineEdit.setText("1-2")
-    view._apply_pin_selection()
+    view.ui.pinsLineEdit.editingFinished.emit()
     view.ui.stimuliLineEdit.setText("1,3")
-    view._apply_stimulus_selection()
+    view.ui.stimuliLineEdit.editingFinished.emit()
     previous_curve = view.curves[0]
 
     view.ui.pinsLineEdit.setText("1,,2")
-    view._apply_pin_selection()
+    view.ui.pinsLineEdit.editingFinished.emit()
     assert view.curves[0] is previous_curve
     assert view.ui.selectionErrorLabel.text()
 
@@ -302,7 +302,7 @@ def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recor
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
 
     view.ui.pinsLineEdit.setText("3-4")
-    view._apply_pin_selection()
+    view.ui.pinsLineEdit.editingFinished.emit()
 
     assert [label.toPlainText() for label in view.pin_labels] == ["Pin 3", "Pin 4"]
     assert view.curves[0].getOriginalDataset()[1].tolist() == data["ai2_(V)"].tolist()

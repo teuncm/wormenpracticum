@@ -20,9 +20,10 @@ from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.view_helpers import active_plot_item
 
 
-@pytest.mark.parametrize("saved_limit", [0.5, 2.0])
-def test_loaded_stimulus_uses_fixed_voltage_limit(saved_limit):
+@pytest.mark.parametrize(("saved_limit", "user_limit"), [(0.5, 1.5), (2.0, 1.5), (0.5, 1.25)])
+def test_loaded_stimulus_uses_preferred_voltage_limit(saved_limit, user_limit):
     model = AppModel()
+    model.set_stimulus_voltage_limit(user_limit)
     config = StimulusConfig(
         dur_s=0.01,
         limit_v=saved_limit,
@@ -32,10 +33,10 @@ def test_loaded_stimulus_uses_fixed_voltage_limit(saved_limit):
     model.import_state({"stim_config": config.to_dict()})
 
     samples, _ = model.stim_generator.sample_at_idx(10000, 0)
-    assert model.stim_config.limit_v == 1.5
-    assert samples.min() == -1.5
-    assert samples.max() == 1.5
-    assert model.export_state()["stim_config"]["limit_v"] == 1.5
+    assert model.stim_config.limit_v == user_limit
+    assert samples.min() == -user_limit
+    assert samples.max() == user_limit
+    assert model.export_state()["stim_config"]["limit_v"] == user_limit
 
 
 def test_added_pulses_follow_latest_end_with_two_millisecond_gap(monkeypatch):
@@ -156,6 +157,12 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         configure_steps(10)
         app.processEvents()
         cards = view.stimulus_cards
+        frame = view.plotWidget.parentWidget()
+        assert cards.parentWidget() is frame
+        assert view.amplitude_slider.parentWidget() is frame
+        assert cards.geometry().top() > view.plotWidget.geometry().bottom()
+        assert cards.geometry().right() == view.plotWidget.geometry().right()
+
         scrollbar = cards.horizontalScrollBar()
         assert scrollbar.isVisible()
         scrollable_height = cards.height()

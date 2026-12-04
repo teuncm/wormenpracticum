@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QBoxLayout,
     QDoubleSpinBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -26,15 +27,14 @@ from app.shared.constants import (
     VIEW_SPACING_DEFAULT,
 )
 from app.shared.plot_axis import PlotAxis
+from app.shared.plot_theme import ThemedPlotWidget
 
 
 def set_global_plot_config() -> None:
     """Configure the plot style globally."""
     # Headless Qt platforms can paint plots without creating an OpenGL context.
     use_opengl = QApplication.platformName() not in {"minimal", "offscreen"}
-    pg.setConfigOptions(
-        background="w", foreground="k", antialias=True, useOpenGL=use_opengl
-    )
+    pg.setConfigOptions(antialias=True, useOpenGL=use_opengl)
 
 
 def create_plot_widget(
@@ -47,22 +47,25 @@ def create_plot_widget(
     view_box: pg.ViewBox | None = None,
     *,
     left_widget: QWidget | None = None,
+    bottom_widget: QWidget | None = None,
     axis_items: dict[str, pg.AxisItem] | None = None,
-) -> tuple[QFrame, pg.PlotWidget]:
-    """Create a plot in a frame with optional space for a control on the left."""
+) -> tuple[QFrame, ThemedPlotWidget]:
+    """Create a plot frame with optional controls to the left and below."""
     if frame is None:
         frame = QFrame()
         frame.setFrameShape(QFrame.Shape.StyledPanel)
 
-    layout = QHBoxLayout(frame)
+    layout = QGridLayout(frame)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(0)
+    layout.setRowStretch(0, 1)
+    layout.setColumnStretch(1, 1)
 
     axes = dict(axis_items or {})
     for orientation in ("bottom", "left"):
         if orientation not in axes:
             axes[orientation] = PlotAxis(orientation)
-    plot = pg.PlotWidget(viewBox=view_box, axisItems=axes)
+    plot = ThemedPlotWidget(viewBox=view_box, axisItems=axes)
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)
@@ -78,8 +81,10 @@ def create_plot_widget(
         plot.setLabel("left", y_label, units=y_units)
 
     if left_widget is not None:
-        layout.addWidget(left_widget)
-    layout.addWidget(plot, 1)
+        layout.addWidget(left_widget, 0, 0)
+    layout.addWidget(plot, 0, 1)
+    if bottom_widget is not None:
+        layout.addWidget(bottom_widget, 1, 0, 1, 2)
 
     return frame, plot
 

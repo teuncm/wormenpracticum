@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication
 
 from app.feature.analysis.preview_view import PreviewView
-from app.feature.analysis.trace_rendering import trace_render_indices
+from app.shared.trace_rendering import trace_render_indices
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -45,6 +45,7 @@ def test_dense_preview_preserves_peaks_and_gaps_and_recovers_all_zoomed_samples(
 
         trace = view.curves[0]
         baseline = trace.baseline
+        assert baseline is not None
         assert baseline.isVisible()
         assert baseline.pen.style() == Qt.PenStyle.DashLine
         assert 0 < baseline.pen.color().alpha() < 255
@@ -91,6 +92,7 @@ def test_dense_preview_preserves_peaks_and_gaps_and_recovers_all_zoomed_samples(
         assert other._sample_items is not None
         other_stems, _ = other._sample_items
         other_baseline = other.baseline
+        assert other_baseline is not None
         assert other_stems.parentItem() is other
         assert other_stems.mapToScene(0, 0).y() == pytest.approx(
             other.mapToScene(0, 0).y()

@@ -5,9 +5,6 @@ from scipy.signal import find_peaks
 
 from app.feature.analysis.io_recording import StimulusResponse, stimulus_window_mask
 
-# The original MATLAB speed calculation used 3 mm per pin interval.
-PIN_SPACING_MM = 3
-
 
 def ordered_positive_peak(
     response: StimulusResponse,

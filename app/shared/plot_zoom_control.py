@@ -1,8 +1,6 @@
 """Logarithmic zoom sliders for plot frames."""
 
-import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QLabel, QSlider, QVBoxLayout, QWidget
 
 
@@ -41,17 +39,3 @@ class LogarithmicZoomControl(QWidget):
 
     def _zoom_changed(self, _value: int) -> None:
         self.zoomChanged.emit(self.factor)
-
-    def match_plot_palette(self, plot: pg.PlotWidget) -> None:
-        """Match the plot canvas while keeping the native slider style."""
-        background = plot.backgroundBrush()
-        if background.style() == Qt.BrushStyle.NoBrush:
-            return
-
-        palette = self.palette()
-        palette.setBrush(QPalette.ColorRole.Window, background)
-        palette.setColor(
-            QPalette.ColorRole.WindowText, plot.getAxis("left").textPen().color()
-        )
-        self.setPalette(palette)
-        self.setAutoFillBackground(True)

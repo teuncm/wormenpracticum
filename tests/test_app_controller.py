@@ -214,13 +214,14 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         app.processEvents()
 
 
-def test_io_speed_and_preview_share_pin_and_stimulus_selections():
+def test_analysis_tabs_share_pin_and_stimulus_selections():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     window = controller.app_view
     io = controller.analyze_io_view
     speed = controller.analyze_speed_view
     preview = controller.preview_view
+    tetanus = controller.analyze_tetanus_view
     preview_changes = QSignalSpy(preview.display_selection_changed)
 
     try:
@@ -237,9 +238,12 @@ def test_io_speed_and_preview_share_pin_and_stimulus_selections():
         assert preview.ui.stimuliLineEdit.text() == "3"
         assert preview_changes.count() == 0
         assert not preview.curves
+        assert tetanus.pins_selector.text() == "3, 5-6"
+        assert tetanus.stimuli_selector.text() == "3"
+        assert not tetanus.curves
         window.set_current_tab(preview)
-        assert preview._displayed_pins == [3, 5, 6]
-        assert preview._displayed_stimuli == [3]
+        assert preview._pin_selection.selected() == [3, 5, 6]
+        assert preview._stimulus_selection.selected() == [3]
 
         preview.ui.pinsLineEdit.setText("6, 8")
         preview.ui.pinsLineEdit.editingFinished.emit()
@@ -260,9 +264,20 @@ def test_io_speed_and_preview_share_pin_and_stimulus_selections():
         io.stimuli_selector.setText("99")
         io.stimuli_selector.editingFinished.emit()
         window.set_current_tab(preview)
-        assert preview._displayed_pins == [8]
-        assert preview._displayed_stimuli == [4]
+        assert preview._pin_selection.selected() == [8]
+        assert preview._stimulus_selection.selected() == [4]
         assert preview_changes.count() == 2
+
+        window.set_current_tab(tetanus)
+        assert [label.toPlainText() for label in tetanus.pin_labels] == ["Pin 8"]
+        tetanus.pins_selector.setText("2-3")
+        tetanus.pins_selector.editingFinished.emit()
+        tetanus.stimuli_selector.setText("1, 3")
+        tetanus.stimuli_selector.editingFinished.emit()
+        assert [label.toPlainText() for label in tetanus.pin_labels] == ["Pin 2", "Pin 3"]
+        assert {marker.data()["number"] for marker in tetanus.peak_markers.points()} == {1, 3}
+        assert preview.ui.pinsLineEdit.text() == "2-3"
+        assert preview.ui.stimuliLineEdit.text() == "1, 3"
     finally:
         window.close()
         app.processEvents()
@@ -623,7 +638,7 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         controller.protocol_view.ui.pushButton.click()
         controller.nidaq_controller.run.assert_called_once_with()
         assert messages == ([] if error is None else [f"Recording failed: {error}"])
-        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "17857.1 Hz"
+        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "17.8571 kHz"
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -1211,10 +1226,119 @@ class FakeSettings:
         if key == "ui/font_size":
             return self.stored_font_size
 
-        return default
+        return self.values.get(key, default)
 
     def setValue(self, key, value):
         self.values[key] = value
+
+
+def test_sample_rate_si_preference_defaults_on_and_reformats_existing_labels(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    settings = FakeSettings()
+    monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
+    controller = AppController()
+
+    try:
+        controller.app_model.update_protocol_config(ProtocolConfig(0, 1, [3, 5, 7, 9], 4))
+        checkbox = controller.preferences_view.sample_rate_si_checkbox
+        view = controller.protocol_view
+        assert checkbox.isChecked()
+        assert view.ui.maxSampleRateLabel.text() == "62.5 kHz"
+        assert view.ui.actualSampleRateLabel.text() == "15.625 kHz"
+
+        checkbox.setChecked(False)
+        assert settings.values["ui/sample_rate_si"] is False
+        assert view.ui.maxSampleRateLabel.text() == "62500 Hz"
+        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
+        assert view.actual_sample_rate_hz == 15625
+
+        controller.preferences_view.set_sample_rate_si(True)
+        controller.restore_preferences()
+        assert not checkbox.isChecked()
+        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+
+def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    settings = FakeSettings()
+    monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
+    controller = AppController()
+
+    try:
+        preferences = controller.preferences_view
+        stimulus = controller.stimulus_view
+        model = controller.app_model
+        spacing = controller.analyze_speed_view.ui.pinSpacingLabel
+        assert preferences.pin_spacing_spin.value() == 3.0
+        assert preferences.stimulus_voltage_limit_spin.value() == 1.5
+        assert spacing.text() == "Adjacent pin spacing: 3 mm"
+
+        preferences.pin_spacing_spin.setValue(4.5)
+        preferences.stimulus_voltage_limit_spin.setValue(1.0)
+        assert settings.values["hardware/pin_spacing_mm"] == 4.5
+        assert settings.values["hardware/stimulus_voltage_limit_v"] == 1.0
+        assert spacing.text() == "Adjacent pin spacing: 4.5 mm"
+        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-1.05, 1.05])
+        assert model.stim_config.limit_v == 1.0
+        assert model.stim_config.stim.pulses[0].amp_v == 1.5
+        samples, _ = model.stim_generator.sample_all(10_000)
+        assert samples.max() == 1.0
+        assert samples.min() == -1.0
+
+        settings.values.update({
+            "hardware/pin_spacing_mm": 4.0,
+            "hardware/stimulus_voltage_limit_v": 2.5,
+        })
+        controller.restore_preferences()
+        assert preferences.pin_spacing_spin.value() == 4.0
+        assert preferences.stimulus_voltage_limit_spin.value() == 2.5
+        assert spacing.text() == "Adjacent pin spacing: 4 mm"
+        assert model.stim_config.limit_v == 2.5
+        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-2.625, 2.625])
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+
+def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    settings = FakeSettings()
+    monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
+    controller = AppController()
+    try:
+        controller.app_view.set_current_tab(controller.protocol_view)
+        combo = controller.preferences_view.plot_theme_combo
+        record_plot = controller.protocol_view.sampled_stimulus_plot
+        assert combo.currentText() == "Light"
+        assert record_plot.backgroundBrush().color().name() == "#ffffff"
+        time_range = record_plot.viewRange()[0]
+
+        combo.setCurrentText("Dark")
+        assert settings.values["ui/dark_plots"] is True
+        assert record_plot.backgroundBrush().color().name() == "#000000"
+        assert controller.preview_view.plot_widget.backgroundBrush().color().name() == "#000000"
+        assert record_plot.getAxis("left").textPen().color().lightness() > 0
+        traces = record_plot.listDataItems()
+        assert traces
+        assert all(
+            trace.opts["pen"].color().lightness() > 0
+            and trace.opts["pen"].color().alpha() == 255
+            for trace in traces
+        )
+        assert record_plot.viewRange()[0] == time_range
+
+        controller.preferences_view.set_dark_plots(False)
+        controller.restore_preferences()
+        assert combo.currentText() == "Dark"
+        combo.setCurrentText("Light")
+        assert settings.values["ui/dark_plots"] is False
+        assert record_plot.backgroundBrush().color().name() == "#ffffff"
+    finally:
+        controller.app_view.close()
+        app.processEvents()
 
 
 def test_restore_preferences_updates_font_size_spinbox_and_app_font(monkeypatch):

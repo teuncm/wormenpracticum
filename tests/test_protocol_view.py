@@ -17,6 +17,7 @@ from app.feature.acquisition.protocol_view import PinStateButton, ProtocolView
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_cards import StimulusCards
 from app.feature.stimulus.stimulus_config import StimulusConfig
+from app.shared.trace_rendering import HeldSampleTrace
 from app.shared.view_helpers import active_plot_item
 
 
@@ -33,12 +34,13 @@ def test_sample_rate_dropdown_updates_rate_and_protocol():
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         combo.setCurrentIndex(combo.findData(4))
         assert model.protocol_config.sample_rate_divider == 4
-        assert view.ui.maxSampleRateLabel.text() == "62500 Hz"
-        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
+        assert view.ui.maxSampleRateLabel.text() == "62.5 kHz"
+        assert view.ui.actualSampleRateLabel.text() == "15.625 kHz"
 
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 200))
         assert combo.currentData() == 256
         assert view.actual_sample_rate_hz == 250_000 / 256
+        assert view.ui.actualSampleRateLabel.text() == "976.562 Hz"
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         controller.update_ui_from_model()
         assert view.to_config() == model.protocol_config
@@ -72,6 +74,9 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
 
         combo.setCurrentIndex(combo.findData(1024))
         assert not plot.listDataItems()
+        assert not view.sampled_stimulus_zoom.isEnabled()
+        assert not view.sampled_stimulus_selector.isEnabled()
+        assert view.sampled_stimulus_selector.value() == 0
         title = active_plot_item(plot).titleLabel
         assert title.text == "All sampled stimuli · no samples at this rate"
         assert plot.viewRange()[0] == [0, duration]
@@ -139,7 +144,7 @@ def test_record_preview_zooms_and_pans_within_stimulus_duration():
         app.processEvents()
 
 
-def test_record_preview_always_overlays_all_sampled_stimuli():
+def test_record_preview_selects_all_or_one_sampled_stimulus():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = ProtocolView()
@@ -157,6 +162,14 @@ def test_record_preview_always_overlays_all_sampled_stimuli():
         assert pin_frame is not None and stimulus_frame is not None
         assert pin_frame.geometry().bottom() < stimulus_frame.geometry().top()
 
+        selector = view.sampled_stimulus_selector
+        selector_row = selector.parentWidget()
+        assert selector_row is not None and selector_row.parentWidget() is stimulus_frame
+        assert selector_row.geometry().top() > plot.geometry().bottom()
+        assert selector.value() == selector.minimum() == 0
+        assert selector.maximum() == model.stim_config.n_steps
+        assert selector.isEnabled()
+
         overlays = plot.listDataItems()
         assert len(overlays) == model.stim_config.n_steps
         rate = view.actual_sample_rate_hz
@@ -169,6 +182,18 @@ def test_record_preview_always_overlays_all_sampled_stimuli():
             np.testing.assert_array_equal(np.repeat(samples, lengths), expected)
             assert curve.opts["stepMode"] == "center"
             assert curve.opts["pen"] == overlays[0].opts["pen"]
+            assert curve.opts["pen"].color().alpha() == 255
+
+        ranges = plot.viewRange()
+        QTest.keyClick(selector, Qt.Key.Key_Right)
+        assert plot.listDataItems() == [overlays[0]]
+        assert active_plot_item(plot).titleLabel.text == f"Sampled stimulus 1/{len(overlays)}"
+        selector.setValue(selector.maximum())
+        assert plot.listDataItems() == [overlays[-1]]
+        assert plot.viewRange() == ranges
+        QTest.keyClick(selector, Qt.Key.Key_Home)
+        assert plot.listDataItems() == overlays
+        assert active_plot_item(plot).titleLabel.text == "All sampled stimuli"
 
         combo = view.ui.sampleRateDividerComboBox
         combo.setCurrentIndex(combo.findData(4))
@@ -178,10 +203,75 @@ def test_record_preview_always_overlays_all_sampled_stimuli():
             np.testing.assert_array_equal(curve.getOriginalDataset()[1], [0.0])
 
         config = model.stim_config
+        selector.setValue(selector.maximum())
         model.update_stim_config(
             StimulusConfig(config.stim.dur_s, config.limit_v, config.stim.pulses, 2)
         )
+        assert selector.maximum() == selector.value() == 2
+        assert len(plot.listDataItems()) == 1
+        assert active_plot_item(plot).titleLabel.text == "Sampled stimulus 2/2"
+        selector.setValue(0)
         assert len(plot.listDataItems()) == 2
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_record_preview_shows_individual_samples_at_the_zoom_limit():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = ProtocolView()
+    _controller = ProtocolController(model, view)
+    try:
+        view.resize(1050, 550)
+        view.show()
+        app.processEvents()
+        plot = view.sampled_stimulus_plot
+        box = plot.getViewBox()
+        combo = view.ui.sampleRateDividerComboBox
+        selector = view.sampled_stimulus_selector
+        baseline = view._sampled_stimulus_baseline
+        assert baseline.isVisible()
+        assert baseline.pen.style() == Qt.PenStyle.DashLine
+        assert 0 < baseline.pen.color().alpha() < 255
+
+        for divider in (1, 4):
+            combo.setCurrentIndex(combo.findData(divider))
+            rate = view.actual_sample_rate_hz
+            assert rate is not None
+            duration = model.stim_config.stim.dur_s
+            box.setXRange(0, duration, padding=0)
+            box.scaleBy(x=0.0001)
+            left, right = plot.viewRange()[0]
+            assert right - left == pytest.approx(20 / rate)
+            for step, trace in enumerate(plot.listDataItems()):
+                assert isinstance(trace, HeldSampleTrace)
+                assert trace.curve.opacity() == 0
+                assert trace._sample_items is not None
+                stems, dots = trace._sample_items
+                assert stems.isVisible() and dots.isVisible()
+                times, voltages = dots.getData()
+                expected, _ = model.stim_generator.sample_at_idx(rate, step)
+                expected_times = np.arange(expected.size) / rate
+                in_view = (left <= expected_times) & (expected_times <= right)
+                assert times.size >= 20
+                np.testing.assert_array_equal(times, expected_times[in_view])
+                np.testing.assert_array_equal(voltages, expected[in_view])
+                _, stem_voltages = stems.getData()
+                assert stem_voltages is not None
+                np.testing.assert_array_equal(stem_voltages[::2], 0)
+
+            selector.setValue(2)
+            [selected_trace] = plot.listDataItems()
+            assert selected_trace.curve.opacity() == 0
+            assert plot.viewRange()[0] == [left, right]
+
+            box.setXRange(0, duration, padding=0)
+            assert all(trace.curve.opacity() == 1 for trace in plot.listDataItems())
+            selector.setValue(0)
+            assert all(trace.curve.opacity() == 1 for trace in plot.listDataItems())
+            assert baseline.isVisible()
     finally:
         view.close()
         view.deleteLater()
@@ -208,11 +298,22 @@ def test_record_preview_uses_peak_of_the_sampled_sequence():
     try:
         plot = view.sampled_stimulus_plot
         assert plot.viewRange()[1] == pytest.approx([-1.65, 1.65])
+        zoom = view.sampled_stimulus_zoom
+        assert zoom.isEnabled()
+        assert zoom.factor == 1
+        plot.getViewBox().setXRange(0.002, 0.012, padding=0)
+        time_range = plot.viewRange()[0]
+        zoom.slider.setValue(zoom.slider.minimum())
+        assert zoom.factor == pytest.approx(0.01)
+        assert plot.viewRange()[1] == pytest.approx([-0.0165, 0.0165])
+        assert plot.viewRange()[0] == pytest.approx(time_range)
 
         # At this rate the short pulse disappears, and the final negative pulse is largest.
         combo = view.ui.sampleRateDividerComboBox
         combo.setCurrentIndex(combo.findData(4))
         shared_range = [-0.55, 0.55]
+        assert plot.viewRange()[1] == pytest.approx([-0.0055, 0.0055])
+        zoom.slider.setValue(zoom.slider.maximum())
         assert plot.viewRange()[1] == pytest.approx(shared_range)
 
         for step, peak in ((0, -0.1), (2, -0.5)):

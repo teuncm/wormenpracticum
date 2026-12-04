@@ -10,8 +10,10 @@ from PySide6.QtWidgets import (
     QGraphicsPathItem,
     QGridLayout,
     QHBoxLayout,
+    QLabel,
     QPushButton,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -29,7 +31,9 @@ from app.feature.acquisition.protocol_mapping import (
 from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
 from app.shared.constants import DEFAULT_PROTOCOL_CONFIG, PLOT_PIN_HIGHLIGHT_WIDTH
 from app.shared.plot_axis import PlotAxis
-from app.shared.plot_navigation import HorizontalViewBox
+from app.shared.plot_navigation import HorizontalViewBox, limit_sample_zoom
+from app.shared.plot_zoom_control import LogarithmicZoomControl
+from app.shared.trace_rendering import HeldSampleTrace, create_zero_baseline
 from app.shared.view_helpers import (
     Blocker,
     active_plot_item,
@@ -135,6 +139,7 @@ class ProtocolView(QWidget):
     def __init__(self):
         super().__init__()
 
+        self._sample_rate_si = True
         self.ui = Ui_ProtocolWindow()
         self.ui.setupUi(self)
 
@@ -183,6 +188,7 @@ class ProtocolView(QWidget):
         self._pin_outline.setBrush(pg.mkBrush(None))
         self._pin_outline.setZValue(1)
         self._pin_outline.hide()
+        plot.colors_changed.connect(self._update_pin_colors)
 
         self._setup_stimulus_preview()
 
@@ -254,6 +260,30 @@ class ProtocolView(QWidget):
         """Place the sampled waveforms below the pin diagram."""
         self._sampled_stimulus_view_box = HorizontalViewBox()
         self._sampled_stimulus_duration_s: float | None = None
+        self._sampled_stimulus_peak_v = 1.0
+        self._sampled_stimulus_traces: list[HeldSampleTrace | None] = []
+        self.sampled_stimulus_zoom = LogarithmicZoomControl(
+            0.01, 1, start_at_maximum=True
+        )
+        self.sampled_stimulus_zoom.setToolTip(
+            "1× fits all sampled stimuli. Lower values show a smaller voltage range."
+        )
+        self.sampled_stimulus_zoom.setEnabled(False)
+
+        selector = QWidget()
+        selector_layout = QHBoxLayout(selector)
+        selector_layout.setContentsMargins(6, 0, 6, 4)
+        selector_layout.addWidget(QLabel("All"))
+        self.sampled_stimulus_selector = QSlider(Qt.Orientation.Horizontal)
+        self.sampled_stimulus_selector.setAccessibleName("Sampled stimulus selection")
+        self.sampled_stimulus_selector.setToolTip(
+            "The first position shows all sampled stimuli. Move right to select one."
+        )
+        self.sampled_stimulus_selector.setRange(0, 0)
+        self.sampled_stimulus_selector.setPageStep(1)
+        self.sampled_stimulus_selector.setEnabled(False)
+        selector_layout.addWidget(self.sampled_stimulus_selector, 1)
+
         frame, self.sampled_stimulus_plot = create_plot_widget(
             title=self._sampled_stimulus_title,
             x_label="Time",
@@ -261,18 +291,30 @@ class ProtocolView(QWidget):
             y_label="Voltage",
             y_units="V",
             view_box=self._sampled_stimulus_view_box,
+            left_widget=self.sampled_stimulus_zoom,
+            bottom_widget=selector,
         )
+        self.sampled_stimulus_zoom.zoomChanged.connect(self._apply_sampled_stimulus_zoom)
+        self.sampled_stimulus_selector.valueChanged.connect(self._draw_sampled_selection)
         time_axis = self.sampled_stimulus_plot.getAxis("bottom")
         # Keep waveform coordinates in seconds for consistency with the DAQ.
         time_axis.enableAutoSIPrefix(False)
         time_axis.setScale(1000)
         self.sampled_stimulus_plot.setClipToView(False)
+        self._sampled_stimulus_baseline = create_zero_baseline()
+        active_plot_item(self.sampled_stimulus_plot).addItem(
+            self._sampled_stimulus_baseline, ignoreBounds=True
+        )
+        self._sampled_stimulus_baseline.hide()
         frame.setMinimumHeight(150)
         self.ui.rightLayout.addWidget(frame, 2)
 
-    def set_sampled_stimulus_range(self, duration_s: float, peak_v: float) -> None:
+    def set_sampled_stimulus_range(
+        self, duration_s: float, peak_v: float, rate: float | None
+    ) -> None:
         """Use the designed duration and a voltage range shared by all stimuli."""
         box = self._sampled_stimulus_view_box
+        limit_sample_zoom(box, rate, duration_s=duration_s)
         if duration_s != self._sampled_stimulus_duration_s:
             if duration_s > 0:
                 box.fit_x(0, duration_s)
@@ -280,33 +322,70 @@ class ProtocolView(QWidget):
                 box.clear_navigation()
             self._sampled_stimulus_duration_s = duration_s
 
-        visible_peak_v = peak_v * 1.1
-        box.setYRange(-visible_peak_v, visible_peak_v, padding=0)
+        self._sampled_stimulus_peak_v = peak_v * 1.1
+        self._apply_sampled_stimulus_zoom(self.sampled_stimulus_zoom.factor)
+
+    def _apply_sampled_stimulus_zoom(self, factor: float) -> None:
+        """Adjust the visible voltage symmetrically around the zero baseline."""
+        visible_peak_v = self._sampled_stimulus_peak_v * factor
+        self._sampled_stimulus_view_box.setYRange(-visible_peak_v, visible_peak_v, padding=0)
 
     def show_sampled_stimuli(self, waveforms: Iterable[np.ndarray], rate: float) -> None:
-        """Draw all stimuli on the same time axis with equal opacity."""
+        """Cache compact traces so changing the selection never resamples stimuli."""
+        pen = pg.mkPen(pg.getConfigOption("foreground"), width=1)
+        self._sampled_stimulus_traces = [
+            HeldSampleTrace(samples, rate, pen=pen) if samples.size else None
+            for samples in waveforms
+        ]
+        if not any(self._sampled_stimulus_traces):
+            self.clear_sampled_stimuli("no samples at this rate")
+            return
+
+        with Blocker(self.sampled_stimulus_selector):
+            self.sampled_stimulus_selector.setMaximum(len(self._sampled_stimulus_traces))
+        self.sampled_stimulus_selector.setEnabled(True)
+        self.sampled_stimulus_zoom.setEnabled(True)
+        self._sampled_stimulus_baseline.show()
+        self._draw_sampled_selection(self.sampled_stimulus_selector.value())
+
+    def _draw_sampled_selection(self, step: int) -> None:
+        """Swap the visible traces while keeping the shared time and voltage ranges."""
+        self._remove_sampled_traces()
+        traces = self._sampled_stimulus_traces
+        selected = traces[step - 1 : step] if step else traces
+        title = (
+            f"Sampled stimulus {step}/{len(traces)}"
+            if step else self._sampled_stimulus_title
+        )
+
         plot = self.sampled_stimulus_plot
-        plot.clear()
-        pen = pg.mkPen((0, 0, 0, 75), width=1)
-        for samples in waveforms:
-            if not samples.size:
+        color = pg.mkColor(pg.getConfigOption("foreground"))
+        for trace in selected:
+            if trace is None:
                 continue
 
-            # Keep the exact sample boundaries while storing one point per held level.
-            transitions = np.flatnonzero(samples[1:] != samples[:-1]) + 1
-            starts = np.r_[0, transitions]
-            edges = np.r_[starts, samples.size] / rate
-            plot.plot(edges, samples[starts], pen=pen, stepMode="center")
+            # The plot theme may have changed while this trace was detached.
+            if trace.opts["pen"].color().rgb() != color.rgb():
+                trace.set_trace_color(color)
+            plot.addItem(trace)
+            trace.viewRangeChanged()
 
-        if plot.listDataItems():
-            plot.setTitle(self._sampled_stimulus_title)
-        else:
-            self.clear_sampled_stimuli("no samples at this rate")
+        plot.setTitle(title)
 
     def clear_sampled_stimuli(self, reason: str) -> None:
         """Clear the plot and explain why the current settings have no samples."""
-        self.sampled_stimulus_plot.clear()
+        self._remove_sampled_traces()
+        self._sampled_stimulus_traces.clear()
+        with Blocker(self.sampled_stimulus_selector):
+            self.sampled_stimulus_selector.setMaximum(0)
+        self.sampled_stimulus_selector.setEnabled(False)
+        self.sampled_stimulus_zoom.setEnabled(False)
+        self._sampled_stimulus_baseline.hide()
         self.sampled_stimulus_plot.setTitle(f"{self._sampled_stimulus_title} · {reason}")
+
+    def _remove_sampled_traces(self) -> None:
+        for trace in self.sampled_stimulus_plot.listDataItems():
+            self.sampled_stimulus_plot.removeItem(trace)
 
     def update_from_config(self, protocol_config: ProtocolConfig):
         """Update protocol controls from a config object."""
@@ -345,16 +424,25 @@ class ProtocolView(QWidget):
     def actual_sample_rate_hz(self) -> float | None:
         return self._protocol_config.sample_rate_hz
 
-    def _update_sample_rate_labels(self):
-        """Display both sample rates in Hz using the selected divider."""
-        maximum = self._protocol_config.max_sample_rate_hz
-        actual = self.actual_sample_rate_hz
+    def set_sample_rate_si(self, enabled: bool) -> None:
+        """Change the display units while keeping both rates stored in hertz."""
+        self._sample_rate_si = enabled
+        self._update_sample_rate_labels()
+
+    def _update_sample_rate_labels(self) -> None:
         self.ui.maxSampleRateLabel.setText(
-            f"{maximum:g} Hz" if maximum is not None else "—"
+            self._format_sample_rate(self._protocol_config.max_sample_rate_hz)
         )
         self.ui.actualSampleRateLabel.setText(
-            f"{actual:g} Hz" if actual is not None else "—"
+            self._format_sample_rate(self.actual_sample_rate_hz)
         )
+
+    def _format_sample_rate(self, rate_hz: float | None) -> str:
+        if rate_hz is None:
+            return "—"
+        if self._sample_rate_si:
+            return pg.siFormat(rate_hz, precision=6, suffix="Hz")
+        return f"{rate_hz:g} Hz"
 
     def _on_sample_rate_divider_changed(self, *_):
         """Publish the edit so the model can refresh the rates and preview together."""
@@ -370,6 +458,11 @@ class ProtocolView(QWidget):
             pen = pg.mkPen(color, width=width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             bar.setPen(pen)
+
+    def _update_pin_colors(self) -> None:
+        self._update_pin_bars()
+        color = self.plotWidget.getAxis("left").pen().color()
+        self._pin_outline.setPen(pg.mkPen(color, width=2))
 
     def _update_pin_outline(self) -> None:
         """Outline the hovered bar with a small gap around its visible stroke."""

@@ -133,6 +133,11 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     assert view.pin_distance.text() == "Pins 4 and 8 are 12 mm apart."
     np.testing.assert_array_equal(view.timing_points.getData()[0], [21])
 
+    view.set_pin_spacing(3.75)
+    assert view.pin_distance.text() == "Pins 4 and 8 are 15 mm apart."
+    np.testing.assert_array_equal(view.timing_points.getData()[0], [26.25])
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]])
+
     view.ui.detectionStartLineEdit.setText("2")
     view._apply_detection_region()
     assert not view.timing_points.points().size

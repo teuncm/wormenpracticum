@@ -1,10 +1,10 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QGridLayout, QLabel, QWidget
 
+from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.shared.constants import (
     DEFAULT_PULSE_DUR_S,
     DOUBLE_SPIN_MAX_S,
-    DOUBLE_SPIN_MAX_V,
     DOUBLE_SPIN_STEP_S,
     DOUBLE_SPIN_STEP_V,
 )
@@ -35,16 +35,16 @@ class PulseTabView(QWidget):
         spinbox_configs = {
             "amp_v": (
                 0.5,
-                -DOUBLE_SPIN_MAX_V,
-                DOUBLE_SPIN_MAX_V,
+                -NI_DAQ_MAX_OUTPUT_V,
+                NI_DAQ_MAX_OUTPUT_V,
                 DOUBLE_SPIN_STEP_V,
             ),
             "start_s": (0.001, 0.0, DOUBLE_SPIN_MAX_S, DOUBLE_SPIN_STEP_S),
             "dur_s": (DEFAULT_PULSE_DUR_S, 0.0, DOUBLE_SPIN_MAX_S, DOUBLE_SPIN_STEP_S),
             "step_amp_v": (
                 0.0,
-                -DOUBLE_SPIN_MAX_V,
-                DOUBLE_SPIN_MAX_V,
+                -NI_DAQ_MAX_OUTPUT_V,
+                NI_DAQ_MAX_OUTPUT_V,
                 DOUBLE_SPIN_STEP_V,
             ),
             "step_start_s": (

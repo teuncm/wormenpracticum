@@ -15,11 +15,14 @@ from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
     display_pin_numbers,
     focused_display_id,
-    parse_display_selection,
 )
 from app.feature.analysis.io_recording import (
     StimulusResponse,
     split_stimulus_responses,
+)
+from app.feature.analysis.range_selection_editor import (
+    RangeSelectionEditor,
+    bind_range_errors,
 )
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
@@ -30,16 +33,9 @@ from app.feature.analysis.region_selection import (
     draw_region_guides,
     measure_pin_extrema,
 )
-from app.feature.analysis.speed_recording import PIN_SPACING_MM, ordered_positive_peak
-from app.feature.analysis.trace_clipping import TraceClipping
-from app.feature.analysis.trace_rendering import RecordingTraceStack
-from app.feature.analysis.vertical_scale import (
-    apply_vertical_range,
-    create_analysis_trace_plot,
-    position_stacked_traces,
-    set_sample_zoom_limit,
-    vertical_pin_layout,
-)
+from app.feature.analysis.speed_recording import ordered_positive_peak
+from app.feature.analysis.trace_panel import AnalysisTracePanel
+from app.shared.constants import DEFAULT_PIN_SPACING_MM
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
@@ -69,17 +65,19 @@ class AnalyzeSpeedView(QWidget):
             self.ui.regionErrorLabel,
         )
 
-        self.ui.pinSpacingLabel.setText(f"Adjacent pin spacing: {PIN_SPACING_MM} mm")
+        self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
+        self.ui.pinSpacingLabel.setText(f"Adjacent pin spacing: {self._pin_spacing_mm:g} mm")
         self.pins_selector = QLineEdit(self)
         self.pins_selector.setPlaceholderText("All pins")
         self.pins_selector.setAccessibleName("Pins on display")
         self.pins_selector.setToolTip(
             "Enter pin numbers or ranges, for example 1, 3-5."
         )
-        self.pins_selector.editingFinished.connect(self._apply_pin_selection)
+        self._pin_selection = RangeSelectionEditor(self.pins_selector)
+        self._pin_selection.changed.connect(self._pin_selection_changed)
         self.pins_error = QLabel(self)
         self.pins_error.setWordWrap(True)
-        self.pins_error.hide()
+        bind_range_errors(self.pins_error, self._pin_selection, hide_when_empty=True)
 
         self.peak_order = QComboBox(self)
         self.peak_order.addItems(("First positive peak", "Second positive peak"))
@@ -101,13 +99,10 @@ class AnalyzeSpeedView(QWidget):
         self.ui.leftLayout.insertLayout(controls_position, timing_controls)
 
         setup_ui_custom(self)
-        self._trace_view_box = HorizontalViewBox()
-        trace_panel, self.plot_widget, self.vertical_zoom = create_analysis_trace_plot(
-            x_label="Time within stimulus",
-            view_box=self._trace_view_box,
-        )
-        self.trace_clipping = TraceClipping(self, self.plot_widget)
-        self.trace_clipping.changed.connect(self._update_clipping)
+        self.trace_panel = AnalysisTracePanel(self, x_label="Time within stimulus")
+        self.plot_widget = self.trace_panel.plot
+        self.vertical_zoom = self.trace_panel.zoom
+        self.trace_clipping = self.trace_panel.clipping
         self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.timing_markers = pg.ScatterPlotItem(
             symbol="d", size=15, pen=pg.mkPen("#234f77", width=2), brush=None
@@ -149,42 +144,47 @@ class AnalyzeSpeedView(QWidget):
 
         plots = QSplitter(Qt.Orientation.Vertical)
         plots.setChildrenCollapsible(False)
-        plots.addWidget(trace_panel)
+        plots.addWidget(self.trace_panel.frame)
         plots.addWidget(timing_section)
         plots.setSizes([280, 240])
         self.ui.rightLayout.addWidget(plots, 1)
 
-        self._trace_stack = RecordingTraceStack(self.plot_widget, self.trace_clipping)
-        self.curves = self._trace_stack.curves
-        self.pin_labels = self._trace_stack.labels
+        self.curves = self.trace_panel.stack.curves
+        self.pin_labels = self.trace_panel.stack.labels
         self._data = None
         self._channels = []
         self._pin_numbers: dict[str, int] = {}
         self._physical_pins: set[int] = set()
-        self._pin_selection = ""
         self._shared_stimuli = ""
         self._metadata = {}
         self._responses = []
         self._pin_responses: list[tuple[StimulusResponse, int, int]] = []
         self._extrema: list[PinExtremum] = []
         self._timing_peaks: list[tuple[int, float, float]] = []
-        self._offsets: list[float] = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
         self._detection_region_ms: tuple[float | None, float | None] = (None, None)
 
         self.ui.stimulusComboBox.currentIndexChanged.connect(self._stimulus_changed)
-        self.vertical_zoom.zoomChanged.connect(self._update_vertical_scale)
+        self.trace_panel.scale_changed.connect(self._update_marker_positions)
+        self.trace_clipping.changed.connect(self._update_marker_positions)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
-        self.plot_widget.getViewBox().setMenuEnabled(False)
-        self.plot_widget.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
             self._set_region_from_click
         )
         self.set_data(None)
+
+    def set_pin_spacing(self, spacing_mm: float) -> None:
+        """Recalculate the timing plot distances for the selected pin spacing."""
+        if self._pin_spacing_mm == spacing_mm:
+            return
+
+        self._pin_spacing_mm = spacing_mm
+        self.ui.pinSpacingLabel.setText(f"Adjacent pin spacing: {spacing_mm:g} mm")
+        self._update_peak_timing()
 
     def set_data(
         self,
@@ -198,8 +198,6 @@ class AnalyzeSpeedView(QWidget):
         """Use saved stimulus boundaries and retain selection on filter refreshes."""
         previous_index = max(0, self.ui.stimulusComboBox.currentIndex())
         self._data = data
-        if refit_amplitude:
-            set_sample_zoom_limit(self.plot_widget, data, metadata or {})
         self._metadata = metadata or {}
         self._channels = []
         self._pin_numbers = {}
@@ -246,39 +244,23 @@ class AnalyzeSpeedView(QWidget):
                 self.ui.stimulusComboBox.setCurrentIndex(stimulus - 1)
             self.ui.stimulusComboBox.setEnabled(bool(self._responses))
 
-        if refit_amplitude and not preserve_range and data is not None and self._channels:
-            self.vertical_zoom.fit_amplitude(data, self._channels, len(self._channels))
+        self.trace_panel.configure_recording(
+            data, metadata or {}, self._channels,
+            refit_amplitude=refit_amplitude, preserve_range=preserve_range,
+        )
 
-        self.pins_selector.setEnabled(bool(self._responses))
-        if not self._responses:
-            self.pins_error.hide()
+        self._pin_selection.set_available(self._pin_numbers.values() if self._responses else ())
         self.ui.recordingStatusLabel.setText(error)
         self.plot_stimulus(preserve_range=preserve_range)
 
-    def _apply_pin_selection(self) -> None:
-        """Apply a valid display selection without changing the saved pin mapping."""
-        if not self._responses:
-            return
-        text = self.pins_selector.text().strip()
-        try:
-            parse_display_selection(text, self._pin_numbers.values())
-        except ValueError as exc:
-            self.pins_error.setText(str(exc))
-            self.pins_error.show()
-            return
-
-        self.pins_error.hide()
-        if text != self._pin_selection:
-            self._pin_selection = text
-            self.plot_stimulus(preserve_x=True)
-            self.display_selection_changed.emit("pins", text)
+    def _pin_selection_changed(self, text: str) -> None:
+        self.plot_stimulus(preserve_x=True)
+        self.display_selection_changed.emit("pins", text)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
         if dimension == "pins":
-            self._pin_selection = text
-            self.pins_selector.setText(text)
-            self.pins_error.hide()
+            self._pin_selection.receive(text)
         else:
             self._shared_stimuli = text
 
@@ -296,11 +278,7 @@ class AnalyzeSpeedView(QWidget):
         self._pin_responses = []
         self._timing_peaks.clear()
 
-        selected = set(
-            parse_display_selection(
-                self._pin_selection, self._pin_numbers.values(), strict=False
-            )
-        )
+        selected = set(self._pin_selection.selected())
         channels = [
             column for column in self._channels if self._pin_numbers[column] in selected
         ]
@@ -312,12 +290,12 @@ class AnalyzeSpeedView(QWidget):
 
         data = self._data
         if data is None or not show_traces:
-            self._trace_stack.clear()
+            self.trace_panel.stack.clear()
             self._extrema.clear()
-            self._offsets.clear()
+            self.trace_panel.offsets.clear()
             self.peak_markers.clear()
             clear_region_guides(self.plot_widget, self.guide_lines)
-            self._trace_view_box.clear_navigation()
+            self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No stimulus available")
             if self._responses:
                 self.ui.recordingStatusLabel.setText(
@@ -334,7 +312,7 @@ class AnalyzeSpeedView(QWidget):
         times = times - times[0]
 
         pins = tuple(f"Pin {self._pin_numbers[column]}" for column in channels)
-        self._trace_stack.prepare(pins, 0, reuse=preserve_range)
+        self.trace_panel.stack.prepare(pins, 0, reuse=preserve_range)
         for rank, (column, trace) in enumerate(zip(channels, self.curves, strict=True)):
             pin = self._pin_numbers[column]
             samples = segment[column].to_numpy()
@@ -348,7 +326,7 @@ class AnalyzeSpeedView(QWidget):
             self._pin_responses.append((response, pin, rank))
 
         self._measure_extrema()
-        self._update_vertical_scale(fit_axis=not preserve_range)
+        self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
         self.update_guide_lines()
         self._update_peak_timing(preserve_range=preserve_range)
         reference = f"Pin {self._pin_numbers[channels[0]]}"
@@ -361,27 +339,9 @@ class AnalyzeSpeedView(QWidget):
             return
 
         duration = max(float(times[-1]), 1 / self._metadata["sample_rate_hz"])
-        if not preserve_x or not self._trace_view_box.mouseEnabled()[0]:
-            self._trace_view_box.fit_x(-duration * 0.1, duration, padding=0.02)
+        self.trace_panel.fit_timeline(0, duration, preserve_x=preserve_x)
 
-    def _update_clipping(self) -> None:
-        for trace in self.curves:
-            trace.update_clipping()
-        self.update_peak_markers()
-        self._draw_timing_markers()
-
-    def _update_vertical_scale(self, *_args, fit_axis: bool = True) -> None:
-        """Move the trace overlays without remeasuring peaks or fitting the timing plot."""
-        if not self.curves:
-            return
-
-        amplitude = self.vertical_zoom.visible_amplitude
-        count = len(self.curves)
-        spacing, self._offsets = vertical_pin_layout(amplitude, count)
-        position_stacked_traces(self.curves, self.pin_labels, self._offsets)
-        if fit_axis:
-            apply_vertical_range(self.plot_widget, amplitude, count)
-        self.trace_clipping.set_pin_layout(count, spacing)
+    def _update_marker_positions(self) -> None:
         self.update_peak_markers()
         self._draw_timing_markers()
 
@@ -406,7 +366,7 @@ class AnalyzeSpeedView(QWidget):
         draw_pin_extrema(
             self.peak_markers,
             self._extrema,
-            self._offsets,
+            self.trace_panel.offsets,
             show_min=self.display_options.minimum.isChecked(),
             show_max=self.display_options.maximum.isChecked(),
             display_voltage=self.trace_clipping.clip_voltage,
@@ -426,7 +386,7 @@ class AnalyzeSpeedView(QWidget):
         for response, pin, rank in self._pin_responses:
             if pin not in self._physical_pins:
                 continue
-            distance_mm = (pin - 1) * PIN_SPACING_MM
+            distance_mm = (pin - 1) * self._pin_spacing_mm
             distances[pin] = distance_mm
             peak = ordered_positive_peak(response, self._detection_region_ms, order)
             if peak is not None:
@@ -446,9 +406,8 @@ class AnalyzeSpeedView(QWidget):
         self.pin_distance.setVisible(show_distance)
         if show_distance:
             first, last = sorted(distances)
-            self.pin_distance.setText(
-                f"Pins {first} and {last} are {distances[last] - distances[first]} mm apart."
-            )
+            separation_mm = (last - first) * self._pin_spacing_mm
+            self.pin_distance.setText(f"Pins {first} and {last} are {separation_mm:g} mm apart.")
 
         if not distances:
             self._timing_view_box.clear_navigation()
@@ -458,8 +417,8 @@ class AnalyzeSpeedView(QWidget):
             first_mm = float(min(distances.values()))
             last_mm = float(max(distances.values()))
             if first_mm == last_mm:
-                first_mm -= PIN_SPACING_MM / 2
-                last_mm += PIN_SPACING_MM / 2
+                first_mm -= self._pin_spacing_mm / 2
+                last_mm += self._pin_spacing_mm / 2
             self._timing_view_box.fit_x(first_mm, last_mm, padding=0.05)
 
     def _draw_timing_markers(self) -> None:
@@ -468,7 +427,7 @@ class AnalyzeSpeedView(QWidget):
                 {
                     "pos": (
                         time_s,
-                        self.trace_clipping.clip_voltage(voltage) + self._offsets[rank],
+                        self.trace_clipping.clip_voltage(voltage) + self.trace_panel.offsets[rank],
                     )
                 }
                 for rank, time_s, voltage in self._timing_peaks
