@@ -43,6 +43,11 @@ from app.shared.constants import (
     DEFAULT_STIMULUS_CONFIG,
 )
 from app.shared.plot_theme import set_plot_theme
+from app.shared.recording_metadata import (
+    recording_csv_filename,
+    recording_duration_s,
+    recording_sample_rate,
+)
 from app.shared.settings import create_app_settings
 from app.shared.view_helpers import confirmation_box, info_box, set_font_size
 
@@ -195,6 +200,7 @@ class AppController:
         sample_rate_si = bool(self.settings.value("ui/sample_rate_si", True, bool))
         self.preferences_view.set_sample_rate_si(sample_rate_si)
         self.protocol_view.set_sample_rate_si(sample_rate_si)
+        self.preview_view.set_sample_rate_si(sample_rate_si)
 
         spacing_mm = cast(
             float, self.settings.value("hardware/pin_spacing_mm", DEFAULT_PIN_SPACING_MM, float)
@@ -218,6 +224,7 @@ class AppController:
     def update_sample_rate_si_preference(self, enabled: bool) -> None:
         self.settings.setValue("ui/sample_rate_si", enabled)
         self.protocol_view.set_sample_rate_si(enabled)
+        self.preview_view.set_sample_rate_si(enabled)
 
     def update_pin_spacing_preference(self, spacing_mm: float) -> None:
         self.analyze_speed_view.set_pin_spacing(spacing_mm)
@@ -329,39 +336,45 @@ class AppController:
         dialog.exec()
 
     def save_experiment_data(self):
-        """Save experiment data to a file."""
+        """Save the raw recording and its metadata beside one another."""
         filename = data_dialog.show_save_dialog()
         if filename is None:
-            self._show_file_error("Save data", "No file name was given.")
             return
 
         if self.app_model.raw_data_df is None:
             self._show_file_error("Save data", "There is no recording to save.", filename)
             return
 
-        msg = data_io.write_recording(
-            filename,
-            self.app_model.raw_data_df,
-            self._recording_metadata_payload(filename),
-        )
-        if msg:
-            self._show_file_error("Save data", msg, filename)
+        data_path = Path(filename).absolute()
+        metadata_path = data_path.with_suffix(".json")
+        locations = f"Data (CSV)\n{data_path}\n\nMetadata (JSON)\n{metadata_path}"
+        try:
+            payload = self._recording_metadata_payload(data_path.name, metadata_path.name)
+        except (OSError, ValueError) as error:
+            self._show_file_error("Save data", f"Could not prepare metadata. {error}", locations)
             return
 
-        success_box = info_box(
-            message="Data saved successfully. File location has been copied to the clipboard.",
-        )
-        success_box.setDetailedText(filename)
-        success_box.exec()
+        msg = data_io.write_recording(data_path, self.app_model.raw_data_df, payload)
+        if msg:
+            self._show_file_error("Save data", msg, locations)
+            return
 
-        QApplication.clipboard().setText(filename)
+        self._mark_recording_saved(payload)
+        QApplication.clipboard().setText(str(data_path))
+
+        dialog = info_box(title="Recording saved", message=locations)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+            | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
+        dialog.exec()
 
     def load_experiment_data(self, filename: str | None = None):
-        """Load a supplied recording or choose one, including its JSON sidecar."""
+        """Load a recording and its JSON sidecar, then open Preview."""
         if filename is None:
             filename = data_dialog.show_load_dialog()
         if filename is None:
-            self._show_file_error("Load data", "No file was selected.")
             return
 
         df = data_io.read_data(filename)
@@ -371,7 +384,8 @@ class AppController:
 
         metadata = {}
         config = {}
-        metadata_path = Path(filename).with_suffix(".json")
+        data_path = Path(filename).absolute()
+        metadata_path = data_path.with_suffix(".json")
         if metadata_path.exists():
             state = data_io.read_recording_metadata(metadata_path, row_count=len(df))
             if isinstance(state, str):
@@ -382,7 +396,9 @@ class AppController:
                 )
                 return
             metadata, config = state
+            metadata["metadata_file"] = metadata.get("metadata_file") or metadata_path.name
         self.app_model.update_recording(df, metadata, config)
+        self.app_view.set_current_tab(self.preview_view)
 
     def load_experiment_metadata(self):
         """Attach selected recording JSON to the current data and refresh analysis."""
@@ -398,6 +414,7 @@ class AppController:
             self._show_file_error("Load metadata", state, filename)
             return
         metadata, config = state
+        metadata["metadata_file"] = metadata.get("metadata_file") or Path(filename).name
         self.app_model.update_recording_metadata(metadata, config)
 
     def save_recording_metadata(self):
@@ -555,28 +572,56 @@ class AppController:
     def save_experiment_metadata(self, filename):
         """Save the recording metadata on its own."""
         metadata_filename = Path(filename).with_suffix(".json")
-        msg = data_io.write_metadata(
-            metadata_filename, self._recording_metadata_payload(filename)
+        recorded_name = self.app_model.experiment_metadata.get("file")
+        csv_filename = (
+            recording_csv_filename(recorded_name)
+            if isinstance(recorded_name, str) and recorded_name
+            else metadata_filename.with_suffix(".csv").name
         )
+        try:
+            payload = self._recording_metadata_payload(csv_filename, metadata_filename.name)
+        except (OSError, ValueError) as error:
+            msg = f"Could not prepare metadata. {error}"
+            self._show_file_error("Save metadata", msg, metadata_filename)
+            return msg
+
+        msg = data_io.write_metadata(metadata_filename, payload)
         if msg:
             self._show_file_error("Save metadata", msg, metadata_filename)
+        else:
+            self._mark_recording_saved(payload)
         return msg
 
-    def _recording_metadata_payload(self, filename) -> dict:
+    def _mark_recording_saved(self, payload: dict) -> None:
+        """Refresh save details in Preview without resetting the plot or filters."""
+        self.app_model.experiment_metadata.update(payload["metadata"])
+        self.preview_view.set_recording_metadata(self.app_model.experiment_metadata)
+
+    def _recording_metadata_payload(self, csv_filename: str, metadata_filename: str) -> dict:
         """Build the shared JSON payload for paired and standalone metadata saves."""
-        base_filename = Path(filename).stem
         now = datetime.now().astimezone()
         save_metadata = {
-            "file": base_filename,
+            "file": csv_filename,
+            "metadata_file": metadata_filename,
             "save_user": getpass.getuser(),
             "save_date": now.date().isoformat(),
             "save_time": now.timetz().isoformat(),
         }
-        experiment_metadata = self.app_model.experiment_metadata or {}
-        return {
-            "metadata": experiment_metadata | save_metadata,
-            "experiment_config": self.app_model.experiment_config,
-            "stim_config": self.app_model.experiment_config.get(
-                "stim_config", self.app_model.stim_config.to_dict()
-            ),
-        }
+        metadata = self.app_model.experiment_metadata | save_metadata
+        metadata.setdefault("recording_timestamp", None)
+        raw = self.app_model.raw_data_df
+        if "sample_rate_hz" not in metadata and raw is not None:
+            try:
+                metadata["sample_rate_hz"] = recording_sample_rate(raw, None)
+            except (TypeError, ValueError):
+                pass
+        if "sample_rate_hz" in metadata and raw is not None:
+            metadata["recording_duration_s"] = recording_duration_s(
+                len(raw), metadata["sample_rate_hz"]
+            )
+
+        config = self.app_model.experiment_config
+        payload = {"metadata": metadata, "experiment_config": config}
+        if "stim_config" in config:
+            payload["stim_config"] = config["stim_config"]
+        return payload

@@ -89,7 +89,8 @@ class FilterControls(QWidget):
         )
 
         self.suppress_50hz = QCheckBox("Suppress 50 Hz interference")
-        self.remove_dc = QCheckBox("Remove DC offset")
+        self.remove_dc = QCheckBox("Median correction")
+        self.remove_dc.setToolTip("Subtract the median voltage from each channel.")
 
         self.auto_apply = QCheckBox("Auto apply")
         self.auto_apply.setChecked(True)

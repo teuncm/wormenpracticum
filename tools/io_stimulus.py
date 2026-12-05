@@ -112,11 +112,13 @@ def write_io_recording(
         raise ValueError("output_path must end in .csv")
 
     data, payload = gen_io_recording(**options)
-    payload["metadata"]["file"] = csv_path.stem
+    json_path = csv_path.with_suffix(".json")
+    payload["metadata"]["file"] = csv_path.name
+    payload["metadata"]["metadata_file"] = json_path.name
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     if error := data_io.write_recording(csv_path, data, payload):
         raise OSError(error)
-    return csv_path, csv_path.with_suffix(".json")
+    return csv_path, json_path
 
 
 def main() -> None:

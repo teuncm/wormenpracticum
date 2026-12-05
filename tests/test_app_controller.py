@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import numpy as np
 import pandas as pd
 import pytest
 from PySide6.QtCore import QEvent, QEventLoop, QTimer
@@ -68,7 +69,9 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
     monkeypatch.setattr(data_dialog, "show_load_json_dialog", lambda: str(filename))
     data, payload = gen_dummy_recording(0.01, 3, 4)
     model = controller.app_model
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(
+        data, payload["metadata"] | {"file": "legacy-recording"}, payload["experiment_config"]
+    )
     filtered = data.copy()
     filtered["ai0_(V)"] *= 2
     model.update_filtered_data(filtered)
@@ -80,10 +83,17 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
         assert set(saved) == {"metadata", "experiment_config", "stim_config"}
         assert saved["stim_config"] == payload["stim_config"]
         assert saved["experiment_config"] == payload["experiment_config"]
+        assert saved["metadata"]["file"] == "legacy-recording.csv"
+        assert saved["metadata"]["metadata_file"] == "standalone.json"
         for key, value in payload["metadata"].items():
             assert saved["metadata"][key] == value
         model.update_recording_metadata({}, {})
         assert controller.analyze_speed_view.ui.stimulusComboBox.count() == 0
+
+        # Older JSON files did not include their own name.
+        legacy_metadata = saved["metadata"].copy()
+        del legacy_metadata["metadata_file"]
+        assert not data_io.write_metadata(filename, saved | {"metadata": legacy_metadata})
         controller.app_view.ui.actionLoad_metadata.trigger()
         assert model.experiment_metadata == saved["metadata"]
         assert model.experiment_config == saved["experiment_config"]
@@ -418,6 +428,8 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         model.update_recording(raw, payload["metadata"], payload["experiment_config"])
         controller.app_view.set_current_tab(views[-1])
         preview_editor = editors[-1]
+        assert not preview_editor.cutoff_slider.isEnabled()
+        preview_editor.smoothing_enabled.setChecked(True)
         assert preview_editor.cutoff_slider.isEnabled()
 
         # Wait for an update while the active analysis slider is still held down.
@@ -531,6 +543,8 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
     previous_metadata = model.experiment_metadata
     previous_config = model.experiment_config
     previous_data = model.raw_data_df
+    tabs = controller.app_view.ui.tabWidget
+    previous_page = tabs.currentWidget()
     try:
         if case == "sidecar_count":
             controller.load_experiment_data(str(csv_path))
@@ -539,6 +553,7 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
         assert model.experiment_metadata is previous_metadata
         assert model.experiment_config is previous_config
         assert model.raw_data_df is previous_data
+        assert tabs.currentWidget() is previous_page
         expected = "Load data" if case == "sidecar_count" else "Load metadata"
         assert messages == ([] if case == "cancel" else [expected])
     finally:
@@ -615,11 +630,14 @@ def test_file_error_names_the_attempted_operation(
     )
     try:
         getattr(controller, method)()
+        details = str(tmp_path / filename)
+        if method == "save_experiment_data":
+            details = f"Data (CSV)\n{details}\n\nMetadata (JSON)\n{tmp_path / 'test.json'}"
         assert messages == [
             (
                 title,
                 f"Could not {title.lower()}.\n\nPermission denied.",
-                str(tmp_path / filename),
+                details,
             )
         ]
     finally:
@@ -681,10 +699,14 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     filename = str(tmp_path / "recording.csv")
-    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: filename)
-    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: filename)
+    save_picker = MagicMock(return_value=filename)
+    load_picker = MagicMock(return_value=filename)
+    monkeypatch.setattr(data_dialog, "show_save_dialog", save_picker)
+    monkeypatch.setattr(data_dialog, "show_load_dialog", load_picker)
+    monkeypatch.setattr("app.app_controller.getpass.getuser", lambda: "student")
+    messages = []
     monkeypatch.setattr(
-        QMessageBox, "exec", lambda dialog: QMessageBox.StandardButton.Ok
+        QMessageBox, "exec", lambda dialog: messages.append((dialog.windowTitle(), dialog.text()))
     )
     data = pd.DataFrame(
         {
@@ -694,11 +716,13 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         }
     )
     metadata = {
+        "recording_timestamp": "2026-12-05T13:14:15+01:00",
         "sample_rate_hz": 1000.0,
         "stimulus_size_samples": 2,
         "stimulus_count": 2,
         "sample_count": 4,
         "pin_channels": {"ai0_(V)": 1, "ai1_(V)": 2},
+        "lab_notes": {"trial": "example"},
     }
     config = {
         "stim_config": StimulusConfig(0.002, 3.0, [], n_steps=2).to_dict(),
@@ -716,9 +740,22 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
     try:
         controller.app_model.update_recording(data, metadata, config)
         assert observed_metadata == [metadata]
+        preview = controller.preview_view
+        preview.set_sample_rate_si(True)
+        controller.app_view.set_current_tab(preview)
+        metadata_editor = preview.ui.recordingMetadataTextEdit
+        metadata_title = preview.ui.title_recording_metadata
+        assert metadata_title.text() == "Recording metadata"
+        assert not metadata_title.isHidden()
+        assert "Total duration · 0.004 s" in metadata_editor.toPlainText()
+        assert "Recording metadata" not in metadata_editor.toPlainText()
+
         # Changing controls must not change the settings saved with the recording.
         controller.app_model.update_stim_config(StimulusConfig(0.1, 3.0, [], n_steps=5))
         controller.save_experiment_data()
+        save_picker.assert_called_once()
+        locations = f"Data (CSV)\n{filename}\n\nMetadata (JSON)\n{tmp_path / 'recording.json'}"
+        assert messages == [("Recording saved", locations)]
         saved = data_io.read_metadata(tmp_path / "recording.json")
         assert isinstance(saved, dict), saved
         assert set(saved) == {"metadata", "experiment_config", "stim_config"}
@@ -726,36 +763,95 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert saved["experiment_config"] == config
         for key, value in metadata.items():
             assert saved["metadata"][key] == value
-        assert saved["metadata"]["file"] == "recording"
+        assert saved["metadata"]["file"] == "recording.csv"
+        assert saved["metadata"]["metadata_file"] == "recording.json"
+        assert saved["metadata"]["recording_duration_s"] == pytest.approx(0.004)
+        assert saved["metadata"]["save_user"] == "student"
+        assert metadata_editor.isReadOnly()
+        assert "Metadata file · recording.json" in metadata_editor.toPlainText()
         controller.app_model.clear_experiment_data()
-        controller.load_experiment_data()
+        assert metadata_editor.isHidden()
+        assert metadata_title.isHidden()
+
+        # A paired JSON file can predate the embedded filename field.
+        legacy_metadata = saved["metadata"].copy()
+        del legacy_metadata["metadata_file"]
+        assert not data_io.write_metadata(
+            tmp_path / "recording.json", saved | {"metadata": legacy_metadata}
+        )
+        controller.app_view.set_current_tab(controller.stimulus_view)
+        controller.app_view.ui.actionLoad_data.trigger()
+        load_picker.assert_called_once()
+        assert messages == [("Recording saved", locations)]
+        assert controller.app_view.ui.tabWidget.currentWidget() is preview.parentWidget()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
         assert controller.app_model.experiment_metadata == saved["metadata"]
         assert controller.app_model.experiment_config == config
         assert controller.app_model.stim_config.n_steps == 5
+        assert len(preview.curves) == 2
+        x, y = preview.curves[0].getOriginalDataset()
+        np.testing.assert_array_equal(x, data["t_(s)"])
+        np.testing.assert_array_equal(y, data["ai0_(V)"])
+        preview_text = metadata_editor.toPlainText()
+        assert metadata["recording_timestamp"] in preview_text
+        assert "File · recording.csv" in preview_text
+        assert "Metadata file · recording.json" in preview_text
+        assert "Sample rate · 1 kHz\nTotal duration · 0.004 s" in preview_text
+        assert 'Pin channels · {"ai0_(V)": 1, "ai1_(V)": 2}' in preview_text
+        assert "Samples per stimulus · 2" in preview_text
+        assert 'lab_notes · {"trial": "example"}' in preview_text
+        assert "Saved by · student" in preview_text
+        assert f'Save date · {saved["metadata"]["save_date"]}' in preview_text
+        assert f'Save time · {saved["metadata"]["save_time"]}' in preview_text
     finally:
         controller.app_view.close()
         app.processEvents()
 
 
+@pytest.mark.parametrize("use_picker", [True, False])
 def test_load_csv_without_json_clears_previous_recording_metadata(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, use_picker
 ):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     filename = tmp_path / "legacy.csv"
     data = pd.DataFrame({"t_(s)": [0.0, 0.001], "ai0_(V)": [0.1, 0.2]})
     data_io.write_data(filename, data)
-    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(filename))
+    load_picker = MagicMock(return_value=str(filename))
+    monkeypatch.setattr(data_dialog, "show_load_dialog", load_picker)
+    saved_path = tmp_path / "resaved.csv"
+    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(saved_path))
+    messages = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda dialog: messages.append(dialog.text()))
     controller.app_model.experiment_metadata = {"stimulus_count": 10}
     controller.app_model.experiment_config = {"stim_config": {"n_steps": 10}}
     try:
-        controller.load_experiment_data()
+        if use_picker:
+            controller.app_view.ui.actionLoad_data.trigger()
+            load_picker.assert_called_once()
+        else:
+            controller.load_experiment_data(str(filename))
+            load_picker.assert_not_called()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
         assert controller.app_model.experiment_metadata == {}
         assert controller.app_model.experiment_config == {}
+        assert not messages
+
+        preview = controller.preview_view
+        assert controller.app_view.ui.tabWidget.currentWidget() is preview.parentWidget()
+        editor = preview.ui.recordingMetadataTextEdit
+        assert editor.toPlainText() == "Metadata file · No JSON file attached"
+
+        controller.save_experiment_data()
+        saved = data_io.read_metadata(saved_path.with_suffix(".json"))
+        assert isinstance(saved, dict)
+        assert saved["metadata"]["sample_rate_hz"] == pytest.approx(1000)
+        assert saved["metadata"]["recording_duration_s"] == pytest.approx(0.002)
+        assert saved["metadata"]["recording_timestamp"] is None
+        assert "stim_config" not in saved
+        assert "Metadata file · resaved.json" in editor.toPlainText()
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -1155,10 +1251,7 @@ def test_reset_config_actions_restore_default_configs(reset_messages):
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
         == DEFAULT_PROTOCOL_CONFIG.sample_rate_divider
     )
-    assert (
-        controller.filter_view.filter_controls.cutoff.value()
-        == DEFAULT_FILTER_CONFIG.low_pass_cutoff_hz
-    )
+    assert not controller.filter_view.filter_controls.smoothing_enabled.isChecked()
     assert (
         controller.filter_view.filter_controls.suppress_50hz.isChecked()
         == DEFAULT_FILTER_CONFIG.suppress_50hz
@@ -1179,6 +1272,7 @@ def test_reset_config_actions_restore_ui_after_ui_edits(reset_messages):
     controller.protocol_view.pinButtons[0].setChecked(True)
     controller.protocol_view.pinButtons[-1].setChecked(False)
     controller.protocol_view.ui.sampleRateDividerComboBox.setCurrentIndex(2)
+    controller.filter_view.filter_controls.smoothing_enabled.setChecked(True)
     controller.filter_view.filter_controls.cutoff.setValue(123.0)
     controller.filter_view.filter_controls.suppress_50hz.setChecked(True)
     controller.filter_view.filter_controls.remove_dc.setChecked(True)
@@ -1205,10 +1299,7 @@ def test_reset_config_actions_restore_ui_after_ui_edits(reset_messages):
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
         == DEFAULT_PROTOCOL_CONFIG.sample_rate_divider
     )
-    assert (
-        controller.filter_view.filter_controls.cutoff.value()
-        == DEFAULT_FILTER_CONFIG.low_pass_cutoff_hz
-    )
+    assert not controller.filter_view.filter_controls.smoothing_enabled.isChecked()
     assert (
         controller.filter_view.filter_controls.suppress_50hz.isChecked()
         == DEFAULT_FILTER_CONFIG.suppress_50hz

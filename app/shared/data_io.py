@@ -24,16 +24,16 @@ def write_recording(
         # so publishing a recording gives it the same access as a direct save.
         staging.mkdir(mode=0o777 if os.name == "nt" else 0o700)
     except OSError as exc:
-        return str(exc)
+        return f"Could not prepare the CSV and JSON destination. {exc}"
 
     preserve_staging = False
     try:
         staged_csv = staging / "recording.csv"
         staged_json = staging / "recording.json"
         if error := write_data(staged_csv, data):
-            return error
+            return f"Could not write the recording CSV. {error}"
         if error := write_metadata(staged_json, metadata):
-            return error
+            return f"Could not write the recording metadata JSON. {error}"
 
         # Publish the sidecar first so only the smaller file needs a rollback copy.
         backup = staging / "previous.json"
@@ -52,12 +52,13 @@ def write_recording(
             except OSError as rollback_error:
                 preserve_staging = True
                 return (
-                    f"{exc}. Metadata recovery failed ({rollback_error}). "
+                    f"Could not publish the recording CSV. {exc}. "
+                    f"Metadata recovery failed ({rollback_error}). "
                     f"Recovery files are in {staging}."
                 )
-            return str(exc)
+            return f"Could not publish the recording CSV. {exc}"
     except OSError as exc:
-        return str(exc)
+        return f"Could not publish the recording metadata JSON. {exc}"
     finally:
         if not preserve_staging:
             rmtree(staging, ignore_errors=True)

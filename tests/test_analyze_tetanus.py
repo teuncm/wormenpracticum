@@ -105,6 +105,8 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     assert not view.curves
     assert not view.pin_labels
     assert len(view.peak_markers.points()) == 0
+    assert not view.response_plot.points.points().size
+    assert not view.response_plot._curves
     assert not view.display_options.minimum.isEnabled()
     assert not view.display_options.maximum.isEnabled()
 
@@ -118,8 +120,91 @@ def test_tetanus_keeps_full_traces_when_boundaries_are_missing(
     model.update_recording(data, metadata, {})
     assert len(view.curves) == 16
     assert len(view.peak_markers.points()) == 0
+    assert not view.response_plot.points.points().size
     assert not view.display_options.minimum.isEnabled()
     assert "Min/max detection unavailable" in view.ui.recordingStatusLabel.text()
+
+
+def test_tetanus_tracks_bounded_peak_amplitudes_on_the_recording_timeline(
+    tetanus_analysis,
+):
+    model, view, _ = tetanus_analysis
+    data, payload = gen_dummy_recording(0.02, 4, 4)
+    metadata = payload["metadata"]
+    size = metadata["stimulus_size_samples"]
+    sample_ms = 1000 / metadata["sample_rate_hz"]
+    data = data[["t_(s)", "ai0_(V)", "ai1_(V)"]].copy()
+    data["t_(s)"] += 5
+
+    # A large early artifact precedes a smaller, fading biphasic response.
+    pin_1 = np.zeros((4, size))
+    pin_1[:, 0] = 8
+    pin_1[:, 2] = [0.8, 0.6, 0.3, 0.1]
+    pin_1[:, 3] = [-1.0, -0.5, -0.4, -0.05]
+    pin_2 = pin_1 / 2
+    pin_2[1, 1:5] = np.nan
+    data["ai0_(V)"] = pin_1.ravel()
+    data["ai1_(V)"] = pin_2.ravel()
+    model.update_recording(data, metadata, payload["experiment_config"])
+
+    trend = view.response_plot
+    np.testing.assert_array_equal(trend.points.getData()[1], [8] * 4 + [4] * 4)
+
+    view.ui.detectionStartLineEdit.setText(str(sample_ms))
+    view.ui.detectionEndLineEdit.setText(str(4 * sample_ms))
+    view._apply_detection_region()
+
+    times = np.asarray(data["t_(s)"])[[3, size + 2, 2 * size + 3, 3 * size + 2]]
+    np.testing.assert_array_equal(trend._curves[0].getOriginalDataset()[0], times)
+    np.testing.assert_array_equal(
+        trend.points.getData()[1], [1.0, 0.6, 0.4, 0.1, 0.5, 0.2, 0.05]
+    )
+    np.testing.assert_array_equal(trend._curves[1].opts["connect"], [False, True, False])
+
+    # Display clipping and marker visibility only affect the upper plot.
+    view.trace_clipping.action.setChecked(True)
+    view.display_options.minimum.setChecked(False)
+    view.display_options.maximum.setChecked(False)
+    assert not view.peak_markers.points().size
+    assert trend.points.getData()[1][0] == 1.0
+    point = trend.points.points()[0]
+    tooltip = trend.points.opts["tip"](
+        x=point.pos().x(), y=point.pos().y(), data=point.data()
+    )
+    assert "Pin 1 · Stimulus 1" in tooltip
+    assert "Peak amplitude: 1 V (-1 V recorded)" in tooltip
+
+    box = trend.plot_widget.getViewBox()
+    full_x, original_y = box.viewRange()
+    assert box.mouseEnabled() == [True, False]
+    box.scaleBy(x=0.5)
+    assert np.ptp(box.viewRange()[0]) < np.ptp(full_x)
+    box.translateBy(x=1)
+    assert box.viewRange()[0][1] == pytest.approx(full_x[1])
+    assert box.viewRange()[1] == original_y
+
+    previous_range = trend.plot_widget.viewRange()
+    filtered = data.copy()
+    filtered["ai0_(V)"] *= 0.5
+    model.update_filtered_data(filtered)
+    assert trend.plot_widget.viewRange() == previous_range
+    np.testing.assert_array_equal(
+        trend.points.getData()[1], [0.5, 0.3, 0.2, 0.05, 0.5, 0.2, 0.05]
+    )
+
+    view.pins_selector.setText("2")
+    view.pins_selector.editingFinished.emit()
+    view.stimuli_selector.setText("1, 4")
+    view.stimuli_selector.editingFinished.emit()
+    assert len(trend._curves) == 1
+    assert [point.data().stimulus for point in trend.points.points()] == [1, 4]
+    np.testing.assert_array_equal(trend._curves[0].opts["connect"], [False, False])
+
+    view.ui.detectionStartLineEdit.setText("30")
+    view.ui.detectionEndLineEdit.clear()
+    view._apply_detection_region()
+    assert not trend.points.points().size
+    assert not trend._curves
 
 
 def test_tetanus_amplitude_uses_total_span_and_preserves_time_zoom(tetanus_analysis):

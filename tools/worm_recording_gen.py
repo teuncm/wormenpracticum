@@ -110,7 +110,8 @@ def write_dummy_recording(
     now = datetime.now().astimezone()
     payload["metadata"].update(
         {
-            "file": csv_path.stem,
+            "file": csv_path.name,
+            "metadata_file": json_path.name,
             "save_user": getpass.getuser(),
             "save_date": now.date().isoformat(),
             "save_time": now.timetz().isoformat(),

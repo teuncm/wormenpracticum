@@ -138,5 +138,6 @@ class IOResponsePlot(QWidget):
                 )
 
     @staticmethod
-    def _response_tip(x: float, y: float, stimulus_number: int) -> str:
-        return f"Stimulus {stimulus_number}\nStimulation: {x:.6g} V\nResponse peak: {y:.6g} V"
+    def _response_tip(x: float, y: float, data: int) -> str:
+        """Show the stimulus number, applied voltage, and measured response."""
+        return f"Stimulus {data}\nStimulation: {x:.6g} V\nResponse peak: {y:.6g} V"

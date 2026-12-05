@@ -104,6 +104,12 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     np.testing.assert_array_equal(x, [0, 21])
     np.testing.assert_allclose(y, times_ms[[2, 2]])
 
+    point = view.timing_points.points()[-1]
+    tooltip = view.timing_points.opts["tip"](
+        x=point.pos().x(), y=point.pos().y(), data=point.data()
+    )
+    assert tooltip == f"Pin 8\nDistance: 21 mm\nPeak time: {times_ms[2]:.6g} ms"
+
     view.pins_selector.setText("1, 8")
     view.pins_selector.editingFinished.emit()
     view.peak_order.setCurrentIndex(1)

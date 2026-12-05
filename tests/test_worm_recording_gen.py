@@ -81,7 +81,7 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     expected_payload = data_io.read_metadata(json_path)
     assert isinstance(expected_payload, dict), expected_payload
     assert set(expected_payload) == {"metadata", "experiment_config", "stim_config"}
-    assert expected_payload["metadata"]["file"] == "synthetic"
+    assert expected_payload["metadata"]["file"] == "synthetic.csv"
     for key in ("save_user", "save_date", "save_time"):
         assert expected_payload["metadata"][key]
 
@@ -111,9 +111,10 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         assert saved["stim_config"] == expected_payload["stim_config"]
         assert saved["experiment_config"] == expected_payload["experiment_config"]
         for key, value in expected_payload["metadata"].items():
-            if key not in ("file", "save_user", "save_date", "save_time"):
+            if key not in ("file", "metadata_file", "save_user", "save_date", "save_time"):
                 assert saved["metadata"][key] == value
-        assert saved["metadata"]["file"] == "resaved"
+        assert saved["metadata"]["file"] == "resaved.csv"
+        assert saved["metadata"]["metadata_file"] == "resaved.json"
     finally:
         controller.app_view.close()
         app.processEvents()

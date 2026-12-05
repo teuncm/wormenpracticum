@@ -277,6 +277,11 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     assert len(view.guide_lines["start"]) == 3
     graph = view.response_plot
     np.testing.assert_allclose(graph.response_points.getData()[0], [0.2, 0.4, 0.5])
+    point = graph.response_points.points()[0]
+    tooltip = graph.response_points.opts["tip"](
+        x=point.pos().x(), y=point.pos().y(), data=point.data()
+    )
+    assert tooltip.startswith("Stimulus 2\nStimulation: 0.2 V\nResponse peak:")
     graph.minimum_peak.setValue(0.001)
     assert graph.threshold_line.value() == pytest.approx(0.2)
 

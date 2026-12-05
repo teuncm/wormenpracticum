@@ -371,8 +371,9 @@ class AnalyzeSpeedView(QWidget):
         )
 
     @staticmethod
-    def _timing_tooltip(distance_mm: float, time_ms: float, pin: int) -> str:
-        return f"Pin {pin}\nDistance: {distance_mm:g} mm\nPeak time: {time_ms:.6g} ms"
+    def _timing_tooltip(x: float, y: float, data: int) -> str:
+        """Show the pin number, distance in millimetres, and peak time."""
+        return f"Pin {data}\nDistance: {x:g} mm\nPeak time: {y:.6g} ms"
 
     def _update_peak_timing(self, *, preserve_range: bool = False) -> None:
         """Show one timing peak per usable pin at its physical distance."""

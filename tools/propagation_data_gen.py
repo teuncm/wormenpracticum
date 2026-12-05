@@ -115,7 +115,8 @@ def write_propagation_recording(
         raise ValueError("output_path must end in .csv")
     data, payload = gen_propagation_recording(**kwargs)
     json_path = csv_path.with_suffix(".json")
-    payload["metadata"]["file"] = csv_path.stem
+    payload["metadata"]["file"] = csv_path.name
+    payload["metadata"]["metadata_file"] = json_path.name
     csv_path.parent.mkdir(parents=True, exist_ok=True)
     for path, content, writer in (
         (csv_path, data, data_io.write_data),

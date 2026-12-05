@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from enum import IntEnum
 
+DEFAULT_LOW_PASS_CUTOFF_HZ = 5000.0
 DEFAULT_GAUSSIAN_SIGMA_MS = 0.025
 
 

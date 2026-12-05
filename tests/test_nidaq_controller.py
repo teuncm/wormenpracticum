@@ -1,3 +1,4 @@
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -130,12 +131,14 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
         np.testing.assert_array_equal(
             data[channel], pin * 100000 + np.arange(n_samples)
         )
+    assert datetime.fromisoformat(metadata.pop("recording_timestamp")).utcoffset() is not None
     assert metadata == {
         "device_name": "Dev1",
         "sample_rate_hz": rate,
         "stimulus_size_samples": step_samples,
         "stimulus_count": 10,
         "sample_count": n_samples,
+        "recording_duration_s": n_samples / rate,
         "pin_channels": channels,
     }
     assert config["stim_config"] == generator.config.to_dict()

@@ -241,8 +241,8 @@ def test_filtered_frame_is_independent_and_dc_preserves_gaps(remove_dc):
     raw = pd.DataFrame(
         {
             "t_(s)": np.arange(6) / 1000,
-            "pin1": [2, 4, 6, 8, 10, 12],
-            "pin2": [1.0, np.inf, np.nan, 3.0, 5.0, -np.inf],
+            "pin1": [2, 2, 2, 2, 2, 120],
+            "pin2": [-1.0, np.inf, np.nan, -1.0, 50.0, -np.inf],
         },
         index=range(3, 9),
     )
@@ -251,8 +251,8 @@ def test_filtered_frame_is_independent_and_dc_preserves_gaps(remove_dc):
 
     assert filtered.index.equals(raw.index)
     if remove_dc:
-        np.testing.assert_array_equal(filtered["pin1"], [-5, -3, -1, 1, 3, 5])
-        np.testing.assert_array_equal(filtered["pin2"], [-2, np.inf, np.nan, 0, 2, -np.inf])
+        np.testing.assert_array_equal(filtered["pin1"], [0, 0, 0, 0, 0, 118])
+        np.testing.assert_array_equal(filtered["pin2"], [0, np.inf, np.nan, 0, 51, -np.inf])
     else:
         pd.testing.assert_frame_equal(filtered, original)
 
@@ -279,10 +279,12 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero():
         raw = pd.DataFrame({"t_(s)": np.arange(31) / 1000, "pin1": impulse})
         model.update_recording(raw, {}, {})
         assert controls.selected_method == SmoothingMethod.BUTTERWORTH
+        assert not controls.smoothing_enabled.isChecked()
         assert controls.gaussian_sigma.value() == 0.025
         assert not controls.gaussian_slider.isEnabled()
 
         controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
+        controls.smoothing_enabled.setChecked(True)
         controls.gaussian_slider.setSliderDown(True)
         update = QEventLoop()
         model.experiment_data_changed.connect(update.quit)
@@ -338,6 +340,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
         assert not controls.smoothing_enabled.isEnabled()
         assert not controls.suppress_50hz.isChecked()
         assert not controls.remove_dc.isChecked()
+        assert controls.remove_dc.text() == "Median correction"
         times = np.arange(2000) / 1000
         raw = pd.DataFrame(
             {
@@ -350,7 +353,9 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
         )
         controller.app_model.update_recording(raw, {"sample_rate_hz": 1000}, {})
         assert controls.smoothing_enabled.isEnabled()
+        assert not controls.smoothing_enabled.isChecked()
         original = raw.copy()
+        controls.smoothing_enabled.setChecked(True)
         controls.cutoff.setValue(100)
         controls.suppress_50hz.setChecked(True)
         controls.remove_dc.setChecked(True)
@@ -360,7 +365,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
         assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
         np.testing.assert_array_equal(first_result["t_(s)"], times)
-        assert abs(np.mean(first_result["pin1"].to_numpy())) < 1e-10
+        assert abs(np.median(first_result["pin1"].to_numpy())) < 1e-10
         for frequency in (50, 200):
             tone = np.sin(2 * np.pi * frequency * times)
             assert abs(first_result["pin1"].to_numpy() @ tone) < 0.2 * (
@@ -438,6 +443,7 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_apply):
         controls.suppress_50hz.setChecked(False)
         controls.remove_dc.setChecked(False)
         controls.auto_apply.setChecked(auto_apply)
+        controls.smoothing_enabled.setChecked(True)
         controls.cutoff_slider.setSliderDown(True)
 
         update = QEventLoop()

@@ -9,12 +9,12 @@ from PySide6.QtWidgets import QTabWidget
 from app.app_model import AppModel
 from app.feature.filter.filter_config import (
     DEFAULT_GAUSSIAN_SIGMA_MS,
+    DEFAULT_LOW_PASS_CUTOFF_HZ,
     FilterConfig,
     SmoothingMethod,
 )
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filters import filter_recording, recording_sample_rate
-from app.shared.constants import DEFAULT_FILTER_CONFIG
 
 # Filter jobs only receive data. Qt widgets and the model stay on the GUI thread.
 _filter_workers = ThreadPoolExecutor(
@@ -51,7 +51,7 @@ class FilterController(QObject):
         # Disabled filters store zero in the protocol. Remember the editor values.
         self._last_low_pass_cutoff = (
             app_model.filter_config.low_pass_cutoff_hz
-            or DEFAULT_FILTER_CONFIG.low_pass_cutoff_hz
+            or DEFAULT_LOW_PASS_CUTOFF_HZ
         )
         self._last_gaussian_sigma = (
             app_model.filter_config.gaussian_sigma_ms or DEFAULT_GAUSSIAN_SIGMA_MS

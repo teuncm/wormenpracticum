@@ -1,8 +1,8 @@
 from functools import partial
 
 import pandas as pd
-from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QSplitter, QWidget
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
@@ -27,6 +27,7 @@ from app.feature.analysis.region_selection import (
     draw_region_guides,
     measure_pin_extrema,
 )
+from app.feature.analysis.tetanus_response_plot import TetanusResponsePlot
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
@@ -79,7 +80,15 @@ class AnalyzeTetanusView(QWidget):
         self.plot_widget = self.trace_panel.plot
         self.vertical_zoom = self.trace_panel.zoom
         self.trace_clipping = self.trace_panel.clipping
-        self.ui.rightLayout.addWidget(self.trace_panel.frame)
+        self.response_plot = TetanusResponsePlot()
+
+        plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setChildrenCollapsible(False)
+        plots.addWidget(self.trace_panel.frame)
+        plots.addWidget(self.response_plot)
+        plots.setSizes([280, 240])
+        self.ui.rightLayout.addWidget(plots, 1)
+
         self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.curves = self.trace_panel.stack.curves
         self.pin_labels = self.trace_panel.stack.labels
@@ -174,6 +183,7 @@ class AnalyzeTetanusView(QWidget):
             self.trace_panel.view_box.clear_navigation()
             self.trace_panel.stack.clear()
             self._extrema.clear()
+            self.response_plot.set_peaks(self._extrema)
             self.trace_panel.offsets.clear()
             self.peak_markers.clear()
             clear_region_guides(self.plot_widget, self.guide_lines)
@@ -215,6 +225,7 @@ class AnalyzeTetanusView(QWidget):
         self._extrema = measure_pin_extrema(
             self._pin_responses, self._detection_region_ms
         )
+        self.response_plot.set_peaks(self._extrema, preserve_range=preserve_range)
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
         self.update_guide_lines()
         self.trace_clipping.set_plot_title(
@@ -272,6 +283,7 @@ class AnalyzeTetanusView(QWidget):
         self._extrema = measure_pin_extrema(
             self._pin_responses, self._detection_region_ms
         )
+        self.response_plot.set_peaks(self._extrema)
         self.update_peak_markers()
         self.update_guide_lines()
 

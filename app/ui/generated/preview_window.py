@@ -16,7 +16,8 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
-    QSizePolicy, QSpacerItem, QVBoxLayout, QWidget)
+    QPlainTextEdit, QSizePolicy, QSpacerItem, QVBoxLayout,
+    QWidget)
 
 class Ui_PreviewWindow(object):
     def setupUi(self, PreviewWindow):
@@ -64,6 +65,18 @@ class Ui_PreviewWindow(object):
 
         self.leftLayout.addWidget(self.recordingStatusLabel)
 
+        self.title_recording_metadata = QLabel(PreviewWindow)
+        self.title_recording_metadata.setObjectName(u"title_recording_metadata")
+        self.title_recording_metadata.setWordWrap(True)
+
+        self.leftLayout.addWidget(self.title_recording_metadata)
+
+        self.recordingMetadataTextEdit = QPlainTextEdit(PreviewWindow)
+        self.recordingMetadataTextEdit.setObjectName(u"recordingMetadataTextEdit")
+        self.recordingMetadataTextEdit.setReadOnly(True)
+
+        self.leftLayout.addWidget(self.recordingMetadataTextEdit)
+
         self.verticalSpacer_2 = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.leftLayout.addItem(self.verticalSpacer_2)
@@ -104,6 +117,7 @@ class Ui_PreviewWindow(object):
 #endif // QT_CONFIG(tooltip)
         self.selectionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("PreviewWindow", u"Load a recording to preview its traces.", None))
+        self.title_recording_metadata.setText(QCoreApplication.translate("PreviewWindow", u"Recording metadata", None))
         self.title_overview.setText(QCoreApplication.translate("PreviewWindow", u"Recorded traces", None))
     # retranslateUi
 

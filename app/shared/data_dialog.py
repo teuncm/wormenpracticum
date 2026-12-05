@@ -7,7 +7,7 @@ def show_save_dialog() -> str | None:
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
     dialog.setNameFilter("CSV Files (*.csv)")
     dialog.setDefaultSuffix("csv")
-    dialog.setWindowTitle("Save CSV File")
+    dialog.setWindowTitle("Save Recording")
 
     if dialog.exec():
         file_path = dialog.selectedFiles()[0]
@@ -19,7 +19,7 @@ def show_save_dialog() -> str | None:
 def show_load_dialog() -> str | None:
     """Choose a recording CSV to open."""
     file_path, _ = QFileDialog.getOpenFileName(
-        caption="Open CSV File", filter="CSV Files (*.csv)"
+        caption="Load Recording", filter="CSV Files (*.csv)"
     )
 
     return file_path or None

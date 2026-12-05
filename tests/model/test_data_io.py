@@ -40,7 +40,12 @@ def test_save_recording_preserves_existing_pair_on_failure(
     data = pd.DataFrame({"t_(s)": [0.0], "ai0_(V)": [0.5]})
     error = data_io.write_recording(csv, data, {"metadata": {"sample_count": 1}})
 
-    assert error == "simulated failure"
+    operation = (
+        "write the recording metadata JSON"
+        if failed_step == "stage_sidecar"
+        else "publish the recording CSV"
+    )
+    assert error == f"Could not {operation}. simulated failure"
     assert csv.read_text() == "original samples"
     if has_sidecar:
         assert sidecar.read_text() == "original metadata"

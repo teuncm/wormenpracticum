@@ -1,4 +1,5 @@
 from dataclasses import asdict
+from datetime import datetime
 
 import numpy as np
 import pandas as pd
@@ -135,6 +136,7 @@ class NidaqController:
 
             # Arm the input before starting output so it catches the shared start trigger.
             ai_task.start()
+            recording_metadata["recording_timestamp"] = datetime.now().astimezone().isoformat()
             ao_task.start()
 
             reader.read_many_sample(

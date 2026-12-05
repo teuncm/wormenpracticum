@@ -37,6 +37,16 @@ def recording_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float:
     )
 
 
+def recording_duration_s(sample_count: int, sample_rate_hz: object) -> float:
+    """Include the time covered by the final sample in the recording duration."""
+    return sample_count / validate_sample_rate(sample_rate_hz)
+
+
+def recording_csv_filename(name: str) -> str:
+    """Add the CSV extension to names from older recording metadata."""
+    return name if name.lower().endswith(".csv") else f"{name}.csv"
+
+
 def _pin_number(value: object) -> int | None:
     if type(value) is int:
         return value if value > 0 else None
@@ -140,4 +150,5 @@ def build_recording_metadata(
         "pin_channels": {f"ai{pin - 1}_(V)": pin for pin in recorded_pins},
     }
     validate_recording_metadata(metadata)
+    metadata["recording_duration_s"] = recording_duration_s(sample_count, sample_rate_hz)
     return metadata

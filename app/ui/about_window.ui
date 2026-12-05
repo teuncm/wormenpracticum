@@ -46,7 +46,7 @@ Filter types (SciPy)
 • Butterworth low-pass — fourth-order design, cutoff in Hz, zero-phase filtering
 • Gaussian smoothing — centred kernel, standard deviation in ms
 • 50 Hz notch — optional power-line suppression, zero-phase filtering
-• DC offset removal — optional mean subtraction per channel
+• Median correction — subtracts each channel's median voltage
 
 Choose one smoothing method at a time. Filters always start from the original recording.</string>
      </property>

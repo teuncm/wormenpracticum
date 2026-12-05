@@ -72,11 +72,13 @@ def filter_recording(
             # Complete channels can go directly into SciPy without a gap scan or input copy.
             samples = filter_segment(samples)
             if config.remove_dc_offset:
+                # Short stimulation artifacts can skew a channel's mean.
+                baseline = np.median(samples)
                 if has_smoothing:
                     # SciPy's output is independent of the raw column.
-                    samples -= samples.mean()
+                    samples -= baseline
                 else:
-                    samples = samples - samples.mean()
+                    samples = samples - baseline
         else:
             # Filter each uninterrupted run so missing samples don't contaminate a channel.
             samples = samples.copy()
@@ -86,7 +88,9 @@ def filter_recording(
                     samples[start:end] = filter_segment(samples[start:end])
 
             if config.remove_dc_offset and finite.any():
-                samples[finite] -= samples[finite].mean()
+                valid_samples = samples[finite]
+                valid_samples -= np.median(valid_samples)
+                samples[finite] = valid_samples
 
         # Assign an aligned Series so pandas can adopt the result with copy-on-write.
         filtered[column] = pd.Series(samples, index=raw.index, copy=False)

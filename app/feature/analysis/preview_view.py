@@ -1,3 +1,4 @@
+import json
 from functools import partial
 
 import pandas as pd
@@ -16,7 +17,12 @@ from app.feature.analysis.range_selection_editor import (
     bind_range_errors,
 )
 from app.feature.analysis.trace_panel import AnalysisTracePanel
-from app.shared.recording_metadata import recording_pin_channels, stimulus_layout
+from app.shared.recording_metadata import (
+    recording_csv_filename,
+    recording_duration_s,
+    recording_pin_channels,
+    stimulus_layout,
+)
 from app.shared.view_helpers import (
     plot_scene,
     setup_ui_custom,
@@ -57,6 +63,8 @@ class PreviewView(QWidget):
         self._stimulus_size = 0
         self._stimulus_ids = range(0)
         self._sample_interval_s = 0.0
+        self._recording_metadata: dict = {}
+        self._sample_rate_si = True
         self._physical_pins = {}
         self._pin_selection = RangeSelectionEditor(self.ui.pinsLineEdit)
         self._stimulus_selection = RangeSelectionEditor(self.ui.stimuliLineEdit)
@@ -88,6 +96,8 @@ class PreviewView(QWidget):
     ) -> None:
         """Replace the recording and use saved sample boundaries for display."""
         self._data = data
+        metadata = metadata or {}
+        self.set_recording_metadata(metadata if data is not None else {})
         self._channels = []
         self._physical_pins = {}
         self._stimulus_size = 0
@@ -95,14 +105,14 @@ class PreviewView(QWidget):
         self._sample_interval_s = 0.0
 
         if data is not None and not data.empty and "t_(s)" in data:
-            mapping = recording_pin_channels(metadata or {})
+            mapping = recording_pin_channels(metadata)
             self._channels = [column for column in data if column != "t_(s)"]
             self._physical_pins, _ = display_pin_numbers(self._channels, mapping)
             self._channels.sort(key=lambda column: self._physical_pins[column])
             if self._channels:
                 # Legacy recordings can still be previewed as one continuous trace.
                 try:
-                    size, count, rate = stimulus_layout(metadata or {}, len(data))
+                    size, count, rate = stimulus_layout(metadata, len(data))
                 except ValueError:
                     pass
                 else:
@@ -110,13 +120,80 @@ class PreviewView(QWidget):
                     self._stimulus_ids = range(1, count + 1)
                     self._sample_interval_s = 1 / rate
         self.trace_panel.configure_recording(
-            data, metadata or {}, self._channels,
+            data, metadata, self._channels,
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
         )
 
         self._pin_selection.set_available(self._physical_pins.values())
         self._stimulus_selection.set_available(self._stimulus_ids)
         self.plot_recording(preserve_range=preserve_range)
+
+    def set_sample_rate_si(self, enabled: bool) -> None:
+        """Use the app's sample-rate display preference in the metadata summary."""
+        self._sample_rate_si = enabled
+        self.set_recording_metadata(self._recording_metadata)
+
+    def set_recording_metadata(self, metadata: dict) -> None:
+        """Display available recording details without rebuilding the plot."""
+        self._recording_metadata = metadata.copy()
+        if self._data is not None and not metadata.get("metadata_file"):
+            self._recording_metadata["metadata_file"] = "No JSON file attached"
+
+        if "sample_rate_hz" in metadata and "recording_duration_s" not in metadata:
+            sample_count = metadata.get("sample_count")
+            if sample_count is None and self._data is not None:
+                sample_count = len(self._data)
+            if sample_count is not None:
+                self._recording_metadata["recording_duration_s"] = recording_duration_s(
+                    sample_count, metadata["sample_rate_hz"]
+                )
+
+        labels = {
+            "file": "File",
+            "metadata_file": "Metadata file",
+            "recording_timestamp": "Recorded at",
+            "device_name": "Device",
+            "sample_rate_hz": "Sample rate",
+            "recording_duration_s": "Total duration",
+            "stimulus_count": "Stimuli",
+            "stimulus_size_samples": "Samples per stimulus",
+            "sample_count": "Samples",
+            "pin_channels": "Pin channels",
+            "save_user": "Saved by",
+            "save_date": "Save date",
+            "save_time": "Save time",
+        }
+
+        # Keep the standard fields in display order and include any extra fields.
+        lines = []
+        for key in dict.fromkeys((*labels, *self._recording_metadata)):
+            if key not in self._recording_metadata:
+                continue
+            value = self._recording_metadata[key]
+            if value is None:
+                value = "Unknown"
+            elif key == "file" and isinstance(value, str) and value:
+                value = recording_csv_filename(value)
+            elif key == "sample_rate_hz" and isinstance(value, (int, float)):
+                value = (
+                    pg.siFormat(value, precision=6, suffix="Hz")
+                    if self._sample_rate_si
+                    else f"{value:g} Hz"
+                )
+            elif key == "recording_duration_s" and isinstance(value, (int, float)):
+                value = f"{value:g} s"
+            elif isinstance(value, (dict, list)):
+                value = json.dumps(value, ensure_ascii=False)
+            lines.append(f"{labels.get(key, key)} · {value}")
+
+        editor = self.ui.recordingMetadataTextEdit
+        summary = "\n".join(lines)
+        if editor.toPlainText() != summary:
+            editor.setPlainText(summary)
+
+        has_metadata = bool(lines)
+        self.ui.title_recording_metadata.setVisible(has_metadata)
+        editor.setVisible(has_metadata)
 
     def _selection_changed(self, dimension: str, text: str) -> None:
         self.plot_recording(preserve_x=dimension == "pins")

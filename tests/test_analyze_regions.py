@@ -182,6 +182,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
         # Apply a filter while only Tetanus is active, then open the deferred views.
         controls = controller.filter_view.filter_controls
         controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
+        controls.smoothing_enabled.setChecked(True)
         controls.gaussian_sigma.setValue(0.6)
         controller.filter_controller.apply_filters(controls)
         assert model.filtered_data_df is not data
