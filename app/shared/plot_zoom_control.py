@@ -1,6 +1,6 @@
 """Logarithmic zoom sliders for plot frames."""
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QLabel, QSlider, QVBoxLayout, QWidget
 
 
@@ -16,8 +16,9 @@ class LogarithmicZoomControl(QWidget):
         self._minimum = minimum
         self._maximum = maximum
 
+        self.setContentsMargins(4, 4, 0, 4)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 0, 4)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QLabel(f"{maximum:g}×"), alignment=Qt.AlignmentFlag.AlignHCenter)
 
         self.slider = QSlider(Qt.Orientation.Vertical)
@@ -27,9 +28,18 @@ class LogarithmicZoomControl(QWidget):
         self.slider.setPageStep(10)
         self.slider.setTickInterval(100)
         self.slider.setTickPosition(QSlider.TickPosition.TicksBothSides)
-        layout.addWidget(self.slider, 1, Qt.AlignmentFlag.AlignRight)
+        layout.addWidget(self.slider, 1, Qt.AlignmentFlag.AlignHCenter)
         layout.addWidget(QLabel(f"{minimum:g}×"), alignment=Qt.AlignmentFlag.AlignHCenter)
         self.slider.valueChanged.connect(self._zoom_changed)
+
+    def sizeHint(self) -> QSize:
+        """Reserve the same width for the stimulus and analysis zoom ranges."""
+        size = super().sizeHint()
+        metrics = self.fontMetrics()
+        label_width = max(metrics.horizontalAdvance(text) for text in ("0.01×", "100×"))
+        margins = self.contentsMargins()
+        size.setWidth(max(size.width(), label_width + margins.left() + margins.right()))
+        return size
 
     @property
     def factor(self) -> float:

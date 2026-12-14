@@ -158,7 +158,9 @@ class ProtocolView(QWidget):
         self.update_from_config(DEFAULT_PROTOCOL_CONFIG)
 
     def setup_widgets(self):
-        """Set up the main plot and controls."""
+        """Set up the sampled waveforms, pin diagram, and pin controls."""
+        self._setup_stimulus_preview()
+
         pin_axis = PlotAxis("bottom", tick_rows=2)
         # Leave space for the bottom of the hover outline above the pin numbers.
         pin_axis.setStyle(tickLength=0, tickTextOffset=9)
@@ -192,8 +194,6 @@ class ProtocolView(QWidget):
         self._pin_outline.setZValue(1)
         self._pin_outline.hide()
         plot.colors_changed.connect(self._update_pin_colors)
-
-        self._setup_stimulus_preview()
 
         # Create a grid of 16 buttons that cycle through the pin colors.
         pins_container = QWidget()
@@ -260,7 +260,7 @@ class ProtocolView(QWidget):
             self.ui.leftLayout.insertWidget(title_index + 1, pins_container)
 
     def _setup_stimulus_preview(self) -> None:
-        """Place the sampled waveforms below the pin diagram."""
+        """Create the sampled waveform plot and its zoom and selection controls."""
         self._sampled_stimulus_view_box = HorizontalViewBox()
         self._sampled_stimulus_duration_s: float | None = None
         self._sampled_stimulus_peak_v = 1.0

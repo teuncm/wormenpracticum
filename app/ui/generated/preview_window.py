@@ -77,10 +77,11 @@ class Ui_PreviewWindow(object):
 
         self.leftLayout.addWidget(self.recordingMetadataTextEdit)
 
-        self.verticalSpacer_2 = QSpacerItem(20, 40, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
+        self.verticalSpacer_2 = QSpacerItem(20, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
 
         self.leftLayout.addItem(self.verticalSpacer_2)
 
+        self.leftLayout.setStretch(8, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
 

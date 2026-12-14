@@ -17,6 +17,7 @@ from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.analysis.vertical_scale import create_analysis_trace_plot
+from app.shared.plot_zoom_control import LogarithmicZoomControl
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -57,14 +58,18 @@ def test_voltage_ticks_change_units_without_moving_the_trace_plot():
         box.setXRange(0, 0.02, padding=0)
         box.setYRange(-0.2, 0.2, padding=0)
         app.processEvents()
+        frame.grab()
         original_geometry = box.geometry()
+        original_label_x = axis.label.scenePos().x()
         assert axis.labelUnitPrefix == "m"
 
         box.setXRange(0, 0.000002, padding=0)
         box.setYRange(-2e-7, 2e-7, padding=0)
         app.processEvents()
+        frame.grab()
 
         assert axis.labelUnitPrefix == "n"
+        assert axis.label.scenePos().x() == original_label_x
         assert axis.tickStrings([1e-7], axis.autoSIPrefixScale, 1e-7) == ["100"]
         assert box.geometry() == original_geometry
 
@@ -74,10 +79,29 @@ def test_voltage_ticks_change_units_without_moving_the_trace_plot():
         frame.grab()
         assert axis.labelUnitPrefix == "m"
         assert box.geometry() == original_geometry
+        assert axis.label.scenePos().x() == original_label_x
     finally:
         frame.close()
         frame.deleteLater()
         app.processEvents()
+
+
+def test_zoom_controls_share_the_same_width_and_slider_position():
+    app = QApplication.instance() or QApplication([])
+    stimulus = LogarithmicZoomControl(0.01, 1)
+    analysis = LogarithmicZoomControl(1, 100)
+    for size in (7, 11, 16):
+        for control in (stimulus, analysis):
+            font = control.font()
+            font.setPointSize(size)
+            control.setFont(font)
+            control.resize(control.sizeHint())
+            control.show()
+        app.processEvents()
+        assert stimulus.width() == analysis.width()
+        assert stimulus.slider.x() == analysis.slider.x()
+    stimulus.close()
+    analysis.close()
 
 
 @pytest.mark.parametrize("window_type", [AnalyzeIOView, AnalyzeSpeedView])

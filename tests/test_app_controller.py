@@ -14,8 +14,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QMessageBox,
     QPushButton,
-    QToolButton,
-    QWidgetAction,
 )
 
 from app.app_controller import AppController
@@ -41,6 +39,7 @@ def test_closing_main_window_destroys_owned_windows():
     windows = (
         controller.app_view,
         controller.about_view,
+        controller.filter_view,
         controller.debug_view,
         controller.preferences_view,
     )
@@ -377,7 +376,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         app.processEvents()
 
 
-def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
+def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
     monkeypatch,
 ):
     app = QApplication.instance() or QApplication([])
@@ -389,16 +388,10 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
         controller.analyze_tetanus_view,
         controller.preview_view,
     )
-    editors = []
-    for view in views:
-        editor = view.findChild(FilterControls)
-        assert editor is not None
-        editors.append(editor)
-    main_editor = controller.filter_view.filter_controls
+    window = controller.filter_view
+    editor = window.filter_controls
     tabs = controller.app_view.ui.tabWidget
-    filter_page = controller.filter_view.parentWidget()
-    assert filter_page is not None
-    filter_index = tabs.indexOf(filter_page)
+    action = controller.app_view.ui.actionFiltering
     draws = [MagicMock() for _ in views]
     for view, draw in zip(views, draws, strict=True):
         monkeypatch.setattr(view, "set_data", draw)
@@ -406,98 +399,66 @@ def test_analysis_filter_dropdowns_share_live_settings_and_defer_hidden_draws(
     monkeypatch.setattr(controller.filter_view, "show_preview", preview)
 
     try:
-        assert filter_index >= 0
-        assert not tabs.isTabVisible(filter_index)
-        for view, editor in zip(views, editors, strict=True):
-            sidebar = view.ui.leftLayout
-            editor_item = sidebar.itemAt(sidebar.count() - 1)
-            assert editor_item is not None and editor_item.widget() is editor
-
-            toggle = editor.findChild(QToolButton)
-            assert toggle is not None
-            menu = toggle.menu()
-            assert menu is not None
-            action = menu.actions()[0]
-            assert isinstance(action, QWidgetAction)
-            assert action.defaultWidget().isAncestorOf(editor.cutoff)
-            assert not menu.isVisible()
-            assert not editor.smoothing_enabled.isEnabled()
+        assert action in controller.app_view.ui.menuEdit.actions()
+        assert window.isWindow() and not window.isVisible()
+        assert all(view.findChild(FilterControls) is None for view in views)
+        assert not editor.smoothing_enabled.isEnabled()
 
         raw, payload = gen_dummy_recording(0.01, 3, 4)
         original = raw.copy()
         model.update_recording(raw, payload["metadata"], payload["experiment_config"])
         controller.app_view.set_current_tab(views[-1])
-        preview_editor = editors[-1]
-        assert not preview_editor.cutoff_slider.isEnabled()
-        preview_editor.smoothing_enabled.setChecked(True)
-        assert preview_editor.cutoff_slider.isEnabled()
+        preview.assert_not_called()
 
-        # Wait for an update while the active analysis slider is still held down.
-        preview_editor.cutoff_slider.setSliderDown(True)
+        action.trigger()
+        assert window.isVisible()
+        assert tabs.currentWidget() is views[-1].parentWidget()
+        preview.assert_called_once()
+        editor.smoothing_enabled.setChecked(True)
+        assert editor.cutoff_slider.isEnabled()
+
+        # Wait for an update while the filter slider is still held down.
+        editor.cutoff_slider.setSliderDown(True)
         update = QEventLoop()
         model.experiment_data_changed.connect(update.quit)
-        preview_editor.cutoff_slider.setSliderPosition(160)
+        editor.cutoff_slider.setSliderPosition(160)
         QTimer.singleShot(3000, update.quit)
         update.exec()
         model.experiment_data_changed.disconnect(update.quit)
 
-        assert preview_editor.cutoff_slider.isSliderDown()
+        assert editor.cutoff_slider.isSliderDown()
         assert model.filtered_data_df is not None
         assert model.filtered_data_df is not raw
         assert not model.filtered_data_df.equals(raw)
         assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
-        assert all(
-            editor.to_config() == model.filter_config
-            for editor in [main_editor, *editors]
-        )
+        assert editor.to_config() == model.filter_config
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
         assert draws[-1].call_args.args[0] is model.filtered_data_df
+        assert preview.call_count == 2
+        editor.cutoff_slider.setSliderDown(False)
+
+        window.close()
+        preview.reset_mock()
+        model.update_filtered_data(original)
         preview.assert_not_called()
-        preview_editor.cutoff_slider.setSliderDown(False)
-
-        tabs.setTabVisible(filter_index, True)
-        controller.app_view.set_current_tab(controller.filter_view)
-        preview.assert_called_once()
-        last_cutoff = model.filter_config.low_pass_cutoff_hz
-        main_editor.smoothing_enabled.setChecked(False)
-        main_editor.suppress_50hz.setChecked(False)
-        main_editor.remove_dc.setChecked(False)
-        controller.filter_controller.apply_filters(main_editor)
-        assert model.filtered_data_df is not None
-        pd.testing.assert_frame_equal(model.filtered_data_df, original)
-        assert all(editor.to_config() == model.filter_config for editor in editors)
-        assert all(not editor.smoothing_enabled.isChecked() for editor in editors)
-        assert all(editor.cutoff.value() == last_cutoff for editor in editors)
-        assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
-
         controller.app_view.set_current_tab(views[0])
         draws[0].assert_called_once()
-        assert draws[0].call_args.args[0] is model.filtered_data_df
+        assert draws[0].call_args.args[0] is original
 
+        action.trigger()
+        assert window.isVisible()
+        preview.assert_called_once()
+        assert tabs.currentWidget() is views[0].parentWidget()
         model.update_filter_config(FilterConfig(450, True, True))
-        assert all(
-            editor.to_config() == model.filter_config
-            for editor in [main_editor, *editors]
-        )
-        assert [draw.call_count for draw in draws] == [1, 0, 0, 2]
-
-        editors[0].cutoff.setValue(100_000)
-        controller.filter_controller.apply_filters(editors[0])
-        assert "Could not apply filters" in editors[0].status.text()
-        assert main_editor.to_config() == model.filter_config
+        assert editor.to_config() == model.filter_config
+        editor.cutoff.setValue(100_000)
+        controller.filter_controller.apply_filters(editor)
+        assert "Could not apply filters" in editor.status.text()
 
         model.clear_experiment_data()
-        assert all(editor.to_config() == model.filter_config for editor in editors)
-        assert all(not editor.smoothing_enabled.isEnabled() for editor in editors)
-
-        editors[-1].auto_apply.setChecked(False)
-        assert all(
-            not editor.auto_apply.isChecked()
-            and editor.cutoff_slider.hasTracking()
-            and editor.gaussian_slider.hasTracking()
-            for editor in [main_editor, *editors]
-        )
+        assert editor.to_config() == model.filter_config
+        assert not editor.smoothing_enabled.isEnabled()
     finally:
         controller.app_view.close()
         app.processEvents()

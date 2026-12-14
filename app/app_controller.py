@@ -23,7 +23,6 @@ from app.feature.analysis.display_options import share_display_option
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.debug.debug_view import DebugView
 from app.feature.filter.filter_controller import FilterController
-from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filter_preview_controller import FilterPreviewController
 from app.feature.filter.filter_view import FilterView
 from app.feature.nidaq.nidaq_constants import (
@@ -91,20 +90,18 @@ class AppController:
         self.preferences_view = PreferencesView()
 
         # Keep these views as separate windows while tying their lifetime to the main window.
-        for window in (self.about_view, self.debug_view, self.preferences_view):
+        for window in (self.about_view, self.debug_view, self.preferences_view, self.filter_view):
             window.setParent(self.app_view, window.windowFlags() | Qt.WindowType.Window)
 
         self.app_view.clear_tabs()
         self.app_view.add_tab(self.stimulus_view, "1. Stimulus")
         self.app_view.add_tab(self.protocol_view, "2. Record")
-        filter_index = self.app_view.add_tab(self.filter_view, "Filter")
         self.app_view.add_tab(self.preview_view, "3. Preview")
         self.app_view.add_tab(self.analyze_io_view, "4a. IO")
         self.app_view.add_tab(self.analyze_speed_view, "4b. Speed")
         self.app_view.add_tab(self.analyze_tetanus_view, "4c. Tetanus")
 
         tabs = self.app_view.ui.tabWidget
-        tabs.setTabVisible(filter_index, False)
         self.app_view.set_current_tab(self.stimulus_view)
 
         self.stimulus_controller = StimulusController(
@@ -113,13 +110,9 @@ class AppController:
         self.protocol_controller = ProtocolController(
             self.app_model, self.protocol_view, tabs=tabs
         )
-        self.filter_controller = FilterController(
-            self.app_model, parent=self.app_view, tabs=tabs
-        )
+        self.filter_controller = FilterController(self.app_model, parent=self.app_view)
         self.filter_controller.register_controls(self.filter_view.filter_controls)
-        self.filter_preview_controller = FilterPreviewController(
-            self.app_model, self.filter_view, tabs
-        )
+        self.filter_preview_controller = FilterPreviewController(self.app_model, self.filter_view)
 
         analysis_views = (
             self.analyze_io_view,
@@ -154,11 +147,6 @@ class AppController:
             tabs,
             ((view, view.trace_clipping.action) for view in (self.preview_view, *analysis_views)),
         )
-
-        for view in (self.preview_view, *analysis_views):
-            controls = FilterControls(dropdown=True)
-            view.ui.leftLayout.addWidget(controls)
-            self.filter_controller.register_controls(controls)
 
         self.analyze_io_controller = AnalysisController(
             self.app_model, self.analyze_io_view, tabs=tabs
@@ -344,6 +332,7 @@ class AppController:
         self.app_view.protocol_reset_requested.connect(self.reset_protocol_state)
 
         self.app_view.debug_requested.connect(self.show_debug_view)
+        self.app_view.filtering_requested.connect(self.show_filter_view)
         self.app_view.about_requested.connect(self.show_about_view)
         self.app_view.preferences_requested.connect(self.show_preferences_view)
         self.preferences_view.font_size_changed.connect(
@@ -388,6 +377,12 @@ class AppController:
     def update_nidaq_label(self):
         """Update the nidaq status label in the app view."""
         self.protocol_view.set_nidaq_status(self.nidaq_model.device_status)
+
+    def show_filter_view(self) -> None:
+        """Open the shared filter editor alongside the current workflow tab."""
+        self.filter_view.show()
+        self.filter_view.raise_()
+        self.filter_view.activateWindow()
 
     def show_debug_view(self):
         """Open the Debug window with the last manually captured snapshot."""

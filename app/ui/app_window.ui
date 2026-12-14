@@ -79,6 +79,8 @@
     <property name="title">
      <string>Edit</string>
     </property>
+    <addaction name="actionFiltering"/>
+    <addaction name="separator"/>
     <addaction name="actionReset_stimulus"/>
     <addaction name="actionReset_protocol"/>
     <addaction name="actionClear_data"/>
@@ -102,6 +104,11 @@
    <addaction name="menuView"/>
    <addaction name="menuHelp"/>
   </widget>
+  <action name="actionFiltering">
+   <property name="text">
+    <string>Filtering...</string>
+   </property>
+  </action>
   <action name="actionClear_data">
    <property name="text">
     <string>Clear data</string>

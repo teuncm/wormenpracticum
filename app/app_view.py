@@ -163,6 +163,7 @@ class AppView(QMainWindow):
     stimulus_reset_requested = Signal()
     protocol_reset_requested = Signal()
     debug_requested = Signal()
+    filtering_requested = Signal()
     about_requested = Signal()
     preferences_requested = Signal()
     recent_recording_requested = Signal(str)
@@ -210,6 +211,7 @@ class AppView(QMainWindow):
             self.protocol_reset_requested.emit
         )
         self.ui.actionDebug.triggered.connect(self.debug_requested.emit)
+        self.ui.actionFiltering.triggered.connect(self.filtering_requested.emit)
         self.ui.actionAbout.triggered.connect(self.about_requested.emit)
         self.ui.actionPreferences.triggered.connect(self.preferences_requested.emit)
         self.ui.actionExit.triggered.connect(self.close)

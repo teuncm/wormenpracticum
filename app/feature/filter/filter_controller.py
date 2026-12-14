@@ -4,7 +4,6 @@ from functools import partial
 
 import pandas as pd
 from PySide6.QtCore import QObject, QTimer, Signal
-from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel
 from app.feature.filter.filter_config import (
@@ -43,7 +42,6 @@ class FilterController(QObject):
         app_model: AppModel,
         *,
         parent: QObject | None = None,
-        tabs: QTabWidget | None = None,
     ):
         super().__init__(parent or app_model)
         self.app_model = app_model
@@ -76,8 +74,6 @@ class FilterController(QObject):
         self._live_update.setInterval(30)
         self._live_update.timeout.connect(self._apply_pending_filters)
         self._job_finished.connect(self._poll_result)
-        if tabs is not None:
-            tabs.currentChanged.connect(self._apply_pending_filters)
 
         self.app_model.filter_config_changed.connect(self.update_ui_from_model)
         self.app_model.experiment_data_changed.connect(self.update_recording)

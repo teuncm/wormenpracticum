@@ -23,6 +23,38 @@ def test_render_blocks_keep_samples_at_extrema_gaps_and_endpoints():
     )
 
 
+def test_zoom_reuses_nearby_samples_and_refreshes_when_panning():
+    app = QApplication.instance() or QApplication([])
+    view = PreviewView()
+    data, payload = gen_dummy_recording(0.5, 10)
+    data = data.reindex(columns=["t_(s)", "ai0_(V)"])
+    try:
+        view.resize(1050, 550)
+        view.show()
+        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        app.processEvents()
+        box = view.plot_widget.getViewBox()
+        trace = view.curves[0]
+
+        box.setXRange(1, 1.01, padding=0)
+        cached = trace._render_samples
+        assert cached is not None
+        assert len(cached[0]) < 300
+        box.setXRange(1.001, 1.011, padding=0)
+        assert trace._render_samples is cached
+
+        box.setXRange(4, 4.01, padding=0)
+        times, samples = trace.getData()
+        assert times is not None and samples is not None
+        assert times[0] <= 4 and times[-1] >= 4.01
+        expected = data.loc[data["t_(s)"].between(4, 4.01), "ai0_(V)"]
+        np.testing.assert_array_equal(samples[(times >= 4) & (times <= 4.01)], expected)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
 def test_dense_preview_preserves_peaks_and_gaps_and_recovers_all_zoomed_samples(monkeypatch):
     app = QApplication.instance() or QApplication([])
     view = PreviewView()

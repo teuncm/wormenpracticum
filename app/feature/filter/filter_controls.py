@@ -7,15 +7,12 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
-    QMenu,
     QPushButton,
     QSizePolicy,
     QSlider,
     QStackedWidget,
-    QToolButton,
     QVBoxLayout,
     QWidget,
-    QWidgetAction,
 )
 
 from app.feature.filter.filter_config import (
@@ -26,25 +23,8 @@ from app.feature.filter.filter_config import (
 from app.shared.view_helpers import Blocker
 
 
-class _FilterMenu(QMenu):
-    """Open above the Filtering button when the sidebar has room."""
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        button = self.parentWidget()
-        if button is None:
-            return
-
-        screen = button.screen().availableGeometry()
-        origin = button.mapToGlobal(button.rect().topLeft())
-        top = origin.y() - self.height()
-        if top >= screen.top():
-            left = max(screen.left(), min(origin.x(), screen.right() - self.width() + 1))
-            self.move(left, top)
-
-
 class FilterControls(QWidget):
-    """Edit the shared recording filters inline or from a dropdown."""
+    """Edit the shared recording filters."""
 
     settings_changed = Signal()
     apply_requested = Signal()
@@ -53,7 +33,7 @@ class FilterControls(QWidget):
     _gaussian_steps_per_ms = 1000
     _gaussian_slider_max_ms = 2.0
 
-    def __init__(self, *, dropdown: bool = False):
+    def __init__(self):
         super().__init__()
 
         self._recording_available = False
@@ -111,8 +91,7 @@ class FilterControls(QWidget):
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply_requested.emit)
 
-        form = QWidget()
-        settings = QFormLayout(form)
+        settings = QFormLayout(self)
         settings.setContentsMargins(0, 0, 0, 0)
         settings.addRow(self.smoothing_enabled)
         settings.addRow("Filter type", self.smoothing_type)
@@ -142,23 +121,6 @@ class FilterControls(QWidget):
         footer_layout.addWidget(self.apply_button)
         footer_layout.addWidget(self.status)
         settings.addRow(footer)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        if dropdown:
-            settings.setContentsMargins(8, 8, 8, 8)
-            toggle = QToolButton()
-            toggle.setText("Filtering")
-            toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            toggle.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-            menu = _FilterMenu(toggle)
-            action = QWidgetAction(menu)
-            action.setDefaultWidget(form)
-            menu.addAction(action)
-            toggle.setMenu(menu)
-            layout.addWidget(toggle, alignment=Qt.AlignmentFlag.AlignLeft)
-        else:
-            layout.addWidget(form)
 
         self.auto_apply.toggled.connect(self.auto_apply_changed.emit)
         self.smoothing_enabled.toggled.connect(self._smoothing_changed)

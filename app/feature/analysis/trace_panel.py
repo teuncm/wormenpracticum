@@ -77,9 +77,11 @@ class AnalysisTracePanel(QObject):
         self.spacing, self.offsets = vertical_pin_layout(amplitude, count)
         if self._stacked:
             position_stacked_traces(self.stack.curves, self.stack.labels, self.offsets)
+        self.clipping.set_pin_layout(count, self.spacing)
         if fit_axis:
             apply_vertical_range(self.plot, amplitude, count)
-        self.clipping.set_pin_layout(count, self.spacing)
+        # A pin selection can change spacing without emitting a range change.
+        self.clipping.update_bounds()
         self.scale_changed.emit()
 
     def _refresh_trace_clipping(self) -> None:

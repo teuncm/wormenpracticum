@@ -96,6 +96,11 @@ class Ui_StimulusWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
+        self.title_overview = QLabel(StimulusWindow)
+        self.title_overview.setObjectName(u"title_overview")
+
+        self.rightLayout.addWidget(self.title_overview)
+
         self.waveformLayout = QVBoxLayout()
         self.waveformLayout.setObjectName(u"waveformLayout")
 
@@ -122,5 +127,6 @@ class Ui_StimulusWindow(object):
         self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (s)", None))
         self.title_pulse.setText(QCoreApplication.translate("StimulusWindow", u"Pulse parameters", None))
         self.add_pulse_button.setText(QCoreApplication.translate("StimulusWindow", u"Add pulse", None))
+        self.title_overview.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus waveform", None))
     # retranslateUi
 

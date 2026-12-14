@@ -27,9 +27,9 @@ class TraceClipping(QObject):
         self.action = QAction("Clip traces (display only)", self)
         self.action.setCheckable(True)
         self.action.setToolTip("Peak detection and measurements use the full filtered signal.")
-        self.action.toggled.connect(self._update_bounds)
+        self.action.toggled.connect(self.update_bounds)
         self.action.toggled.connect(self._update_plot_title)
-        self._box.sigYRangeChanged.connect(self._update_bounds)
+        self._box.sigYRangeChanged.connect(self.update_bounds)
 
     def set_plot_title(self, title: str) -> None:
         """Set the trace title and retain the indicator across plot redraws."""
@@ -45,12 +45,11 @@ class TraceClipping(QObject):
         self._plot.titleLabel.setToolTip(self.action.toolTip() if clipping else "")
 
     def set_pin_layout(self, count: int, spacing: float) -> None:
-        """Update the number of visible pin bands and the distance between baselines."""
+        """Set the new spacing before the plot emits its voltage range change."""
         self._count = count
         self._spacing = spacing
-        self._update_bounds()
 
-    def _update_bounds(self, *_args) -> None:
+    def update_bounds(self, *_args) -> None:
         bounds = None
         if self.action.isChecked():
             lower, upper = self._box.viewRange()[1]

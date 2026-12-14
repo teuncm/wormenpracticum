@@ -58,6 +58,8 @@ class RecordingTrace(pg.PlotDataItem):
         self._render_samples: tuple[np.ndarray, np.ndarray] | None = None
         self._ordered_times = False
         self._block_size = 0
+        self._render_start = 0
+        self._render_stop = 0
         self._sample_items: tuple[pg.PlotCurveItem, pg.ScatterPlotItem] | None = None
         self._sample_view_width = 0.0
         self._sample_window: tuple[int, int, float] | None = None
@@ -236,30 +238,44 @@ class RecordingTrace(pg.PlotDataItem):
             # Keep the connected curve's bounds available without painting it.
             self.curve.setOpacity(opacity)
 
-    def _render_block_size(self, times: np.ndarray) -> int:
+    def _visible_samples(self, times: np.ndarray) -> tuple[int, int, int]:
+        """Find the visible sample interval and a stable reduction factor."""
         view = self.getViewBox()
         if not self._ordered_times or not isinstance(view, pg.ViewBox) or view.width() < 1:
-            return 1
-        visible = times.size
+            return 0, times.size, 1
+        start, stop = 0, times.size
         if not view.autoRangeEnabled()[0]:
             domain = view.viewRect()
-            visible = bisect_right(times, domain.right()) - bisect_left(
-                times, domain.left()
-            )
+            start = bisect_left(times, domain.left())
+            stop = bisect_right(times, domain.right())
 
         # Power-of-two buckets let nearby zoom levels and pans share one rendition.
-        density = visible // int(view.width())
-        return 2 ** (density.bit_length() - 1) if density >= 8 else 1
+        density = (stop - start) // int(view.width())
+        block_size = 2 ** (density.bit_length() - 1) if density >= 8 else 1
+        return start, stop, block_size
 
     def _update_resolution(self) -> bool:
         recorded = self._recorded
         if recorded is None:
             return False
         times, samples = recorded
-        block_size = self._render_block_size(times)
-        if block_size == self._block_size:
+        start, stop, block_size = self._visible_samples(times)
+        if (
+            block_size == self._block_size
+            and self._render_start <= max(0, start - 1)
+            and self._render_stop >= min(times.size, stop + 1)
+        ):
             return False
 
+        # Cache nearby samples for panning. Align blocks to the recording so
+        # crossing a cache boundary never changes which extrema are drawn.
+        margin = max(block_size, (stop - start) // 4)
+        self._render_start = max(0, (start - margin) // block_size * block_size)
+        self._render_stop = min(
+            times.size, (stop + margin + block_size - 1) // block_size * block_size
+        )
+        times = times[self._render_start : self._render_stop]
+        samples = samples[self._render_start : self._render_stop]
         self._block_size = block_size
         if block_size > 1:
             # Keep the actual extremes even when clipping makes several samples tie.

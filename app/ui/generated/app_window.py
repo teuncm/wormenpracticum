@@ -3,7 +3,7 @@
 ################################################################################
 ## Form generated from reading UI file 'app_window.ui'
 ##
-## Created by: Qt User Interface Compiler version 6.11.2
+## Created by: Qt User Interface Compiler version 6.12.0
 ##
 ## WARNING! All changes made in this file will be lost when recompiling UI file!
 ################################################################################
@@ -24,6 +24,8 @@ class Ui_AppWindow(object):
         if not AppWindow.objectName():
             AppWindow.setObjectName(u"AppWindow")
         AppWindow.resize(1602, 991)
+        self.actionFiltering = QAction(AppWindow)
+        self.actionFiltering.setObjectName(u"actionFiltering")
         self.actionClear_data = QAction(AppWindow)
         self.actionClear_data.setObjectName(u"actionClear_data")
         self.actionLoad_data = QAction(AppWindow)
@@ -113,6 +115,8 @@ class Ui_AppWindow(object):
         self.menuFile.addAction(self.actionSave_metadata)
         self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionExit)
+        self.menuEdit.addAction(self.actionFiltering)
+        self.menuEdit.addSeparator()
         self.menuEdit.addAction(self.actionReset_stimulus)
         self.menuEdit.addAction(self.actionReset_protocol)
         self.menuEdit.addAction(self.actionClear_data)
@@ -131,6 +135,7 @@ class Ui_AppWindow(object):
 
     def retranslateUi(self, AppWindow):
         AppWindow.setWindowTitle(QCoreApplication.translate("AppWindow", u"Wormenpracticum", None))
+        self.actionFiltering.setText(QCoreApplication.translate("AppWindow", u"Filtering...", None))
         self.actionClear_data.setText(QCoreApplication.translate("AppWindow", u"Clear data", None))
         self.actionLoad_data.setText(QCoreApplication.translate("AppWindow", u"Load data...", None))
         self.actionSave_data.setText(QCoreApplication.translate("AppWindow", u"Save data...", None))

@@ -17,9 +17,12 @@ class FilterView(QWidget):
     """Edit filters beside a live preview of the filtered recording."""
 
     channel_changed = Signal()
+    shown = Signal()
 
     def __init__(self):
         super().__init__()
+        self.setWindowTitle("Filtering")
+        self.resize(900, 480)
 
         self.filter_controls = FilterControls()
         self.channel_selector = QComboBox()
@@ -39,7 +42,8 @@ class FilterView(QWidget):
         preview_title = QLabel("Filtered signal")
         preview_title.setObjectName("title_filter_preview")
         frame, self.plot = create_plot_widget(
-            x_label="Time", x_units="s", y_label="Voltage", y_units="V"
+            x_label="Time", x_units="s", y_label="Voltage", y_units="V",
+            export_name="Filtered signal",
         )
         self.preview_curve = self.plot.plot(pen="#2166ac", connect="finite")
         self.plot.setDownsampling(auto=True, mode="peak")
@@ -56,6 +60,10 @@ class FilterView(QWidget):
         self.channel_selector.currentIndexChanged.connect(
             lambda _index: self.channel_changed.emit()
         )
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self.shown.emit()
 
     def set_channels(self, channels: list[tuple[str, str]]) -> None:
         selected = self.channel_selector.currentData()

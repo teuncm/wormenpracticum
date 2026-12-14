@@ -9,7 +9,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QToolButton
+from PySide6.QtWidgets import QApplication
 
 from app.app_model import AppModel
 from app.feature.filter import filter_controller as filter_module
@@ -119,17 +119,13 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
         app.processEvents()
 
 
-def test_open_filter_menu_keeps_slider_and_checkbox_positions():
+def test_filter_controls_keep_slider_and_checkbox_positions():
     app = QApplication.instance() or QApplication([])
-    controls = FilterControls(dropdown=True)
+    controls = FilterControls()
     config = FilterConfig(100, False, False)
     controls.set_config(config)
     controls.set_recording_available(True, 1000)
     controls.show_applied_config(None)
-    toggle = controls.findChild(QToolButton)
-    assert toggle is not None
-    menu = toggle.menu()
-    assert menu is not None
     widgets = (
         controls.cutoff_slider,
         controls.suppress_50hz,
@@ -139,12 +135,11 @@ def test_open_filter_menu_keeps_slider_and_checkbox_positions():
 
     try:
         controls.show()
-        menu.popup(toggle.mapToGlobal(toggle.rect().bottomLeft()))
         app.processEvents()
         original_positions = [
             widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
         ]
-        original_size = menu.size()
+        original_size = controls.size()
         for applied, error in (
             (config, ""),
             (None, "Could not apply filters. Try a lower cutoff."),
@@ -153,12 +148,11 @@ def test_open_filter_menu_keeps_slider_and_checkbox_positions():
             controls.show_applied_config(applied)
             controls.show_status(error)
             app.processEvents()
-            assert menu.size() == original_size
+            assert controls.size() == original_size
             assert [
                 widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
             ] == original_positions
     finally:
-        menu.close()
         controls.close()
         controls.deleteLater()
         app.processEvents()
@@ -270,6 +264,7 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero():
     controller = FilterController(model, parent=view)
     controller.register_controls(view.filter_controls)
     _preview = FilterPreviewController(model, view)
+    view.show()
     controls = view.filter_controls
     peer = FilterControls()
     controller.register_controls(peer)
@@ -336,6 +331,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it():
     controller = FilterController(model, parent=view)
     controller.register_controls(view.filter_controls)
     _preview = FilterPreviewController(model, view)
+    view.show()
     controls = view.filter_controls
     try:
         assert not controls.smoothing_enabled.isEnabled()
@@ -433,6 +429,7 @@ def test_cutoff_drag_updates_filtered_preview_at_the_selected_time(auto_apply):
     controller = FilterController(model, parent=view)
     controller.register_controls(view.filter_controls)
     _preview = FilterPreviewController(model, view)
+    view.show()
     controls = view.filter_controls
     try:
         times = np.arange(1000) / 1000

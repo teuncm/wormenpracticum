@@ -160,7 +160,8 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         pin_frame = view.plotWidget.parentWidget()
         stimulus_frame = plot.parentWidget()
         assert pin_frame is not None and stimulus_frame is not None
-        assert pin_frame.geometry().bottom() < stimulus_frame.geometry().top()
+        assert view.ui.title_overview.geometry().bottom() < stimulus_frame.geometry().top()
+        assert stimulus_frame.geometry().bottom() < pin_frame.geometry().top()
 
         selector = view.sampled_stimulus_selector
         selector_row = selector.parentWidget()
@@ -456,7 +457,7 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
 
         bars = view.plotWidget.listDataItems()
         original_pens = [bar.opts["pen"] for bar in bars]
-        assert [pen.widthF() for pen in original_pens] == [8] * 3 + [1] * 13
+        assert [pen.widthF() for pen in original_pens] == [10] * 3 + [1] * 13
         assert all(bar.opts["shadowPen"] is None for bar in bars)
         original_range = view.plotWidget.viewRange()
         protocol_changes = QSignalSpy(view.pin_role_requested)
@@ -493,7 +494,7 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
             assert outline.brush().style() == Qt.BrushStyle.NoBrush
             assert [bar.opts["pen"] for bar in bars] == original_pens
 
-        np.testing.assert_allclose(outline_widths, outline_widths[0])
+        np.testing.assert_allclose(outline_widths, 14)
 
         QTest.mouseMove(title, title.rect().center())
         assert not outline.isVisible()

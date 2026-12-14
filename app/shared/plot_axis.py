@@ -24,6 +24,12 @@ class PlotAxis(pg.AxisItem):
         if event.type() == QEvent.Type.FontChange:
             self._update_tick_space()
 
+    def resizeEvent(self, ev=None) -> None:
+        """Anchor the voltage label to the gutter when the SI prefix changes."""
+        super().resizeEvent(ev)
+        if self.orientation == "left" and self.label is not None:
+            self.label.setX(-self.label.document().documentMargin())
+
     def _update_tick_space(self) -> None:
         font = self.font()
         metrics = QFontMetrics(font)
@@ -48,12 +54,8 @@ class PlotAxis(pg.AxisItem):
             super().drawPicture(p, axisSpec, tickSpecs, textSpecs)
             return
 
-        # Keep the title next to the widest tick without changing the plot area.
         tick_left = min(rect.left() for rect, _, _ in textSpecs)
-        label_width = label.boundingRect().height()
-        margin = label.document().documentMargin()
-        label.setX(max(-margin, tick_left - label_width))
-        min_tick_left = label_width - margin
+        min_tick_left = label.x() + label.boundingRect().height()
 
         if tick_left >= min_tick_left:
             super().drawPicture(p, axisSpec, tickSpecs, textSpecs)

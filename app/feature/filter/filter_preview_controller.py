@@ -1,27 +1,22 @@
 """Connect the standalone filter preview to the shared recording state."""
 
 import numpy as np
-from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel
 from app.feature.filter.filter_view import FilterView
 from app.feature.filter.filters import recording_sample_rate
-from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.recording_metadata import recording_pin_channels
 
 
 class FilterPreviewController:
     """Keep the optional preview synchronized without taking part in filtering."""
 
-    def __init__(
-        self, model: AppModel, view: FilterView, tabs: QTabWidget | None = None
-    ):
+    def __init__(self, model: AppModel, view: FilterView):
         self.model = model
         self.view = view
         self._recording_revision = -1
-        page = view.parentWidget() if tabs is not None else None
-        self._draw = DeferredTabDraw(self._update_preview, page, tabs)
-        view.channel_changed.connect(self._draw.request)
+        view.shown.connect(self._update_preview)
+        view.channel_changed.connect(self._update_preview)
         model.experiment_data_changed.connect(self.update_recording)
         self.update_recording()
 
@@ -40,7 +35,8 @@ class FilterPreviewController:
                         )
             self.view.set_channels(channels)
 
-        self._draw.request()
+        if self.view.isVisible():
+            self._update_preview()
 
     def _update_preview(self) -> None:
         data = self.model.filtered_data_df
