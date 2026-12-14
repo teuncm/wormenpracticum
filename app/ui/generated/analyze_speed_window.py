@@ -39,11 +39,6 @@ class Ui_AnalyzeSpeedWindow(object):
 
         self.leftLayout.addWidget(self.pinSpacingLabel)
 
-        self.stimulusLabel = QLabel(AnalyzeSpeedWindow)
-        self.stimulusLabel.setObjectName(u"stimulusLabel")
-
-        self.leftLayout.addWidget(self.stimulusLabel)
-
         self.stimulusComboBox = QComboBox(AnalyzeSpeedWindow)
         self.stimulusComboBox.setObjectName(u"stimulusComboBox")
         self.stimulusComboBox.setEnabled(False)
@@ -116,7 +111,6 @@ class Ui_AnalyzeSpeedWindow(object):
         AnalyzeSpeedWindow.setWindowTitle(QCoreApplication.translate("AnalyzeSpeedWindow", u"Analyze speed", None))
         self.title_controls.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Speed analysis", None))
         self.pinSpacingLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Adjacent pin spacing: 3 mm", None))
-        self.stimulusLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Stimulus", None))
 #if QT_CONFIG(accessibility)
         self.stimulusComboBox.setAccessibleName(QCoreApplication.translate("AnalyzeSpeedWindow", u"Recorded stimulus", None))
 #endif // QT_CONFIG(accessibility)

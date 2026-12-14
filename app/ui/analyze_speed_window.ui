@@ -30,11 +30,6 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="stimulusLabel">
-       <property name="text"><string>Stimulus</string></property>
-      </widget>
-     </item>
-     <item>
       <widget class="QComboBox" name="stimulusComboBox">
        <property name="enabled"><bool>false</bool></property>
        <property name="accessibleName"><string>Recorded stimulus</string></property>

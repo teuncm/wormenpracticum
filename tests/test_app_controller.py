@@ -729,8 +729,9 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert metadata_editor.isReadOnly()
         assert "Metadata file · recording.json" in metadata_editor.toPlainText()
         controller.app_model.clear_experiment_data()
-        assert metadata_editor.isHidden()
-        assert metadata_title.isHidden()
+        assert not metadata_editor.isHidden()
+        assert not metadata_title.isHidden()
+        assert metadata_editor.toPlainText() == "No data loaded yet."
 
         # A paired JSON file can predate the embedded filename field.
         legacy_metadata = saved["metadata"].copy()

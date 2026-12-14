@@ -51,7 +51,7 @@ def test_io_uses_filtered_sequence_and_switches_channels(io_analysis):
 
     view.ui.channelSlider.setValue(2)
     np.testing.assert_array_equal(view.curve.getData()[1], filtered["ai1_(V)"])
-    assert view.ui.channelLabel.text() == "Channel 02: ai1_(V)"
+    assert view.pin_selector.currentText() == "Channel 02: ai1_(V)"
 
     # Refreshing a filter must preserve the selected channel and update its trace.
     filtered = filtered.copy()
@@ -92,7 +92,7 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
     for data in (pd.DataFrame(), pd.DataFrame({"ai0_(V)": [1.0]})):
         model.update_filtered_data(data)
         assert view.curve.getData()[0] is None
-        assert view.ui.channelLabel.text() == "Channel: no data"
+        assert view.pin_selector.count() == 0
 
 
 def test_io_amplitude_centers_raw_selected_trace_and_preserves_time_zoom(io_analysis):
@@ -133,7 +133,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     assert view.recording_status.isHidden()
 
     view.pin_selector.setCurrentIndex(8)
-    assert view.ui.channelLabel.text() == "Pin 9: ai8_(V)"
+    assert view.pin_selector.currentText() == "Pin 9: ai8_(V)"
     assert view.plot_widget.listDataItems() == [original_curve, view.peak_markers]
     np.testing.assert_array_equal(view.curve.getData()[0], data["t_(s)"])
     np.testing.assert_array_equal(view.curve.getData()[1], data["ai8_(V)"])

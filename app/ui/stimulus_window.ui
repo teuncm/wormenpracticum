@@ -15,7 +15,7 @@
   </property>
   <layout class="QHBoxLayout" name="flowLayout" stretch="3,5">
    <item>
-    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,1">
+    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,1">
      <item>
       <widget class="QLabel" name="title_stimulus">
        <property name="text">
@@ -82,13 +82,6 @@
         </size>
        </property>
       </spacer>
-     </item>
-     <item>
-      <widget class="QLabel" name="title_pulse">
-       <property name="text">
-        <string>Pulse parameters</string>
-       </property>
-      </widget>
      </item>
      <item>
       <widget class="QPushButton" name="add_pulse_button">

@@ -3,9 +3,34 @@
 from collections.abc import Iterable
 
 from PySide6.QtCore import QObject, Signal
-from PySide6.QtWidgets import QLabel, QLineEdit
+from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QVBoxLayout, QWidget
 
 from app.feature.analysis.display_selection import parse_display_selection
+
+
+def insert_selection_form(
+    layout: QVBoxLayout, pins: QWidget, stimuli: QWidget
+) -> QFormLayout:
+    """Give range editors and single-selection dropdowns the same two-column layout."""
+    # Some selectors come from Designer, others are created by the analysis view.
+    for editor in (pins, stimuli):
+        if layout.indexOf(editor) >= 0:
+            layout.removeWidget(editor)
+
+        # Leave room for a short range even when the plot takes most of the width.
+        if isinstance(editor, QLineEdit):
+            editor.setMinimumWidth(
+                editor.fontMetrics().horizontalAdvance("1,3,5-8") + 16
+            )
+
+    form = QFormLayout()
+    form.setContentsMargins(0, 0, 0, 0)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    form.addRow("Pins on display", pins)
+    form.addRow("Stimuli on display", stimuli)
+    layout.insertLayout(1, form)
+    return form
 
 
 class RangeSelectionEditor(QObject):

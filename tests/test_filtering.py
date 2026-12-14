@@ -272,9 +272,11 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_fil
         assert not controls.smoothing_enabled.isChecked()
         assert controls.gaussian_sigma.value() == 0.025
         assert not controls.gaussian_slider.isEnabled()
+        assert not controls.smoothing_type.isEnabled()
 
-        controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
         controls.smoothing_enabled.setChecked(True)
+        assert controls.smoothing_type.isEnabled()
+        controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
         controls.gaussian_slider.setSliderDown(True)
         update = QEventLoop()
         model.filtered_data_changed.connect(update.quit)
@@ -298,6 +300,8 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_fil
         apply_filter(peer_controller)
         assert model.filter_config.gaussian_sigma_ms == 0
         assert not controls.smoothing_enabled.isChecked()
+        assert not controls.smoothing_type.isEnabled()
+        assert controls.smoothing_enabled.isEnabled()
         assert controls.selected_method == SmoothingMethod.GAUSSIAN
         assert controls.gaussian_sigma.value() == 1.0
         assert model.filtered_data_df is not None

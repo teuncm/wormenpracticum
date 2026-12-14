@@ -3,7 +3,6 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QComboBox,
-    QFormLayout,
     QLabel,
     QLineEdit,
     QSplitter,
@@ -18,6 +17,7 @@ from app.feature.analysis.display_selection import (
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
+    insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout, StimulusResponse
 from app.feature.analysis.region_selection import (
@@ -83,16 +83,11 @@ class AnalyzeSpeedView(QWidget):
         )
         self.peak_order.currentIndexChanged.connect(self._update_peak_timing)
 
-        controls_position = self.ui.leftLayout.indexOf(self.ui.detectionStartLabel)
-        timing_controls = QFormLayout()
-        timing_controls.setContentsMargins(0, 0, 0, 0)
-        timing_controls.setFieldGrowthPolicy(
-            QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow
+        timing_controls = insert_selection_form(
+            self.ui.leftLayout, self.pins_selector, self.ui.stimulusComboBox
         )
-        timing_controls.addRow("Pins on display", self.pins_selector)
         timing_controls.addRow(self.pins_error)
         timing_controls.addRow("Peak for timing", self.peak_order)
-        self.ui.leftLayout.insertLayout(controls_position, timing_controls)
 
         setup_ui_custom(self)
         self.trace_panel = AnalysisTracePanel(self, x_label="Time within stimulus")

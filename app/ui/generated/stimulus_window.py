@@ -69,11 +69,6 @@ class Ui_StimulusWindow(object):
 
         self.leftLayout.addItem(self.parameterSectionSpacer)
 
-        self.title_pulse = QLabel(StimulusWindow)
-        self.title_pulse.setObjectName(u"title_pulse")
-
-        self.leftLayout.addWidget(self.title_pulse)
-
         self.add_pulse_button = QPushButton(StimulusWindow)
         self.add_pulse_button.setObjectName(u"add_pulse_button")
 
@@ -90,7 +85,7 @@ class Ui_StimulusWindow(object):
 
         self.leftLayout.addItem(self.bottomSpacer)
 
-        self.leftLayout.setStretch(6, 1)
+        self.leftLayout.setStretch(5, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
 
@@ -115,7 +110,6 @@ class Ui_StimulusWindow(object):
         self.title_stimulus.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus designer", None))
         self.nLabel.setText(QCoreApplication.translate("StimulusWindow", u"Number of stimuli", None))
         self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (s)", None))
-        self.title_pulse.setText(QCoreApplication.translate("StimulusWindow", u"Pulse parameters", None))
         self.add_pulse_button.setText(QCoreApplication.translate("StimulusWindow", u"Add pulse", None))
     # retranslateUi
 

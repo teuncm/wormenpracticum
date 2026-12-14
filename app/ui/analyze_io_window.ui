@@ -24,13 +24,6 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="channelLabel">
-       <property name="text">
-        <string>Channel: no data</string>
-       </property>
-      </widget>
-     </item>
-     <item>
       <widget class="QSlider" name="channelSlider">
        <property name="enabled"><bool>false</bool></property>
        <property name="minimum"><number>1</number></property>

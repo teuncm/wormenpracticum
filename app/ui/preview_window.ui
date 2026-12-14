@@ -15,7 +15,7 @@
   </property>
   <layout class="QHBoxLayout" name="flowLayout" stretch="3,5">
    <item>
-    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,0,0,1,0">
+    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,1,0">
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">
@@ -24,19 +24,9 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="pinsLabel">
-       <property name="text"><string>Pins on display</string></property>
-      </widget>
-     </item>
-     <item>
       <widget class="QLineEdit" name="pinsLineEdit">
        <property name="placeholderText"><string>All (e.g. 1,3,5-8)</string></property>
        <property name="toolTip"><string>Physical pin IDs. Leave blank to display all available pins.</string></property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QLabel" name="stimuliLabel">
-       <property name="text"><string>Stimuli on display</string></property>
       </widget>
      </item>
      <item>

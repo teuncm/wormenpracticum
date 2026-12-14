@@ -33,11 +33,6 @@ class Ui_AnalyzeIOWindow(object):
 
         self.leftLayout.addWidget(self.title_controls)
 
-        self.channelLabel = QLabel(AnalyzeIOWindow)
-        self.channelLabel.setObjectName(u"channelLabel")
-
-        self.leftLayout.addWidget(self.channelLabel)
-
         self.channelSlider = QSlider(AnalyzeIOWindow)
         self.channelSlider.setObjectName(u"channelSlider")
         self.channelSlider.setEnabled(False)
@@ -106,7 +101,6 @@ class Ui_AnalyzeIOWindow(object):
     def retranslateUi(self, AnalyzeIOWindow):
         AnalyzeIOWindow.setWindowTitle(QCoreApplication.translate("AnalyzeIOWindow", u"Analyze IO", None))
         self.title_controls.setText(QCoreApplication.translate("AnalyzeIOWindow", u"IO analysis", None))
-        self.channelLabel.setText(QCoreApplication.translate("AnalyzeIOWindow", u"Channel: no data", None))
 #if QT_CONFIG(accessibility)
         self.channelSlider.setAccessibleName(QCoreApplication.translate("AnalyzeIOWindow", u"Measurement channel", None))
 #endif // QT_CONFIG(accessibility)

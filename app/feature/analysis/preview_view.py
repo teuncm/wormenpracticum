@@ -15,6 +15,7 @@ from app.feature.analysis.display_selection import (
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
+    insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.trace_panel import AnalysisTracePanel
@@ -69,10 +70,12 @@ class PreviewView(QWidget):
         self._recording_metadata: dict = {}
         self._sample_rate_si = True
         self._physical_pins = {}
+        insert_selection_form(self.ui.leftLayout, self.ui.pinsLineEdit, self.ui.stimuliLineEdit)
         self._pin_selection = RangeSelectionEditor(self.ui.pinsLineEdit)
         self._stimulus_selection = RangeSelectionEditor(self.ui.stimuliLineEdit)
         bind_range_errors(
-            self.ui.selectionErrorLabel, self._pin_selection, self._stimulus_selection
+            self.ui.selectionErrorLabel, self._pin_selection, self._stimulus_selection,
+            hide_when_empty=True,
         )
         self._pin_selection.changed.connect(partial(self._selection_changed, "pins"))
         self._stimulus_selection.changed.connect(partial(self._selection_changed, "stimuli"))
@@ -198,13 +201,9 @@ class PreviewView(QWidget):
             lines.append(f"{labels.get(key, key)} · {value}")
 
         editor = self.ui.recordingMetadataTextEdit
-        summary = "\n".join(lines)
+        summary = "\n".join(lines) if metadata else "No data loaded yet."
         if editor.toPlainText() != summary:
             editor.setPlainText(summary)
-
-        has_metadata = bool(metadata)
-        self.ui.title_recording_metadata.setVisible(has_metadata)
-        editor.setVisible(has_metadata)
 
     def _selection_changed(self, dimension: str, text: str) -> None:
         self.plot_recording(preserve_x=dimension == "pins")

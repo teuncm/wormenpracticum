@@ -200,7 +200,6 @@ class FilterControls(QWidget):
 
         for control in (
             self.smoothing_enabled,
-            self.smoothing_type,
             self.suppress_50hz,
             self.remove_dc,
         ):
@@ -236,6 +235,7 @@ class FilterControls(QWidget):
         butterworth = enabled and method == SmoothingMethod.BUTTERWORTH
         gaussian = enabled and method == SmoothingMethod.GAUSSIAN
 
+        self.smoothing_type.setEnabled(enabled)
         self.cutoff.setEnabled(butterworth)
         self.cutoff_slider.setEnabled(
             butterworth and self._slider_limit_hz > self.cutoff.minimum()

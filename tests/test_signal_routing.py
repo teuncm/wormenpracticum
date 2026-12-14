@@ -10,7 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from PySide6.QtTest import QSignalSpy
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QFormLayout
 
 from app.app_controller import AppController
 from app.app_model import AppModel
@@ -205,3 +205,31 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     activate(io)
     activate(speed)
     assert pin_changes.count() == stimulus_changes.count() == 0
+
+
+def test_data_tabs_keep_selection_labels_beside_their_fields(window):
+    preview = window.preview_view
+    assert preview.ui.recordingMetadataTextEdit.toPlainText() == "No data loaded yet."
+    assert not preview.ui.recordingMetadataTextEdit.isHidden()
+
+    window.app_view.show()
+    for view in (
+        preview,
+        window.analyze_io_view,
+        window.analyze_speed_view,
+        window.analyze_tetanus_view,
+    ):
+        window.app_view.set_current_tab(view)
+        QApplication.processEvents()
+        form = view.ui.leftLayout.itemAt(1).layout()
+        assert isinstance(form, QFormLayout)
+        for row, text in enumerate(("Pins on display", "Stimuli on display")):
+            label = form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget()
+            field = form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
+            assert label.text() == text
+            assert label.geometry().right() < field.geometry().left()
+            assert (
+                field.geometry().top()
+                <= label.geometry().center().y()
+                <= field.geometry().bottom()
+            )

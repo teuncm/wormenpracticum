@@ -2,7 +2,7 @@ from functools import partial
 
 import pandas as pd
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QSplitter, QWidget
+from PySide6.QtWidgets import QLabel, QLineEdit, QSplitter, QWidget
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
@@ -12,6 +12,7 @@ from app.feature.analysis.display_selection import (
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
+    insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout, StimulusResponse
 from app.feature.analysis.region_selection import (
@@ -58,7 +59,9 @@ class AnalyzeTetanusView(QWidget):
         }
         self._selection_error = QLabel()
         self._selection_error.setWordWrap(True)
-        selectors = QFormLayout()
+        selectors = insert_selection_form(
+            self.ui.leftLayout, self.pins_selector, self.stimuli_selector
+        )
         for dimension, edit in (
             ("pins", self.pins_selector), ("stimuli", self.stimuli_selector)
         ):
@@ -66,10 +69,10 @@ class AnalyzeTetanusView(QWidget):
             self._selections[dimension].changed.connect(
                 partial(self._selection_changed, dimension)
             )
-            selectors.addRow(f"{dimension.capitalize()} on display", edit)
-        bind_range_errors(self._selection_error, *self._selections.values())
+        bind_range_errors(
+            self._selection_error, *self._selections.values(), hide_when_empty=True
+        )
         selectors.addRow(self._selection_error)
-        self.ui.leftLayout.insertLayout(1, selectors)
 
         setup_ui_custom(self)
         self.trace_panel = AnalysisTracePanel(self)

@@ -25,6 +25,7 @@ from app.feature.analysis.io_response_plot import IOResponsePlot
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
+    insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.region_selection import (
@@ -63,7 +64,6 @@ class AnalyzeIOView(QWidget):
 
         self.pin_selector = QComboBox(self)
         self.pin_selector.setAccessibleName("Recording pin")
-        self.ui.leftLayout.insertWidget(2, self.pin_selector)
         self.ui.channelSlider.hide()
 
         self.stimuli_selector = QLineEdit(self)
@@ -77,9 +77,10 @@ class AnalyzeIOView(QWidget):
         self.stimuli_error = QLabel(self)
         self.stimuli_error.setWordWrap(True)
         bind_range_errors(self.stimuli_error, self._stimulus_selection, hide_when_empty=True)
-        self.ui.leftLayout.insertWidget(3, QLabel("Stimuli on display"))
-        self.ui.leftLayout.insertWidget(4, self.stimuli_selector)
-        self.ui.leftLayout.insertWidget(5, self.stimuli_error)
+        selectors = insert_selection_form(
+            self.ui.leftLayout, self.pin_selector, self.stimuli_selector
+        )
+        selectors.addRow(self.stimuli_error)
 
         self.recording_status = QLabel(self)
         self.recording_status.setWordWrap(True)
@@ -184,9 +185,10 @@ class AnalyzeIOView(QWidget):
             self.ui.channelSlider.setEnabled(len(self._channels) > 1)
 
             self.pin_selector.clear()
-            for column in self._channels:
+            for number, column in enumerate(self._channels, start=1):
                 pin = self._pin_channels.get(column)
-                self.pin_selector.addItem(f"Pin {pin}: {column}" if pin else column)
+                label = f"Pin {pin}" if pin else f"Channel {number:02d}"
+                self.pin_selector.addItem(f"{label}: {column}")
             self.pin_selector.setCurrentIndex(self.ui.channelSlider.value() - 1)
             self.pin_selector.setEnabled(bool(self._channels))
 
@@ -235,7 +237,6 @@ class AnalyzeIOView(QWidget):
             self.trace_panel.view_box.clear_navigation()
             self._stimulus_selection.set_available(())
             set_optional_text(self.recording_status, "")
-            self.ui.channelLabel.setText("Channel: no data")
             self.trace_clipping.set_plot_title("No filtered recording available")
             self.response_plot.set_peaks(
                 [], has_bounds=None not in self._detection_region_ms
@@ -248,9 +249,6 @@ class AnalyzeIOView(QWidget):
             self.pin_selector.setCurrentIndex(index)
 
         pin = self._pin_channels.get(column)
-        self.ui.channelLabel.setText(
-            f"Pin {pin}: {column}" if pin else f"Channel {index + 1:02d}: {column}"
-        )
         self.trace_clipping.set_plot_title(
             f"Complete recording — Pin {pin}"
             if pin
