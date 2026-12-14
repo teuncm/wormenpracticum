@@ -160,7 +160,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         pin_frame = view.plotWidget.parentWidget()
         stimulus_frame = plot.parentWidget()
         assert pin_frame is not None and stimulus_frame is not None
-        assert view.ui.title_overview.geometry().bottom() < stimulus_frame.geometry().top()
+        assert stimulus_frame.geometry().top() == view.ui.rightLayout.geometry().top()
         assert stimulus_frame.geometry().bottom() < pin_frame.geometry().top()
 
         selector = view.sampled_stimulus_selector

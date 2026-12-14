@@ -1,6 +1,6 @@
 """Shared peak-detection region validation, extrema, and plot guides."""
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -8,7 +8,11 @@ import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QLineEdit
 
-from app.feature.analysis.io_recording import StimulusResponse, stimulus_window_mask
+from app.feature.analysis.recording_layout import (
+    StimulusResponse,
+    StimulusWindow,
+    stimulus_window_mask,
+)
 from app.shared.view_helpers import active_plot_item, sync_vertical_guides
 
 
@@ -196,7 +200,7 @@ def clear_region_guides(
 def draw_region_guides(
     plot_widget: pg.PlotWidget,
     guides: dict[str, list[pg.InfiniteLine]],
-    responses: list[StimulusResponse],
+    responses: Sequence[StimulusResponse | StimulusWindow],
     bounds_ms: tuple[float | None, float | None],
     *,
     show_onsets: bool,

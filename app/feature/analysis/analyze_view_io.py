@@ -13,13 +13,11 @@ from PySide6.QtWidgets import (
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
-    display_pin_numbers,
     focused_display_id,
     selected_stimulus_slices,
     slice_stimulus_trace,
 )
 from app.feature.analysis.io_recording import (
-    RecordedStimulusLayout,
     StimulusPeaks,
     bounded_extrema,
 )
@@ -28,6 +26,7 @@ from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
 )
+from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     clear_region_guides,
@@ -35,10 +34,10 @@ from app.feature.analysis.region_selection import (
     draw_region_guides,
 )
 from app.feature.analysis.trace_panel import AnalysisTracePanel
-from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
     Blocker,
     plot_scene,
+    set_optional_text,
     setup_ui_custom,
 )
 from app.ui.generated.analyze_io_window import Ui_AnalyzeIOWindow
@@ -114,10 +113,10 @@ class AnalyzeIOView(QWidget):
         self.boundary_lines = self.guide_lines["start"]
         self._detection_region_ms: tuple[float | None, float | None] = (None, None)
         self._data: pd.DataFrame | None = None
-        self._channels: list[str] = []
+        self._channels: tuple[str, ...] = ()
         self._metadata = {}
         self._pin_channels = {}
-        self._recorded_layout: RecordedStimulusLayout | None = None
+        self._recorded_layout: RecordingLayout | None = None
         self._layout_error = ""
 
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
@@ -153,6 +152,7 @@ class AnalyzeIOView(QWidget):
         *,
         preserve_range: bool = False,
         refit_amplitude: bool = True,
+        layout: RecordingLayout | None = None,
     ) -> None:
         """Update the continuous recording, preserving the selected pin."""
         index = self.ui.channelSlider.value() - 1
@@ -160,26 +160,16 @@ class AnalyzeIOView(QWidget):
 
         self._data = data
         self._metadata = metadata or {}
-        self._pin_channels = recording_pin_channels(self._metadata)
-        self._channels = (
-            [column for column in data.columns if column != "t_(s)"]
-            if data is not None and not data.empty and "t_(s)" in data.columns
-            else []
-        )
-        pins, _ = display_pin_numbers(self._channels, self._pin_channels)
-        self._pin_ids = [pins[column] for column in self._channels]
+        layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
+        if layout is self._recorded_layout and preserve_range:
+            self.plot_channel(preserve_range=True)
+            return
 
-        # A filter refresh keeps the recording revision and does not change its sample layout.
-        if not preserve_range:
-            self._recorded_layout = None
-            self._layout_error = ""
-            if data is not None and self._channels and metadata:
-                try:
-                    self._recorded_layout = RecordedStimulusLayout.from_recording(
-                        len(data), metadata, config or {}
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    self._layout_error = f"Peak markers unavailable: {exc}"
+        self._pin_channels = layout.pin_channels
+        self._channels = layout.channels
+        self._pin_ids = [layout.pin_numbers[column] for column in self._channels]
+        self._recorded_layout = layout
+        self._layout_error = ""
 
         # Keep the same column selected when a filter refreshes the recording.
         with Blocker(self.ui.channelSlider, self.pin_selector):
@@ -199,7 +189,6 @@ class AnalyzeIOView(QWidget):
                 self.pin_selector.addItem(f"Pin {pin}: {column}" if pin else column)
             self.pin_selector.setCurrentIndex(self.ui.channelSlider.value() - 1)
             self.pin_selector.setEnabled(bool(self._channels))
-
 
         self.trace_panel.configure_recording(
             data, metadata or {}, self._channels,
@@ -235,17 +224,17 @@ class AnalyzeIOView(QWidget):
         self.responses = []
         self._displayed_responses = []
         self._response_peaks = []
-        self.peak_markers.clear()
-        self.recording_status.clear()
         self.display_options.minimum.setEnabled(False)
         self.display_options.maximum.setEnabled(False)
         self.vertical_zoom.setEnabled(bool(self._channels))
 
         if self._data is None or not self._channels:
             clear_region_guides(self.plot_widget, self.guide_lines)
+            self.peak_markers.clear()
             self.curve.clear()
             self.trace_panel.view_box.clear_navigation()
             self._stimulus_selection.set_available(())
+            set_optional_text(self.recording_status, "")
             self.ui.channelLabel.setText("Channel: no data")
             self.trace_clipping.set_plot_title("No filtered recording available")
             self.response_plot.set_peaks(
@@ -270,12 +259,11 @@ class AnalyzeIOView(QWidget):
 
         times = self._data["t_(s)"].to_numpy()
         samples = self._data[column].to_numpy()
-        if self._recorded_layout is not None:
-            self.responses = self._recorded_layout.responses(times, samples)
-        else:
-            self.recording_status.setText(
-                self._layout_error or "All recorded samples for the selected pin."
-            )
+        if self._recorded_layout is not None and self._metadata:
+            try:
+                self.responses = self._recorded_layout.responses(times, samples)
+            except (ValueError, TypeError, KeyError) as exc:
+                self._layout_error = f"Peak markers unavailable: {exc}"
         self._stimulus_selection.set_available(response.number for response in self.responses)
         if self.responses:
             chosen = self._stimulus_selection.selected()
@@ -294,19 +282,11 @@ class AnalyzeIOView(QWidget):
         if self._displayed_responses:
             self.display_options.minimum.setEnabled(True)
             self.display_options.maximum.setEnabled(True)
-            self.recording_status.setText(
-                f"Showing {len(self._displayed_responses)} of {len(self.responses)} stimuli. "
-                "Min: cyan; Max: orange. "
-                "Hover over a marker to read its voltage. Tied extremes use their first occurrence."
-            )
-            if self._metadata.get("device_name") == "SyntheticDAQ":
-                self.recording_status.setText(
-                    self.recording_status.text() + " Synthetic signals: test recording."
-                )
-        elif self.responses:
-            self.recording_status.setText(
-                "No selected stimuli in this recording. Clear the selection to show all."
-            )
+
+        message = self._layout_error
+        if self.responses and not self._displayed_responses:
+            message = "No selected stimuli in this recording."
+        set_optional_text(self.recording_status, message)
 
         self.update_guide_lines()
         self._refresh_response_peaks(preserve_range=preserve_range)

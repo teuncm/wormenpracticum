@@ -1,11 +1,13 @@
 """Check logarithmic zoom consistently across all analysis windows."""
 
+import math
 import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
 import pandas as pd
+import pyqtgraph as pg
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QColor, QPalette, QWheelEvent
@@ -19,6 +21,21 @@ from app.feature.analysis.preview_view import PreviewView
 from app.feature.analysis.vertical_scale import create_analysis_trace_plot
 from app.shared.plot_zoom_control import LogarithmicZoomControl
 from tools.worm_recording_gen import gen_dummy_recording
+
+
+def drag(viewport, button, start, end) -> None:
+    """Drag like a user would, after pyqtgraph's mouse-move rate limit has passed.
+
+    pyqtgraph drops move events that arrive within 1/mouseRateLimit seconds of the
+    previous one. Simulated drags arrive microseconds apart, so without the pause a
+    second drag on the same plot is silently ignored.
+    """
+    rate_limit = pg.getConfigOption("mouseRateLimit")
+    if rate_limit > 0:
+        QTest.qWait(math.ceil(1000 / rate_limit) + 5)
+    QTest.mousePress(viewport, button, pos=start)
+    QTest.mouseMove(viewport, end)
+    QTest.mouseRelease(viewport, button, pos=end)
 
 
 @pytest.mark.parametrize(
@@ -145,19 +162,11 @@ def test_io_and_speed_plot_navigation_is_horizontal_and_bounded(window_type):
             assert zoomed_x[1] - zoomed_x[0] < span
             assert y_range == pytest.approx(original_y)
 
-            QTest.mousePress(viewport, Qt.MouseButton.RightButton, pos=center)
-            QTest.mouseMove(viewport, center + QPoint(40, 20))
-            QTest.mouseRelease(
-                viewport, Qt.MouseButton.RightButton, pos=center + QPoint(40, 20)
-            )
+            drag(viewport, Qt.MouseButton.RightButton, center, center + QPoint(40, 20))
             assert plot.viewRange()[0] == pytest.approx(zoomed_x)
             assert plot.viewRange()[1] == pytest.approx(original_y)
 
-            QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=center)
-            QTest.mouseMove(viewport, center + QPoint(40, 20))
-            QTest.mouseRelease(
-                viewport, Qt.MouseButton.LeftButton, pos=center + QPoint(40, 20)
-            )
+            drag(viewport, Qt.MouseButton.LeftButton, center, center + QPoint(40, 20))
             assert plot.viewRange()[0][0] < zoomed_x[0]
             assert plot.viewRange()[1] == pytest.approx(original_y)
 

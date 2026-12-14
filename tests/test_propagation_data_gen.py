@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app.feature.analysis.io_recording import split_stimulus_responses
+from app.feature.analysis.recording_layout import split_stimulus_responses
 from app.shared import data_io
 from tools.propagation_data_gen import (
     gen_propagation_recording,

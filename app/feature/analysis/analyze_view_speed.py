@@ -13,17 +13,13 @@ from PySide6.QtWidgets import (
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
-    display_pin_numbers,
     focused_display_id,
-)
-from app.feature.analysis.io_recording import (
-    StimulusResponse,
-    split_stimulus_responses,
 )
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
 )
+from app.feature.analysis.recording_layout import RecordingLayout, StimulusResponse
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     PinExtremum,
@@ -37,12 +33,12 @@ from app.feature.analysis.speed_recording import ordered_positive_peak
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.constants import DEFAULT_PIN_SPACING_MM
 from app.shared.plot_navigation import HorizontalViewBox
-from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
     Blocker,
     active_plot_item,
     create_plot_widget,
     plot_scene,
+    set_optional_text,
     setup_ui_custom,
 )
 from app.ui.generated.analyze_speed_window import Ui_AnalyzeSpeedWindow
@@ -150,6 +146,7 @@ class AnalyzeSpeedView(QWidget):
 
         self.curves = self.trace_panel.stack.curves
         self.pin_labels = self.trace_panel.stack.labels
+        self._layout: RecordingLayout | None = None
         self._data = None
         self._channels = []
         self._pin_numbers: dict[str, int] = {}
@@ -165,7 +162,7 @@ class AnalyzeSpeedView(QWidget):
 
         self.ui.stimulusComboBox.currentIndexChanged.connect(self._stimulus_changed)
         self.trace_panel.scale_changed.connect(self._update_marker_positions)
-        self.trace_clipping.changed.connect(self._update_marker_positions)
+        self.trace_panel.clipping_changed.connect(self._update_marker_positions)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
@@ -193,39 +190,34 @@ class AnalyzeSpeedView(QWidget):
         *,
         preserve_range: bool = False,
         refit_amplitude: bool = True,
+        layout: RecordingLayout | None = None,
     ) -> None:
         """Use saved stimulus boundaries and retain selection on filter refreshes."""
         previous_index = max(0, self.ui.stimulusComboBox.currentIndex())
         self._data = data
         self._metadata = metadata or {}
-        self._channels = []
-        self._pin_numbers = {}
-        self._physical_pins = set()
+        layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
+        if layout is self._layout and preserve_range:
+            # Filtering leaves selectors, timestamps and stimulus guides in place.
+            self.plot_stimulus(preserve_range=True)
+            return
+
+        self._layout = layout
+        self._channels = layout.ordered_channels
+        self._pin_numbers = layout.pin_numbers
+        self._physical_pins = layout.physical_pins
+        self.ui.pinSpacingLabel.setToolTip(
+            "Unlabeled channels use CSV order for display. Distance requires a physical pin number."
+            if any(pin not in self._physical_pins for pin in self._pin_numbers.values())
+            else ""
+        )
         self._responses = []
-        error = "Load a recording with stimulus metadata."
-
-        if data is not None and not data.empty and "t_(s)" in data:
-            mapping = recording_pin_channels(self._metadata)
-            self._channels = [column for column in data if column != "t_(s)"]
-
-            self._pin_numbers, self._physical_pins = display_pin_numbers(
-                self._channels, mapping
-            )
-            self._channels.sort(key=self._pin_numbers.__getitem__)
-            self.ui.pinSpacingLabel.setToolTip(
-                "Unlabeled channels use CSV order for display. Distance requires a physical pin number."
-                if any(
-                    pin not in self._physical_pins for pin in self._pin_numbers.values()
-                )
-                else ""
-            )
-            if self._channels:
-                try:
-                    self._responses = split_stimulus_responses(
-                        data, self._channels[0], self._metadata, config or {}
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    error = f"Cannot select stimuli: {exc}"
+        self._layout_error = ""
+        if data is not None and self._channels:
+            try:
+                self._responses = layout.windows(data["t_(s)"].to_numpy())
+            except (ValueError, TypeError, KeyError) as exc:
+                self._layout_error = f"Cannot select stimuli: {exc}"
 
         with Blocker(self.ui.stimulusComboBox):
             self.ui.stimulusComboBox.clear()
@@ -249,7 +241,6 @@ class AnalyzeSpeedView(QWidget):
         )
 
         self._pin_selection.set_available(self._pin_numbers.values() if self._responses else ())
-        self.ui.recordingStatusLabel.setText(error)
         self.plot_stimulus(preserve_range=preserve_range)
 
     def _pin_selection_changed(self, text: str) -> None:
@@ -296,10 +287,10 @@ class AnalyzeSpeedView(QWidget):
             clear_region_guides(self.plot_widget, self.guide_lines)
             self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No stimulus available")
-            if self._responses:
-                self.ui.recordingStatusLabel.setText(
-                    "No selected pins in this recording. Clear the selection to show all."
-                )
+            set_optional_text(
+                self.ui.recordingStatusLabel,
+                "No selected pins in this recording." if self._responses else self._layout_error,
+            )
             self.plot_widget.getAxis("left").setTicks(None)
             self._update_peak_timing()
             return
@@ -328,12 +319,8 @@ class AnalyzeSpeedView(QWidget):
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
         self.update_guide_lines()
         self._update_peak_timing(preserve_range=preserve_range)
-        reference = f"Pin {self._pin_numbers[channels[0]]}"
+        set_optional_text(self.ui.recordingStatusLabel, "")
         self.trace_clipping.set_plot_title(f"Stimulus {index + 1} — {len(channels)} pins")
-        self.ui.recordingStatusLabel.setText(
-            f"Voltage axis refers to {reference}.\n"
-            "Cyan: min. Orange: max. Diamonds: timing peaks."
-        )
         if preserve_range:
             return
 

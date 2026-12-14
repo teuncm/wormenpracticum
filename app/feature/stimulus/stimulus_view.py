@@ -18,6 +18,7 @@ from app.shared.constants import (
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.plot_zoom_control import LogarithmicZoomControl
 from app.shared.view_helpers import (
+    Blocker,
     active_plot_item,
     create_guide_line,
     create_plot_widget,
@@ -128,8 +129,9 @@ class PulseHandle(pg.TargetItem):
 
 
 class StimulusView(QDialog):
-    stimulusChanged = Signal()
-    stepChanged = Signal()
+    stimulus_edited = Signal()
+    pulse_selection_changed = Signal(int)
+    stimulus_selection_changed = Signal(int)
     previewPulseClicked = Signal(int)
 
     def __init__(self):
@@ -144,13 +146,10 @@ class StimulusView(QDialog):
         self.setup_widgets()
         self.connect_data_signals()
 
-        self.stimulusChanged.emit()
-
     def connect_data_signals(self):
-
-        self.ui.nSpinBox.valueChanged.connect(self.stimulusChanged)
-        self.stimulus_cards.step_selected.connect(self.stepChanged)
-        self.ui.durSpinBox.valueChanged.connect(self.stimulusChanged)
+        self.ui.nSpinBox.valueChanged.connect(self.stimulus_edited)
+        self.stimulus_cards.step_selected.connect(self.stimulus_selection_changed)
+        self.ui.durSpinBox.valueChanged.connect(self.stimulus_edited)
 
     def setup_widgets(self):
         self.stimulus_cards = StimulusCards()
@@ -178,8 +177,7 @@ class StimulusView(QDialog):
         time_axis.enableAutoSIPrefix(False)
         time_axis.setScale(1000)
 
-        self.ui.waveformLayout.addWidget(frame)
-        self.ui.rightLayout.setStretchFactor(self.ui.waveformLayout, 1)
+        self.ui.rightLayout.addWidget(frame, 1)
         self.plotWidget = plot
         self.start_handle = PulseHandle(
             Qt.CursorShape.SizeAllCursor, size=13, symbol="o", pen="b", brush="w"
@@ -227,8 +225,8 @@ class StimulusView(QDialog):
         self.ui.segmentTabWidget.setMovable(True)
         tab_bar = self.ui.segmentTabWidget.tabBar()
         tab_bar.setUsesScrollButtons(True)
-        tab_bar.tabMoved.connect(self.handle_move_tab)
-        self.ui.segmentTabWidget.currentChanged.connect(self.renumber_tabs)
+        tab_bar.tabMoved.connect(self._pulse_list_changed)
+        self.ui.segmentTabWidget.currentChanged.connect(self.pulse_selection_changed)
 
         # Add base segment tab.
         self.add_segment_tab()
@@ -239,19 +237,17 @@ class StimulusView(QDialog):
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
         )
 
-    def renumber_tabs(self):
+    def _pulse_list_changed(self, *_):
+        """Renumber the editors and publish a single structural edit."""
         for i in range(self.ui.segmentTabWidget.count()):
             self.ui.segmentTabWidget.setTabText(i, f"Pulse {i + 1}")
 
-        self.stimulusChanged.emit()
-        self.stepChanged.emit()
-
-    def handle_move_tab(self, *_):
-        self.renumber_tabs()
+        self.stimulus_edited.emit()
 
     def handle_close_tab(self, index):
-        self.remove_pulse_tab(index)
-        self.renumber_tabs()
+        with Blocker(self.ui.segmentTabWidget):
+            self.remove_pulse_tab(index)
+        self._pulse_list_changed()
 
     def remove_pulse_tab(self, index: int) -> None:
         """Remove the tab and dispose of the pulse editor owned by it."""
@@ -274,17 +270,18 @@ class StimulusView(QDialog):
                 widget = tabs.widget(i)
                 if not isinstance(widget, PulseTabView):
                     continue
-                spinboxes = widget.spinboxes
-                end_s = spinboxes["start_s"].value() + spinboxes["dur_s"].value()
-                latest_end_s = max(latest_end_s, end_s)
+                pulse = widget.to_pulse()
+                latest_end_s = max(latest_end_s, pulse.start_s + pulse.dur_s)
 
-            segment.spinboxes["start_s"].setValue(latest_end_s + DEFAULT_PULSE_GAP_S)
+            segment.update_fields(start_s=latest_end_s + DEFAULT_PULSE_GAP_S)
 
-        index = tabs.addTab(segment, "")
-        tabs.setCurrentIndex(index)
+        # Adding a tab also selects it. Only the completed edit should redraw.
+        with Blocker(tabs):
+            index = tabs.addTab(segment, "")
+            tabs.setCurrentIndex(index)
 
-        segment.segmentChanged.connect(self.stimulusChanged)
-        self.renumber_tabs()
+        segment.segmentChanged.connect(self.stimulus_edited)
+        self._pulse_list_changed()
 
     def clear_plot(self):
         # Keep the handle items attached so the scene can finish an active drag.
@@ -348,7 +345,3 @@ class StimulusView(QDialog):
                 alpha=150,
             )
         )
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        self.stimulusChanged.emit()

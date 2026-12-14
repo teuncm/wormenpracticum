@@ -210,13 +210,15 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         model.clear_experiment_data()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
         draws[-1].assert_called_with(
-            None, {}, {}, preserve_range=False, refit_amplitude=True
+            None, {}, {}, layout=controller.analysis_session.recording_layout(),
+            preserve_range=False, refit_amplitude=True
         )
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
         draws[0].assert_called_with(
-            None, {}, {}, preserve_range=False, refit_amplitude=True
+            None, {}, {}, layout=controller.analysis_session.recording_layout(),
+            preserve_range=False, refit_amplitude=True
         )
     finally:
         controller.app_view.close()
@@ -324,6 +326,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             view.ui.actionDebug,
             preview.show_stimulus_onsets,
             preview.trace_clipping.action,
+            preview.show_all_metadata,
         ]
         for analysis_view in views:
             view.set_current_tab(analysis_view)
@@ -356,7 +359,10 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert not preview.onset_lines
         assert preview.trace_clipping.action.isChecked()
         assert visible_actions() == [
-            view.ui.actionDebug, preview.show_stimulus_onsets, preview.trace_clipping.action
+            view.ui.actionDebug,
+            preview.show_stimulus_onsets,
+            preview.trace_clipping.action,
+            preview.show_all_metadata,
         ]
 
         preview.show_stimulus_onsets.trigger()
@@ -377,7 +383,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
 
 
 def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
-    monkeypatch,
+    monkeypatch, apply_filter
 ):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
@@ -395,8 +401,6 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
     draws = [MagicMock() for _ in views]
     for view, draw in zip(views, draws, strict=True):
         monkeypatch.setattr(view, "set_data", draw)
-    preview = MagicMock()
-    monkeypatch.setattr(controller.filter_view, "show_preview", preview)
 
     try:
         assert action in controller.app_view.ui.menuEdit.actions()
@@ -408,23 +412,21 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         original = raw.copy()
         model.update_recording(raw, payload["metadata"], payload["experiment_config"])
         controller.app_view.set_current_tab(views[-1])
-        preview.assert_not_called()
 
         action.trigger()
         assert window.isVisible()
         assert tabs.currentWidget() is views[-1].parentWidget()
-        preview.assert_called_once()
         editor.smoothing_enabled.setChecked(True)
         assert editor.cutoff_slider.isEnabled()
 
         # Wait for an update while the filter slider is still held down.
         editor.cutoff_slider.setSliderDown(True)
         update = QEventLoop()
-        model.experiment_data_changed.connect(update.quit)
+        model.filtered_data_changed.connect(update.quit)
         editor.cutoff_slider.setSliderPosition(160)
         QTimer.singleShot(3000, update.quit)
         update.exec()
-        model.experiment_data_changed.disconnect(update.quit)
+        model.filtered_data_changed.disconnect(update.quit)
 
         assert editor.cutoff_slider.isSliderDown()
         assert model.filtered_data_df is not None
@@ -435,25 +437,21 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         assert editor.to_config() == model.filter_config
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
         assert draws[-1].call_args.args[0] is model.filtered_data_df
-        assert preview.call_count == 2
         editor.cutoff_slider.setSliderDown(False)
 
         window.close()
-        preview.reset_mock()
         model.update_filtered_data(original)
-        preview.assert_not_called()
         controller.app_view.set_current_tab(views[0])
         draws[0].assert_called_once()
         assert draws[0].call_args.args[0] is original
 
         action.trigger()
         assert window.isVisible()
-        preview.assert_called_once()
         assert tabs.currentWidget() is views[0].parentWidget()
         model.update_filter_config(FilterConfig(450, True, True))
         assert editor.to_config() == model.filter_config
         editor.cutoff.setValue(100_000)
-        controller.filter_controller.apply_filters(editor)
+        apply_filter(controller.filter_controller)
         assert "Could not apply filters" in editor.status.text()
 
         model.clear_experiment_data()
@@ -695,7 +693,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         },
     }
     observed_metadata = []
-    controller.app_model.experiment_data_changed.connect(
+    controller.app_model.recording_changed.connect(
         lambda: observed_metadata.append(dict(controller.app_model.experiment_metadata))
     )
     try:
@@ -754,6 +752,18 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         x, y = preview.curves[0].getOriginalDataset()
         np.testing.assert_array_equal(x, data["t_(s)"])
         np.testing.assert_array_equal(y, data["ai0_(V)"])
+        summary = metadata_editor.toPlainText()
+        assert "2026-12-05 13:14:15" in summary
+        assert "Pin channels" not in summary
+        assert "lab_notes" not in summary
+        assert "Saved by" not in summary
+        assert "recording.csv" in summary and "recording.json" in summary
+
+        action = preview.show_all_metadata
+        assert action in controller.app_view.ui.menuView.actions()
+        assert action.text() == "Show all metadata"
+        assert action.isCheckable() and not action.isChecked()
+        action.trigger()
         preview_text = metadata_editor.toPlainText()
         assert metadata["recording_timestamp"] in preview_text
         assert "File · recording.csv" in preview_text
@@ -765,6 +775,8 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert "Saved by · student" in preview_text
         assert f'Save date · {saved["metadata"]["save_date"]}' in preview_text
         assert f'Save time · {saved["metadata"]["save_time"]}' in preview_text
+        action.trigger()
+        assert metadata_editor.toPlainText() == summary
     finally:
         controller.app_view.close()
         app.processEvents()

@@ -1,10 +1,5 @@
-from collections.abc import Iterable
-from functools import partial
-
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QTabWidget, QWidget
-
-from app.shared.deferred_tab_draw import DeferredTabDraw
+from PySide6.QtWidgets import QWidget
 
 
 class AnalysisDisplayOptions:
@@ -32,32 +27,3 @@ class AnalysisDisplayOptions:
         for action in self.actions:
             action.setCheckable(True)
             action.setChecked(True)
-
-
-def share_display_option(
-    tabs: QTabWidget, view_actions: Iterable[tuple[QWidget, QAction]]
-) -> None:
-    """Share one check state and apply it when each tab becomes active."""
-    view_actions = tuple(view_actions)
-    checked = view_actions[0][1].isChecked()
-
-    def apply_to_view(action: QAction) -> None:
-        action.setChecked(checked)
-
-    updates = [
-        DeferredTabDraw(partial(apply_to_view, action), view.parentWidget(), tabs)
-        for view, action in view_actions
-    ]
-
-    def synchronize(enabled: bool) -> None:
-        # Applying a pending update can emit toggled again with the same state.
-        nonlocal checked
-        if enabled == checked:
-            return
-
-        checked = enabled
-        for update in updates:
-            update.request()
-
-    for _, action in view_actions:
-        action.toggled.connect(synchronize)

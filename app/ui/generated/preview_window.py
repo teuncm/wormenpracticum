@@ -87,11 +87,6 @@ class Ui_PreviewWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_overview = QLabel(PreviewWindow)
-        self.title_overview.setObjectName(u"title_overview")
-
-        self.rightLayout.addWidget(self.title_overview)
-
 
         self.flowLayout.addLayout(self.rightLayout)
 
@@ -105,7 +100,7 @@ class Ui_PreviewWindow(object):
 
     def retranslateUi(self, PreviewWindow):
         PreviewWindow.setWindowTitle(QCoreApplication.translate("PreviewWindow", u"Preview", None))
-        self.title_controls.setText(QCoreApplication.translate("PreviewWindow", u"Preview", None))
+        self.title_controls.setText(QCoreApplication.translate("PreviewWindow", u"Data preview", None))
         self.pinsLabel.setText(QCoreApplication.translate("PreviewWindow", u"Pins on display", None))
         self.pinsLineEdit.setPlaceholderText(QCoreApplication.translate("PreviewWindow", u"All (e.g. 1,3,5-8)", None))
 #if QT_CONFIG(tooltip)
@@ -119,6 +114,5 @@ class Ui_PreviewWindow(object):
         self.selectionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("PreviewWindow", u"Load a recording to preview its traces.", None))
         self.title_recording_metadata.setText(QCoreApplication.translate("PreviewWindow", u"Recording metadata", None))
-        self.title_overview.setText(QCoreApplication.translate("PreviewWindow", u"Recorded traces", None))
     # retranslateUi
 

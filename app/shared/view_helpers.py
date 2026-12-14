@@ -200,6 +200,12 @@ def style_label(label: QLabel, bold=False, point_size_increase=0) -> QLabel:
     return label
 
 
+def set_optional_text(label: QLabel, text: str) -> None:
+    """Keep empty messages from reserving space in the layout."""
+    label.setText(text)
+    label.setVisible(bool(text))
+
+
 def setup_ui_custom(parent_widget) -> None:
     """Apply custom UI setup for a widget. This is called in the __init__ of each view after setupUi."""
     style_title_labels(parent_widget)

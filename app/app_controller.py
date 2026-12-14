@@ -1,29 +1,25 @@
 import dataclasses
 import getpass
 from datetime import datetime
-from functools import partial
 from pathlib import Path
-from pprint import pprint
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
 from PySide6.QtCore import QByteArray, Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter, QWidget
+from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter
 
 from app.app_model import AppModel
 from app.app_view import AppView
 from app.feature.about.about_view import AboutView
 from app.feature.acquisition.protocol_controller import ProtocolController
 from app.feature.acquisition.protocol_view import ProtocolView
-from app.feature.analysis.analysis_controller import AnalysisController
+from app.feature.analysis.analysis_controller import AnalysisController, AnalysisSession
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.display_options import share_display_option
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.debug.debug_view import DebugView
 from app.feature.filter.filter_controller import FilterController
-from app.feature.filter.filter_preview_controller import FilterPreviewController
 from app.feature.filter.filter_view import FilterView
 from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_DISCOVERY_POLL_INTERVAL_MS,
@@ -46,7 +42,6 @@ from app.shared.plot_theme import set_plot_theme
 from app.shared.recording_metadata import (
     recording_csv_filename,
     recording_duration_s,
-    recording_sample_rate,
 )
 from app.shared.settings import create_app_settings
 from app.shared.view_helpers import confirmation_box, info_box, set_font_size
@@ -59,10 +54,6 @@ class AppController:
 
         self.init_mvc()
         self.connect_data_signals()
-
-        state = self.app_model.export_state()
-        pprint(state)
-        self.app_model.import_state(state)
 
         self.restore_preferences()
         self.restore_layout()
@@ -86,6 +77,9 @@ class AppController:
         self.analyze_speed_view = AnalyzeSpeedView()
         self.analyze_tetanus_view = AnalyzeTetanusView()
         self.preview_view = PreviewView()
+        self.app_model.recording_metadata_changed.connect(
+            self.preview_view.set_recording_metadata
+        )
         self.debug_view = DebugView(self.app_model)
         self.preferences_view = PreferencesView()
 
@@ -110,75 +104,24 @@ class AppController:
         self.protocol_controller = ProtocolController(
             self.app_model, self.protocol_view, tabs=tabs
         )
-        self.filter_controller = FilterController(self.app_model, parent=self.app_view)
-        self.filter_controller.register_controls(self.filter_view.filter_controls)
-        self.filter_preview_controller = FilterPreviewController(self.app_model, self.filter_view)
-
-        analysis_views = (
-            self.analyze_io_view,
-            self.analyze_speed_view,
-            self.analyze_tetanus_view,
-        )
-        for view in analysis_views:
-            self.app_view.set_tab_view_actions(
-                view, (*view.display_options.actions, view.trace_clipping.action)
-            )
-        self.app_view.set_tab_view_actions(
-            self.preview_view,
-            (
-                self.preview_view.show_stimulus_onsets,
-                self.preview_view.trace_clipping.action,
-            ),
+        self.filter_controller = FilterController(
+            self.app_model, self.filter_view.filter_controls, parent=self.app_view
         )
 
-        for option in ("detection_bounds", "minimum", "maximum"):
-            share_display_option(
-                tabs,
-                ((view, getattr(view.display_options, option)) for view in analysis_views),
-            )
-        share_display_option(
-            tabs,
-            (
-                (self.preview_view, self.preview_view.show_stimulus_onsets),
-                *((view, view.display_options.stimulus_onsets) for view in analysis_views),
-            ),
-        )
-        share_display_option(
-            tabs,
-            ((view, view.trace_clipping.action) for view in (self.preview_view, *analysis_views)),
-        )
+        self.analysis_session = AnalysisSession(self.app_model)
 
-        self.analyze_io_controller = AnalysisController(
-            self.app_model, self.analyze_io_view, tabs=tabs
-        )
-        self.analyze_speed_controller = AnalysisController(
-            self.app_model, self.analyze_speed_view, tabs=tabs
-        )
-        self.analyze_tetanus_controller = AnalysisController(
-            self.app_model, self.analyze_tetanus_view, tabs=tabs
-        )
-        self.preview_controller = AnalysisController(
-            self.app_model, self.preview_view, tabs=tabs
-        )
-        self._selection_views = (
-            (self.analyze_io_view, self.analyze_io_controller),
-            (self.analyze_speed_view, self.analyze_speed_controller),
-            (self.preview_view, self.preview_controller),
-            (self.analyze_tetanus_view, self.analyze_tetanus_controller),
-        )
-        for view, _ in self._selection_views:
-            view.display_selection_changed.connect(
-                partial(self._sync_analysis_selection, view)
-            )
+        def connect_analysis(view, *local_actions):
+            controller = AnalysisController(self.analysis_session, view, tabs=tabs)
+            shared_actions = tuple(action for action, _ in controller.options.values())
+            self.app_view.set_tab_view_actions(view, shared_actions + local_actions)
+            return controller
 
-    def _sync_analysis_selection(
-        self, source: QWidget, dimension: str, text: str
-    ) -> None:
-        """Share validated selections while leaving hidden plots deferred."""
-        for view, controller in self._selection_views:
-            if view is not source:
-                view.set_shared_selection(dimension, text)
-                controller.request_selection_draw()
+        self.analyze_io_controller = connect_analysis(self.analyze_io_view)
+        self.analyze_speed_controller = connect_analysis(self.analyze_speed_view)
+        self.analyze_tetanus_controller = connect_analysis(self.analyze_tetanus_view)
+        self.preview_controller = connect_analysis(
+            self.preview_view, self.preview_view.show_all_metadata
+        )
 
     def restore_preferences(self):
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
@@ -439,7 +382,7 @@ class AppController:
             self._show_file_error("Save data", msg, locations)
             return
 
-        self._mark_recording_saved(payload)
+        self.app_model.mark_recording_saved(payload["metadata"])
         self._remember_recording(data_path)
         QApplication.clipboard().setText(str(data_path))
 
@@ -666,13 +609,8 @@ class AppController:
         if msg:
             self._show_file_error("Save metadata", msg, metadata_filename)
         else:
-            self._mark_recording_saved(payload)
+            self.app_model.mark_recording_saved(payload["metadata"])
         return msg
-
-    def _mark_recording_saved(self, payload: dict) -> None:
-        """Refresh save details in Preview without resetting the plot or filters."""
-        self.app_model.experiment_metadata.update(payload["metadata"])
-        self.preview_view.set_recording_metadata(self.app_model.experiment_metadata)
 
     def _recording_metadata_payload(self, csv_filename: str, metadata_filename: str) -> dict:
         """Build the shared JSON payload for paired and standalone metadata saves."""
@@ -687,11 +625,9 @@ class AppController:
         metadata = self.app_model.experiment_metadata | save_metadata
         metadata.setdefault("recording_timestamp", None)
         raw = self.app_model.raw_data_df
-        if "sample_rate_hz" not in metadata and raw is not None:
-            try:
-                metadata["sample_rate_hz"] = recording_sample_rate(raw, None)
-            except (TypeError, ValueError):
-                pass
+        rate = self.app_model.recording_rate_hz
+        if rate is not None:
+            metadata.setdefault("sample_rate_hz", rate)
         if "sample_rate_hz" in metadata and raw is not None:
             metadata["recording_duration_s"] = recording_duration_s(
                 len(raw), metadata["sample_rate_hz"]

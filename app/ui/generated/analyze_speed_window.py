@@ -101,11 +101,6 @@ class Ui_AnalyzeSpeedWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_overview = QLabel(AnalyzeSpeedWindow)
-        self.title_overview.setObjectName(u"title_overview")
-
-        self.rightLayout.addWidget(self.title_overview)
-
 
         self.flowLayout.addLayout(self.rightLayout)
 
@@ -137,6 +132,5 @@ class Ui_AnalyzeSpeedWindow(object):
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Load a recording with stimulus metadata.", None))
-        self.title_overview.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Propagation across pins", None))
     # retranslateUi
 

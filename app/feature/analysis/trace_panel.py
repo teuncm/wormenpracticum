@@ -23,6 +23,7 @@ class AnalysisTracePanel(QObject):
     """Own trace navigation and display geometry independently of measurement overlays."""
 
     scale_changed = Signal()
+    clipping_changed = Signal()
 
     def __init__(self, owner: QWidget, *, stacked: bool = True, x_label: str = "Time"):
         super().__init__(owner)
@@ -35,6 +36,7 @@ class AnalysisTracePanel(QObject):
         self.offsets: list[float] = []
         self.spacing = 0.0
         self._stacked = stacked
+        self._scaling = False
         if not stacked:
             trace = RecordingTrace(self.clipping.clip_samples)
             self.plot.addItem(trace)
@@ -78,12 +80,19 @@ class AnalysisTracePanel(QObject):
         if self._stacked:
             position_stacked_traces(self.stack.curves, self.stack.labels, self.offsets)
         self.clipping.set_pin_layout(count, self.spacing)
-        if fit_axis:
-            apply_vertical_range(self.plot, amplitude, count)
-        # A pin selection can change spacing without emitting a range change.
-        self.clipping.update_bounds()
+        # A Y-range change also updates clipping. Move markers only once, after
+        # both the baselines and the final clipping bounds have settled.
+        self._scaling = True
+        try:
+            if fit_axis:
+                apply_vertical_range(self.plot, amplitude, count)
+            self.clipping.update_bounds()
+        finally:
+            self._scaling = False
         self.scale_changed.emit()
 
     def _refresh_trace_clipping(self) -> None:
         for trace in self.stack.curves:
             trace.update_clipping()
+        if not self._scaling:
+            self.clipping_changed.emit()

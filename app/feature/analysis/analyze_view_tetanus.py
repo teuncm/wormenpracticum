@@ -6,18 +6,14 @@ from PySide6.QtWidgets import QFormLayout, QLabel, QLineEdit, QSplitter, QWidget
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
-    display_pin_numbers,
     selected_stimulus_slices,
     slice_stimulus_trace,
-)
-from app.feature.analysis.io_recording import (
-    StimulusResponse,
-    split_stimulus_responses,
 )
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
 )
+from app.feature.analysis.recording_layout import RecordingLayout, StimulusResponse
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     PinExtremum,
@@ -29,9 +25,9 @@ from app.feature.analysis.region_selection import (
 )
 from app.feature.analysis.tetanus_response_plot import TetanusResponsePlot
 from app.feature.analysis.trace_panel import AnalysisTracePanel
-from app.shared.recording_metadata import recording_pin_channels
 from app.shared.view_helpers import (
     plot_scene,
+    set_optional_text,
     setup_ui_custom,
 )
 from app.ui.generated.analyze_tetanus_window import Ui_AnalyzeTetanusWindow
@@ -93,6 +89,7 @@ class AnalyzeTetanusView(QWidget):
         self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
         self.curves = self.trace_panel.stack.curves
         self.pin_labels = self.trace_panel.stack.labels
+        self._layout: RecordingLayout | None = None
         self._data = None
         self._channels = []
         self._pin_numbers: dict[str, int] = {}
@@ -104,8 +101,8 @@ class AnalyzeTetanusView(QWidget):
         self._marker_error = ""
         self.guide_lines = {"start": [], "lower": [], "upper": []}
         self._detection_region_ms: tuple[float | None, float | None] = (None, None)
-        self.trace_panel.scale_changed.connect(self._update_voltage_status)
-        self.trace_clipping.changed.connect(self.update_peak_markers)
+        self.trace_panel.scale_changed.connect(self.update_peak_markers)
+        self.trace_panel.clipping_changed.connect(self.update_peak_markers)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
@@ -124,27 +121,27 @@ class AnalyzeTetanusView(QWidget):
         *,
         preserve_range: bool = False,
         refit_amplitude: bool = True,
+        layout: RecordingLayout | None = None,
     ) -> None:
         """Replace the current recording and use its saved boundaries for detection."""
         self._data = data
         self._metadata = metadata or {}
-        self._channels = []
-        self._pin_numbers = {}
+        layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
+        if layout is self._layout and preserve_range:
+            # Filtering leaves selectors, timestamps and stimulus guides in place.
+            self.plot_recording(preserve_range=True)
+            return
+
+        self._layout = layout
+        self._channels = layout.ordered_channels
+        self._pin_numbers = layout.pin_numbers
         self._responses = []
         self._marker_error = ""
-
-        if data is not None and not data.empty and "t_(s)" in data:
-            mapping = recording_pin_channels(self._metadata)
-            self._channels = [column for column in data if column != "t_(s)"]
-            self._pin_numbers, _ = display_pin_numbers(self._channels, mapping)
-            self._channels.sort(key=self._pin_numbers.__getitem__)
-            if self._channels:
-                try:
-                    self._responses = split_stimulus_responses(
-                        data, self._channels[0], self._metadata, config or {}
-                    )
-                except (ValueError, TypeError, KeyError) as exc:
-                    self._marker_error = f"Min/max detection unavailable: {exc}"
+        if data is not None and self._channels:
+            try:
+                self._responses = layout.windows(data["t_(s)"].to_numpy())
+            except (ValueError, TypeError, KeyError) as exc:
+                self._marker_error = f"Min/max detection unavailable: {exc}"
 
         self.trace_panel.configure_recording(
             data, metadata or {}, self._channels,
@@ -191,14 +188,15 @@ class AnalyzeTetanusView(QWidget):
             self.trace_clipping.set_plot_title(
                 "No selected traces" if self._channels else "No recording available"
             )
-            self.ui.recordingStatusLabel.setText(
-                "Choose available pins and stimuli."
-                if self._channels
-                else "Load a recording to compare responses across all pins."
+            set_optional_text(
+                self.ui.recordingStatusLabel,
+                "No matching pins or stimuli." if self._channels else "",
             )
             return
+
+        set_optional_text(self.ui.recordingStatusLabel, self._marker_error)
         times = data["t_(s)"].to_numpy()
-        size = len(self._responses[0].samples_v) if self._responses else len(times)
+        size = len(self._responses[0].times_s) if self._responses else len(times)
         slices = (
             selected_stimulus_slices(len(times), size, stimuli)
             if self._responses
@@ -214,13 +212,7 @@ class AnalyzeTetanusView(QWidget):
             samples = data[column].to_numpy()
             trace.set_samples(trace_times, slice_stimulus_trace(samples, slices))
             for template in self._displayed_responses:
-                step = template.number - 1
-                response = StimulusResponse(
-                    template.number,
-                    template.times_s,
-                    samples[step * size : (step + 1) * size],
-                    template.stimulus_voltage_v,
-                )
+                response = template.response(samples)
                 self._pin_responses.append((response, pin, rank))
 
         self._extrema = measure_pin_extrema(
@@ -240,19 +232,6 @@ class AnalyzeTetanusView(QWidget):
         self.trace_panel.fit_timeline(
             first_time, last_time, preserve_x=preserve_range or preserve_x
         )
-
-    def _update_voltage_status(self) -> None:
-        self.update_peak_markers()
-        spacing = self.trace_panel.spacing
-        reference = self.pin_labels[0].toPlainText()
-        status = (
-            f"Voltage axis refers to {reference}. "
-            f"Each next pin is shifted up by {spacing:g} V. "
-            "Min: cyan; Max: orange. Hover for measured voltage and time."
-        )
-        if self._marker_error:
-            status += f" {self._marker_error}"
-        self.ui.recordingStatusLabel.setText(status)
 
     @staticmethod
     def _peak_tooltip(x: float, y: float, data: dict) -> str:

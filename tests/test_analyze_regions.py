@@ -11,7 +11,8 @@ from app.app_controller import AppController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.io_recording import StimulusResponse, bounded_extrema
+from app.feature.analysis.io_recording import bounded_extrema
+from app.feature.analysis.recording_layout import StimulusResponse
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
 )
@@ -147,7 +148,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         qt_app.processEvents()
 
 
-def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
+def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, apply_filter):
     controller = AppController()
     window = controller.app_view
     model = controller.app_model
@@ -184,7 +185,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
         controls.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
         controls.smoothing_enabled.setChecked(True)
         controls.gaussian_sigma.setValue(0.6)
-        controller.filter_controller.apply_filters(controls)
+        apply_filter(controller.filter_controller)
         assert model.filtered_data_df is not data
         for view, expected_range, old_markers, old_plot_items in zip(
             views, ranges, markers, plot_items, strict=True
@@ -197,7 +198,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app):
         # A newly loaded recording still gets fitted even if it is filtered before drawing.
         window.set_current_tab(controller.protocol_view)
         model.update_recording(data.copy(), metadata, config)
-        controller.filter_controller.apply_filters(controls)
+        apply_filter(controller.filter_controller)
         for view, old_range in zip(views, ranges, strict=True):
             window.set_current_tab(view)
             assert not np.array_equal(view.plot_widget.viewRange(), old_range)

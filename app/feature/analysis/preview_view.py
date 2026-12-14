@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 from functools import partial
 
 import pandas as pd
@@ -8,7 +9,6 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
 from app.feature.analysis.display_selection import (
-    display_pin_numbers,
     selected_stimulus_slices,
     slice_stimulus_trace,
 )
@@ -16,15 +16,15 @@ from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
 )
+from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.recording_metadata import (
     recording_csv_filename,
     recording_duration_s,
-    recording_pin_channels,
-    stimulus_layout,
 )
 from app.shared.view_helpers import (
     plot_scene,
+    set_optional_text,
     setup_ui_custom,
     sync_vertical_guides,
 )
@@ -44,6 +44,8 @@ class PreviewView(QWidget):
         self.show_stimulus_onsets = QAction("Show stimulus onsets", self)
         self.show_stimulus_onsets.setCheckable(True)
         self.show_stimulus_onsets.setChecked(True)
+        self.show_all_metadata = QAction("Show all metadata", self)
+        self.show_all_metadata.setCheckable(True)
 
         setup_ui_custom(self)
         self.trace_panel = AnalysisTracePanel(self)
@@ -58,6 +60,7 @@ class PreviewView(QWidget):
         self.curves = self.trace_panel.stack.curves
         self.pin_labels = self.trace_panel.stack.labels
         self.onset_lines: list[pg.InfiniteLine] = []
+        self._layout: RecordingLayout | None = None
         self._data = None
         self._channels = []
         self._stimulus_size = 0
@@ -73,7 +76,7 @@ class PreviewView(QWidget):
         )
         self._pin_selection.changed.connect(partial(self._selection_changed, "pins"))
         self._stimulus_selection.changed.connect(partial(self._selection_changed, "stimuli"))
-        self.trace_panel.scale_changed.connect(self._update_voltage_status)
+        self.show_all_metadata.toggled.connect(self._render_metadata)
         self.show_stimulus_onsets.toggled.connect(self.update_stimulus_onsets)
         self.set_data(None)
 
@@ -93,32 +96,24 @@ class PreviewView(QWidget):
         *,
         preserve_range: bool = False,
         refit_amplitude: bool = True,
+        layout: RecordingLayout | None = None,
     ) -> None:
         """Replace the recording and use saved sample boundaries for display."""
         self._data = data
         metadata = metadata or {}
-        self.set_recording_metadata(metadata if data is not None else {})
-        self._channels = []
-        self._physical_pins = {}
-        self._stimulus_size = 0
-        self._stimulus_ids = range(0)
-        self._sample_interval_s = 0.0
+        layout = layout or RecordingLayout.from_recording(data, metadata, config or {})
+        if layout is self._layout and preserve_range:
+            self.plot_recording(preserve_range=True)
+            return
 
-        if data is not None and not data.empty and "t_(s)" in data:
-            mapping = recording_pin_channels(metadata)
-            self._channels = [column for column in data if column != "t_(s)"]
-            self._physical_pins, _ = display_pin_numbers(self._channels, mapping)
-            self._channels.sort(key=lambda column: self._physical_pins[column])
-            if self._channels:
-                # Legacy recordings can still be previewed as one continuous trace.
-                try:
-                    size, count, rate = stimulus_layout(metadata, len(data))
-                except ValueError:
-                    pass
-                else:
-                    self._stimulus_size = size
-                    self._stimulus_ids = range(1, count + 1)
-                    self._sample_interval_s = 1 / rate
+        self._layout = layout
+        self.set_recording_metadata(metadata if data is not None else {})
+        self._channels = layout.ordered_channels
+        self._physical_pins = layout.pin_numbers
+        self._stimulus_size = layout.size
+        self._stimulus_ids = range(1, layout.count + 1)
+        self._sample_interval_s = 1 / layout.rate if layout.rate else 0.0
+
         self.trace_panel.configure_recording(
             data, metadata, self._channels,
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
@@ -131,7 +126,7 @@ class PreviewView(QWidget):
     def set_sample_rate_si(self, enabled: bool) -> None:
         """Use the app's sample-rate display preference in the metadata summary."""
         self._sample_rate_si = enabled
-        self.set_recording_metadata(self._recording_metadata)
+        self._render_metadata()
 
     def set_recording_metadata(self, metadata: dict) -> None:
         """Display available recording details without rebuilding the plot."""
@@ -148,7 +143,11 @@ class PreviewView(QWidget):
                     sample_count, metadata["sample_rate_hz"]
                 )
 
-        labels = {
+        self._render_metadata()
+
+    def _render_metadata(self) -> None:
+        """Show the essentials by default and keep the original fields available."""
+        summary_fields = {
             "file": "File",
             "metadata_file": "Metadata file",
             "recording_timestamp": "Recorded at",
@@ -156,6 +155,8 @@ class PreviewView(QWidget):
             "sample_rate_hz": "Sample rate",
             "recording_duration_s": "Total duration",
             "stimulus_count": "Stimuli",
+        }
+        detail_fields = {
             "stimulus_size_samples": "Samples per stimulus",
             "sample_count": "Samples",
             "pin_channels": "Pin channels",
@@ -163,17 +164,27 @@ class PreviewView(QWidget):
             "save_date": "Save date",
             "save_time": "Save time",
         }
-
-        # Keep the standard fields in display order and include any extra fields.
+        metadata = self._recording_metadata
+        expanded = self.show_all_metadata.isChecked()
+        labels = summary_fields | detail_fields
+        keys = dict.fromkeys((*labels, *metadata)) if expanded else summary_fields
         lines = []
-        for key in dict.fromkeys((*labels, *self._recording_metadata)):
-            if key not in self._recording_metadata:
+        for key in keys:
+            if key not in metadata:
                 continue
-            value = self._recording_metadata[key]
+            value = metadata[key]
             if value is None:
+                if not expanded:
+                    continue
                 value = "Unknown"
             elif key == "file" and isinstance(value, str) and value:
                 value = recording_csv_filename(value)
+            elif key == "recording_timestamp" and isinstance(value, str) and not expanded:
+                try:
+                    value = datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M:%S")
+                except ValueError:
+                    # Keep non-ISO timestamps from older files readable.
+                    pass
             elif key == "sample_rate_hz" and isinstance(value, (int, float)):
                 value = (
                     pg.siFormat(value, precision=6, suffix="Hz")
@@ -191,7 +202,7 @@ class PreviewView(QWidget):
         if editor.toPlainText() != summary:
             editor.setPlainText(summary)
 
-        has_metadata = bool(lines)
+        has_metadata = bool(metadata)
         self.ui.title_recording_metadata.setVisible(has_metadata)
         editor.setVisible(has_metadata)
 
@@ -222,18 +233,18 @@ class PreviewView(QWidget):
             self.update_stimulus_onsets()
             self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No recording available")
-            self.ui.recordingStatusLabel.setText(
-                "Load a recording to preview its traces."
-            )
+            set_optional_text(self.ui.recordingStatusLabel, "")
             return
+
+        set_optional_text(
+            self.ui.recordingStatusLabel,
+            "" if displayed_channels else "No selected pins in this recording.",
+        )
         if not displayed_channels:
             self.trace_panel.stack.clear()
             self.update_stimulus_onsets()
             self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No selected pins")
-            self.ui.recordingStatusLabel.setText(
-                "No selected pins are present in this recording. Choose available pin IDs."
-            )
             return
 
         times = data["t_(s)"].to_numpy()
@@ -279,14 +290,6 @@ class PreviewView(QWidget):
             return
         self.trace_panel.fit_timeline(
             first_time, last_time, preserve_x=preserve_range or preserve_x
-        )
-
-    def _update_voltage_status(self) -> None:
-        spacing = self.trace_panel.spacing
-        reference = self.pin_labels[0].toPlainText()
-        self.ui.recordingStatusLabel.setText(
-            f"Voltage axis refers to {reference}. "
-            f"Each next pin is shifted up by {spacing:g} V."
         )
 
     def update_stimulus_onsets(self) -> None:

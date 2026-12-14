@@ -1,5 +1,6 @@
 import copy
 import dataclasses
+from math import isclose
 
 import pandas as pd
 from PySide6.QtCore import QObject, Signal
@@ -7,7 +8,6 @@ from PySide6.QtCore import QObject, Signal
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
-from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import (
@@ -16,6 +16,7 @@ from app.shared.constants import (
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
 )
+from app.shared.recording_metadata import recording_sample_rate
 
 
 class AppModel(QObject):
@@ -38,21 +39,23 @@ class AppModel(QObject):
     protocol_config_changed = Signal()
     filter_config_changed = Signal()
 
-    experiment_data_changed = Signal()
+    recording_changed = Signal()
+    recording_layout_changed = Signal()
+    filtered_data_changed = Signal()
+    recording_metadata_changed = Signal(object)
 
     def __init__(self):
         super().__init__()
 
-        self.stim_config = DEFAULT_STIMULUS_CONFIG
+        self.stim_config = copy.deepcopy(DEFAULT_STIMULUS_CONFIG)
         self._stimulus_voltage_limit_v = DEFAULT_LIMIT_V
-        self.protocol_config = DEFAULT_PROTOCOL_CONFIG
-        self.filter_config = DEFAULT_FILTER_CONFIG
+        self.protocol_config = copy.deepcopy(DEFAULT_PROTOCOL_CONFIG)
+        self.filter_config = copy.deepcopy(DEFAULT_FILTER_CONFIG)
 
         self.experiment_config = {}
         self.experiment_metadata = {}
         self.raw_data_df = None
-        # A filter refresh keeps the recording revision so analysis tabs can retain their view.
-        self.recording_revision = 0
+        self.recording_rate_hz: float | None = None
 
         self.stim_generator = StimulusGenerator(self.stim_config)
         self.filtered_data_df = None
@@ -67,8 +70,7 @@ class AppModel(QObject):
         }
 
     def import_state(self, state: dict):
-        """Restore settings from a saved state and notify the affected views."""
-        # A protocol file can contain both sections. Decode both before applying either.
+        """Decode the entire import before publishing any part of it to Qt."""
         protocol = (
             ProtocolConfig(**state["protocol_config"])
             if "protocol_config" in state
@@ -77,62 +79,94 @@ class AppModel(QObject):
         filters = (
             FilterConfig(**state["filter_config"]) if "filter_config" in state else None
         )
-
+        generator = None
         if "stim_config" in state:
-            pulse_objects = [
-                Pulse(**pulse_dict) for pulse_dict in state["stim_config"]["pulses"]
-            ]
+            design = StimulusConfig.from_dict(
+                state["stim_config"] | {"limit_v": self._stimulus_voltage_limit_v}
+            )
+            if design != self.stim_config:
+                generator = StimulusGenerator(design)
 
-            state["stim_config"] |= {"pulses": pulse_objects}
+        layout_changed = "experiment_config" in state or "experiment_metadata" in state
+        if layout_changed:
+            self._set_recording_layout(
+                state.get("experiment_metadata", self.experiment_metadata),
+                state.get("experiment_config", self.experiment_config),
+            )
 
-            self.update_stim_config(StimulusConfig(**state["stim_config"]))
-
+        if generator is not None:
+            self.stim_config = generator.config
+            self.stim_generator = generator
         if protocol is not None:
             self.protocol_config = protocol
-            self.protocol_config_changed.emit()
-
         if filters is not None:
             self.filter_config = filters
-            self.filter_config_changed.emit()
 
-        if "experiment_config" in state:
-            self.experiment_config = state["experiment_config"]
-        if "experiment_metadata" in state:
-            self.experiment_metadata = state["experiment_metadata"]
-        if "experiment_config" in state or "experiment_metadata" in state:
-            self.recording_revision += 1
+        # A reset also restores any uncommitted editor values in the imported sections.
+        if generator is not None:
+            self.stim_config_changed.emit()
+        if protocol is not None:
+            self.protocol_config_changed.emit()
+        if filters is not None:
+            self.filter_config_changed.emit()
+        if layout_changed:
+            self.recording_layout_changed.emit()
 
     def clear_experiment_data(self):
-        """Clear the loaded recording and its metadata, then refresh analysis views."""
-        self.raw_data_df = None
-        self.filtered_data_df = None
-        self.applied_filter_config = None
-        self.experiment_config = {}
-        self.experiment_metadata = {}
-        self.recording_revision += 1
-        self.experiment_data_changed.emit()
+        """Clear samples and recorded settings as one change."""
+        self.update_recording(None, {}, {})
 
     def update_raw_data(self, df: pd.DataFrame):
-        """Update raw data with a new dataframe."""
-        # An identity check avoids comparing every sample of a large recording.
-        if self.raw_data_df is df:
-            return
+        """Replace the recording with samples that have no accompanying metadata."""
+        if self.raw_data_df is not df:
+            self.update_recording(df, {}, {})
 
+    def update_recording(self, df: pd.DataFrame | None, metadata: dict, config: dict):
+        """Replace a recording and its settings together before notifying views."""
         self.raw_data_df = df
         self.filtered_data_df = df
         self.applied_filter_config = None
-        self.recording_revision += 1
-        self.experiment_data_changed.emit()
+        self._set_recording_layout(metadata, config)
+        self.recording_changed.emit()
 
-    def update_recording(self, df: pd.DataFrame, metadata: dict, config: dict):
-        """Replace a recording and its settings together before notifying views."""
+    def _set_recording_layout(self, metadata: dict, config: dict) -> None:
+        """Invalidate clock-dependent samples when attaching a different clock."""
+        rate = None
+        if self.raw_data_df is not None:
+            try:
+                rate = recording_sample_rate(
+                    self.raw_data_df, metadata.get("sample_rate_hz")
+                )
+            except (TypeError, ValueError):
+                # Median correction and continuous preview also work without a clock.
+                pass
+
+        applied = self.applied_filter_config
+        previous = self.recording_rate_hz
+        same_rate = previous == rate or (
+            previous is not None and rate is not None and isclose(previous, rate)
+        )
+        if (
+            not same_rate
+            and applied
+            and (applied.smoothing_method is not None or applied.suppress_50hz)
+        ):
+            self.filtered_data_df = self.raw_data_df
+            self.applied_filter_config = None
+
+        self.recording_rate_hz = rate
         self.experiment_metadata = copy.deepcopy(metadata)
         self.experiment_config = copy.deepcopy(config)
-        self.raw_data_df = df
-        self.filtered_data_df = df
-        self.applied_filter_config = None
-        self.recording_revision += 1
-        self.experiment_data_changed.emit()
+
+    def update_recording_metadata(self, metadata: dict, config: dict):
+        """Attach metadata and notify consumers of the new layout once."""
+        self._set_recording_layout(metadata, config)
+        self.recording_layout_changed.emit()
+
+    def mark_recording_saved(self, metadata: dict) -> None:
+        """Publish save details without resetting analysis, filtering or zoom."""
+        self.experiment_metadata = copy.deepcopy(metadata)
+        self.recording_metadata_changed.emit(self.experiment_metadata)
 
     def update_filtered_data(
         self,
@@ -157,14 +191,7 @@ class AppModel(QObject):
         self.applied_filter_config = applied_config
         if commit_settings and applied_config is not None:
             self.update_filter_config(applied_config)
-        self.experiment_data_changed.emit()
-
-    def update_recording_metadata(self, metadata: dict, config: dict):
-        """Refresh recorded settings and analysis without replacing any samples."""
-        self.experiment_metadata = copy.deepcopy(metadata)
-        self.experiment_config = copy.deepcopy(config)
-        self.recording_revision += 1
-        self.experiment_data_changed.emit()
+        self.filtered_data_changed.emit()
 
     def set_stimulus_voltage_limit(self, limit_v: float) -> None:
         """Apply the user limit to the current design and subsequent stimulus edits."""

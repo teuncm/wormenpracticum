@@ -92,11 +92,6 @@ class Ui_AnalyzeIOWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_overview = QLabel(AnalyzeIOWindow)
-        self.title_overview.setObjectName(u"title_overview")
-
-        self.rightLayout.addWidget(self.title_overview)
-
 
         self.flowLayout.addLayout(self.rightLayout)
 
@@ -126,6 +121,5 @@ class Ui_AnalyzeIOWindow(object):
         self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeIOWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
-        self.title_overview.setText(QCoreApplication.translate("AnalyzeIOWindow", u"Recorded stimuli", None))
     # retranslateUi
 

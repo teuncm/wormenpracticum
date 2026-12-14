@@ -19,7 +19,7 @@
      <item>
       <widget class="QLabel" name="title_stimulus">
        <property name="text">
-        <string>Stimulus parameters</string>
+        <string>Stimulus designer</string>
        </property>
       </widget>
      </item>
@@ -132,18 +132,7 @@
     </layout>
    </item>
    <item>
-    <layout class="QVBoxLayout" name="rightLayout">
-     <item>
-      <widget class="QLabel" name="title_overview">
-       <property name="text">
-        <string>Stimulus waveform</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <layout class="QVBoxLayout" name="waveformLayout"/>
-     </item>
-    </layout>
+    <layout class="QVBoxLayout" name="rightLayout"/>
    </item>
   </layout>
  </widget>

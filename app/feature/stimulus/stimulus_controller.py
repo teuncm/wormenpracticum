@@ -6,7 +6,6 @@ from app.feature.stimulus.pulse_tab_view import PulseTabView
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.constants import (
-    DOUBLE_SPIN_PARSE_ROUND_DECIMALS,
     TARGET_N_SAMPLES_PULSE_PLOT,
 )
 from app.shared.view_helpers import Blocker
@@ -24,9 +23,10 @@ class StimulusController:
 
     def connect_data_signals(self):
         """Data signals are owned by feature controllers."""
-        self.stimulus_view.stimulusChanged.connect(self._on_view_stim_config_changed)
+        self.stimulus_view.stimulus_edited.connect(self._on_view_stim_config_changed)
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
-        self.stimulus_view.stepChanged.connect(self.update_plot)
+        self.stimulus_view.stimulus_selection_changed.connect(self.update_plot)
+        self.stimulus_view.pulse_selection_changed.connect(self.update_plot)
         self.stimulus_view.plotWidget.colors_changed.connect(self.update_plot)
         self.stimulus_view.previewPulseClicked.connect(
             self.stimulus_view.ui.segmentTabWidget.setCurrentIndex
@@ -51,13 +51,11 @@ class StimulusController:
         if not isinstance(tab, PulseTabView):
             return
         step = self.stimulus_view.stimulus_cards.current_step
-        spins = tab.spinboxes
-        pulse_time = spins["start_s"].value() + step * spins["step_start_s"].value()
+        pulse = tab.to_pulse()
+        pulse_time = pulse.start_s + step * pulse.step_start_s
         handle = self.stimulus_view.start_handle
         if duration_handle:
-            pulse_time += max(
-                0.0, spins["dur_s"].value() + step * spins["step_dur_s"].value()
-            )
+            pulse_time += max(0.0, pulse.dur_s + step * pulse.step_dur_s)
             handle = self.stimulus_view.end_handle
         self._timing_drag_offset_s = pulse_time - handle.pos().x()
 
@@ -85,19 +83,18 @@ class StimulusController:
         if not isinstance(tab, PulseTabView):
             return
         step = self.stimulus_view.stimulus_cards.current_step
-        spins = tab.spinboxes
+        pulse = tab.to_pulse()
         limit = self.app_model.stim_generator.config.limit_v
         height = max(-limit, min(position.y(), limit))
-        if not tab.monophasic_checkbox.isChecked():
+        if not pulse.is_monophasic:
             # A biphasic pulse has a positive top even if its first phase is negative.
-            first_phase = spins["amp_v"].value() + step * spins["step_amp_v"].value()
+            first_phase = pulse.amp_v + step * pulse.step_amp_v
             height = max(0.0, height) * (-1 if first_phase < 0 else 1)
-        self._set_pulse_fields(
-            tab,
+        tab.update_fields(
             start_s=position.x()
             + self._timing_drag_offset_s
-            - step * spins["step_start_s"].value(),
-            amp_v=height - step * spins["step_amp_v"].value(),
+            - step * pulse.step_start_s,
+            amp_v=height - step * pulse.step_amp_v,
         )
 
     def _drag_pulse_end(self, position: QPointF) -> None:
@@ -105,42 +102,25 @@ class StimulusController:
         if not isinstance(tab, PulseTabView):
             return
         step = self.stimulus_view.stimulus_cards.current_step
-        spins = tab.spinboxes
+        pulse = tab.to_pulse()
         # Convert the dragged endpoint at this step back to the base duration.
-        start_s = spins["start_s"].value() + step * spins["step_start_s"].value()
-        self._set_pulse_fields(
-            tab,
+        start_s = pulse.start_s + step * pulse.step_start_s
+        tab.update_fields(
             dur_s=position.x()
             + self._timing_drag_offset_s
             - start_s
-            - step * spins["step_dur_s"].value(),
+            - step * pulse.step_dur_s,
         )
 
-    def _set_pulse_fields(self, tab: PulseTabView, **values: float) -> None:
-        """Let the spin boxes clamp and round a drag, then publish one update."""
-        with Blocker(tab):
-            for field, value in values.items():
-                tab.spinboxes[field].setValue(value)
-        tab.segmentChanged.emit()
-
     def _on_view_stim_config_changed(self):
-        """Update stimulus model data from the stimulus view and refresh the plot."""
-        segments = []
+        """Publish the complete design after a parameter or pulse list edit."""
+        tabs = self.stimulus_view.ui.segmentTabWidget
+        pulses = []
+        for index in range(tabs.count()):
+            editor = tabs.widget(index)
+            if isinstance(editor, PulseTabView):
+                pulses.append(editor.to_pulse())
 
-        tab_widget = self.stimulus_view.ui.segmentTabWidget
-
-        for i in range(tab_widget.count()):
-            widget = tab_widget.widget(i)
-            if isinstance(widget, PulseTabView):
-                segments.append(
-                    {
-                        name: round(spin.value(), DOUBLE_SPIN_PARSE_ROUND_DECIMALS)
-                        for name, spin in widget.spinboxes.items()
-                    }
-                    | {"is_monophasic": widget.monophasic_checkbox.isChecked()},
-                )
-
-        pulses = [Pulse(**segment) for segment in segments]
         stim_config = StimulusConfig(
             pulses=pulses,
             n_steps=self.stimulus_view.ui.nSpinBox.value(),
@@ -172,13 +152,7 @@ class StimulusController:
                 if not isinstance(widget, PulseTabView):
                     continue
 
-                widget.spinboxes["amp_v"].setValue(pulse.amp_v)
-                widget.spinboxes["start_s"].setValue(pulse.start_s)
-                widget.spinboxes["dur_s"].setValue(pulse.dur_s)
-                widget.spinboxes["step_amp_v"].setValue(pulse.step_amp_v)
-                widget.spinboxes["step_start_s"].setValue(pulse.step_start_s)
-                widget.spinboxes["step_dur_s"].setValue(pulse.step_dur_s)
-                widget.monophasic_checkbox.setChecked(pulse.is_monophasic)
+                widget.set_pulse(pulse)
 
             if tab_widget.count() > 0:
                 restore_index = min(max(prev_index, 0), tab_widget.count() - 1)
@@ -197,7 +171,9 @@ class StimulusController:
         train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
 
         cur_step = self.stimulus_view.stimulus_cards.current_step
-        self.stimulus_view.plotWidget.setTitle(f"Stimulus {cur_step + 1}/{config.n_steps}")
+        self.stimulus_view.plotWidget.setTitle(
+            f"Stimulus {cur_step + 1}/{config.n_steps}"
+        )
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
         color = self.stimulus_view.plotWidget.getAxis("left").textPen().color()
         self.stimulus_view.update_train_plot((t, y), color=color, width=1)

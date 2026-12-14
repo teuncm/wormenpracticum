@@ -306,4 +306,5 @@ def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recor
 
     assert [label.toPlainText() for label in view.pin_labels] == ["Pin 3", "Pin 4"]
     assert view.curves[0].getOriginalDataset()[1].tolist() == data["ai2_(V)"].tolist()
-    assert "Voltage axis refers to Pin 3" in view.ui.recordingStatusLabel.text()
+    assert view.ui.recordingStatusLabel.isHidden()
+    assert view.curves[0].pos().y() == pytest.approx(0)

@@ -4,7 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from app.feature.analysis.io_recording import bounded_extrema, split_stimulus_responses
+from app.feature.analysis.io_recording import bounded_extrema
+from app.feature.analysis.recording_layout import split_stimulus_responses
 from app.feature.stimulus.signal import quantize_time_point
 from app.shared import data_io
 from tools.io_stimulus import gen_io_recording, write_io_recording

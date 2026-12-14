@@ -19,7 +19,7 @@
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">
-        <string>Preview</string>
+        <string>Data preview</string>
        </property>
       </widget>
      </item>
@@ -84,15 +84,7 @@
     </layout>
    </item>
    <item>
-    <layout class="QVBoxLayout" name="rightLayout">
-     <item>
-      <widget class="QLabel" name="title_overview">
-       <property name="text">
-        <string>Recorded traces</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
+    <layout class="QVBoxLayout" name="rightLayout"/>
    </item>
   </layout>
  </widget>

@@ -8,7 +8,11 @@ from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QVBoxLayout, 
 
 from app.feature.analysis.io_recording import StimulusPeaks
 from app.shared.plot_navigation import HorizontalViewBox
-from app.shared.view_helpers import active_plot_item, create_plot_widget
+from app.shared.view_helpers import (
+    active_plot_item,
+    create_plot_widget,
+    set_optional_text,
+)
 
 
 class IOResponsePlot(QWidget):
@@ -95,10 +99,10 @@ class IOResponsePlot(QWidget):
                         {"pos": (voltage, peak), "data": measurement.response.number}
                     )
 
-        if not measured:
+        if not measurements or not has_bounds:
+            self._empty_message = ""
+        elif not measured:
             self._empty_message = "Recorded stimulation voltages are required."
-        elif not has_bounds:
-            self._empty_message = "Set the detection start and end to plot responses."
         else:
             self._empty_message = "No finite responses in the detection window."
 
@@ -118,24 +122,20 @@ class IOResponsePlot(QWidget):
         voltages, peaks = self.response_points.getData()
         criterion = self.minimum_peak.value()
         if not voltages.size:
-            self.status.setText(self._empty_message)
+            message = self._empty_message
         elif criterion == 0:
-            self.status.setText(
-                "Set a minimum response peak to estimate the threshold."
-            )
+            message = ""
         else:
             qualifying = voltages[peaks >= criterion]
             if qualifying.size:
                 threshold = float(qualifying.min())
                 self.threshold_line.setValue(threshold)
                 self.threshold_line.show()
-                self.status.setText(
-                    f"Estimated threshold: {threshold:.6g} V (lowest tested)"
-                )
+                message = f"Estimated threshold: {threshold:.6g} V (lowest tested)"
             else:
-                self.status.setText(
-                    "No tested voltage meets the minimum response peak."
-                )
+                message = "No tested voltage meets the minimum response peak."
+
+        set_optional_text(self.status, message)
 
     @staticmethod
     def _response_tip(x: float, y: float, data: int) -> str:

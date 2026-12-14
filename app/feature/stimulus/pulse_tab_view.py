@@ -2,13 +2,15 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QGridLayout, QLabel, QWidget
 
 from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
+from app.feature.stimulus.pulse import Pulse
 from app.shared.constants import (
     DEFAULT_PULSE_DUR_S,
     DOUBLE_SPIN_MAX_S,
+    DOUBLE_SPIN_PARSE_ROUND_DECIMALS,
     DOUBLE_SPIN_STEP_S,
     DOUBLE_SPIN_STEP_V,
 )
-from app.shared.view_helpers import double_spin_helper, style_label
+from app.shared.view_helpers import Blocker, double_spin_helper, style_label
 
 
 class PulseTabView(QWidget):
@@ -79,3 +81,25 @@ class PulseTabView(QWidget):
         self.monophasic_checkbox.stateChanged.connect(self.segmentChanged)
 
         layout.addWidget(self.monophasic_checkbox, 4, 0, 1, 3)
+
+    def to_pulse(self) -> Pulse:
+        """Read a pulse at the same precision used for editable parameters."""
+        values = {
+            field: round(spin.value(), DOUBLE_SPIN_PARSE_ROUND_DECIMALS)
+            for field, spin in self.spinboxes.items()
+        }
+        return Pulse(**values, is_monophasic=self.monophasic_checkbox.isChecked())
+
+    def set_pulse(self, pulse: Pulse) -> None:
+        """Restore the editor without publishing the model's values as new edits."""
+        with Blocker(self):
+            for field, spin in self.spinboxes.items():
+                spin.setValue(getattr(pulse, field))
+            self.monophasic_checkbox.setChecked(pulse.is_monophasic)
+
+    def update_fields(self, **values: float) -> None:
+        """Let the spinboxes clamp and round a drag before publishing one edit."""
+        with Blocker(self):
+            for field, value in values.items():
+                self.spinboxes[field].setValue(value)
+        self.segmentChanged.emit()

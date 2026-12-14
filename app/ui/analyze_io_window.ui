@@ -91,15 +91,7 @@
     </layout>
    </item>
    <item>
-    <layout class="QVBoxLayout" name="rightLayout">
-     <item>
-      <widget class="QLabel" name="title_overview">
-       <property name="text">
-        <string>Recorded stimuli</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
+    <layout class="QVBoxLayout" name="rightLayout"/>
    </item>
   </layout>
  </widget>

@@ -83,11 +83,6 @@ class Ui_AnalyzeTetanusWindow(object):
 
         self.rightLayout = QVBoxLayout()
         self.rightLayout.setObjectName(u"rightLayout")
-        self.title_overview = QLabel(AnalyzeTetanusWindow)
-        self.title_overview.setObjectName(u"title_overview")
-
-        self.rightLayout.addWidget(self.title_overview)
-
 
         self.flowLayout.addLayout(self.rightLayout)
 
@@ -114,6 +109,5 @@ class Ui_AnalyzeTetanusWindow(object):
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Load a recording to compare responses across all pins.", None))
-        self.title_overview.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Pulse responses across pins", None))
     # retranslateUi
 

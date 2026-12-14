@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication
 from app.app_model import AppModel
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
-from app.feature.analysis.io_recording import StimulusResponse
+from app.feature.analysis.recording_layout import StimulusResponse
 from app.feature.analysis.speed_recording import ordered_positive_peak
 from tools.worm_recording_gen import gen_dummy_recording
 
@@ -44,7 +44,7 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
         np.testing.assert_array_equal(y, segment[f"ai{pin}_(V)"])
         assert curve.pos().y() == pytest.approx(pin * pin_spacing)
         assert view.pin_labels[pin].toPlainText() == f"Pin {pin + 1}"
-    assert "Voltage axis refers to Pin 1" in view.ui.recordingStatusLabel.text()
+    assert view.ui.recordingStatusLabel.isHidden()
     assert np.array_equal(data.to_numpy(), original.to_numpy())
 
     filtered = data.copy()

@@ -12,7 +12,10 @@ from app.app_model import AppModel
 from app.feature.analysis import analyze_view_io as io_module
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
-from app.feature.analysis.io_recording import StimulusResponse, split_stimulus_responses
+from app.feature.analysis.recording_layout import (
+    StimulusResponse,
+    split_stimulus_responses,
+)
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -127,7 +130,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     np.testing.assert_array_equal(view.curve.getData()[0], data["t_(s)"])
     np.testing.assert_array_equal(view.curve.getData()[1], data["ai0_(V)"])
     assert len(view.peak_markers.points()) == 3
-    assert "Synthetic signals" in view.recording_status.text()
+    assert view.recording_status.isHidden()
 
     view.pin_selector.setCurrentIndex(8)
     assert view.ui.channelLabel.text() == "Pin 9: ai8_(V)"
@@ -228,7 +231,7 @@ def test_stimulation_voltages_use_recorded_clipped_samples():
 
 def test_io_reuses_recorded_layout_and_shares_extrema(io_analysis, monkeypatch):
     model, view, _ = io_analysis
-    layout_type = io_module.RecordedStimulusLayout
+    layout_type = io_module.RecordingLayout
     build_layout = MagicMock(wraps=layout_type.from_recording)
     measure = MagicMock(wraps=io_module.bounded_extrema)
     monkeypatch.setattr(layout_type, "from_recording", build_layout)
@@ -334,7 +337,7 @@ def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
     model.update_recording(data, metadata, config)
     graph = view.response_plot
     assert not graph.minimum_peak.isEnabled()
-    assert "detection start and end" in graph.status.text()
+    assert graph.status.isHidden()
 
     view.ui.detectionStartLineEdit.setText("1")
     view.ui.detectionEndLineEdit.setText("2")

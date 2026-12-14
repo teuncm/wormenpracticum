@@ -3,7 +3,7 @@
 import numpy as np
 from scipy.signal import find_peaks
 
-from app.feature.analysis.io_recording import StimulusResponse, stimulus_window_mask
+from app.feature.analysis.recording_layout import StimulusResponse, stimulus_window_mask
 
 
 def ordered_positive_peak(

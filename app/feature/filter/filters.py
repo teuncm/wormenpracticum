@@ -21,40 +21,20 @@ def filter_recording(
     if not isfinite(sigma_ms) or sigma_ms < 0:
         raise ValueError("Gaussian standard deviation must be finite and nonnegative.")
 
-    method = config.smoothing_method
     smoothing = None
-    stages = []
-    if method is not None or config.suppress_50hz:
+    coefficients = None
+    if config.smoothing_method is not None or config.suppress_50hz:
         sample_rate_hz = recording_sample_rate(raw, sample_rate_hz)
-        nyquist = sample_rate_hz / 2
-
+        coefficients = _filter_sections(config, sample_rate_hz)
         if sigma_ms:
             smoothing = gaussian_filter(sample_rate_hz, sigma_ms / 1000)
-
-        if (
-            method == SmoothingMethod.BUTTERWORTH
-            and config.low_pass_cutoff_hz >= nyquist
-        ):
-            raise ValueError(
-                f"Set the low-pass cutoff below {nyquist:g} Hz or turn it off."
-            )
-
-        if config.suppress_50hz:
-            if 50 >= nyquist:
-                raise ValueError("Turn off 50 Hz suppression for this sample rate.")
-            stages.append(tf2sos(*iirnotch(50, Q=30, fs=sample_rate_hz)))
-
-        if method == SmoothingMethod.BUTTERWORTH:
-            stages.append(_lowpass_sos(sample_rate_hz, config.low_pass_cutoff_hz))
 
     # Pandas copy-on-write keeps the result independent without copying the
     # raw samples and timestamps before replacing the filtered columns.
     filtered = raw.copy(deep=False)
-    if not stages and smoothing is None and not config.remove_dc_offset:
+    if coefficients is None and smoothing is None and not config.remove_dc_offset:
         return filtered
 
-    # Apply the notch and Butterworth sections together in one forward–backward pass.
-    coefficients = np.vstack(stages) if stages else None
     has_smoothing = coefficients is not None or smoothing is not None
 
     def filter_segment(samples: np.ndarray) -> np.ndarray:
@@ -101,6 +81,25 @@ def filter_recording(
         filtered[column] = pd.Series(results[column], index=raw.index, copy=False)
 
     return filtered
+
+
+def _filter_sections(config: FilterConfig, rate: float) -> np.ndarray | None:
+    """Combine the notch and Butterworth stages for one forward-backward pass."""
+    nyquist = rate / 2
+    stages = []
+    if config.suppress_50hz:
+        if 50 >= nyquist:
+            raise ValueError("Turn off 50 Hz suppression for this sample rate.")
+        stages.append(tf2sos(*iirnotch(50, Q=30, fs=rate)))
+
+    if config.smoothing_method == SmoothingMethod.BUTTERWORTH:
+        if config.low_pass_cutoff_hz >= nyquist:
+            raise ValueError(
+                f"Set the low-pass cutoff below {nyquist:g} Hz or turn it off."
+            )
+        stages.append(_lowpass_sos(rate, config.low_pass_cutoff_hz))
+
+    return np.vstack(stages) if stages else None
 
 
 def gaussian_filter(sample_rate: float, sigma_seconds: float):

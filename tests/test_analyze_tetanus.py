@@ -30,6 +30,7 @@ def test_tetanus_shows_all_samples_and_pins_without_selectors(tetanus_analysis):
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
     voltage_range = view.plot_widget.viewRange()[1]
     pin_spacing = (voltage_range[1] - voltage_range[0]) / 16
+    assert view.ui.recordingStatusLabel.isHidden()
     assert not view.findChildren(QComboBox)
     assert len(view.curves) == len(view.pin_labels) == 16
     for pin, curve in enumerate(view.curves):
