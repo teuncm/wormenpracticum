@@ -1,8 +1,11 @@
+from pathlib import Path
+
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QAction, QCursor, QPalette
 from PySide6.QtWidgets import (
     QFrame,
     QMainWindow,
+    QMenu,
     QStyle,
     QStyleOptionTab,
     QStylePainter,
@@ -162,6 +165,9 @@ class AppView(QMainWindow):
     debug_requested = Signal()
     about_requested = Signal()
     preferences_requested = Signal()
+    recent_recording_requested = Signal(str)
+    recent_recordings_clear_requested = Signal()
+    closing = Signal()
 
     def __init__(self):
         super().__init__()
@@ -207,6 +213,35 @@ class AppView(QMainWindow):
         self.ui.actionAbout.triggered.connect(self.about_requested.emit)
         self.ui.actionPreferences.triggered.connect(self.preferences_requested.emit)
         self.ui.actionExit.triggered.connect(self.close)
+
+        self.recent_menu = QMenu("Recent recordings", self.ui.menuFile)
+        self.ui.menuFile.insertMenu(self.ui.actionSave_data, self.recent_menu)
+        self.set_recent_recordings([])
+
+    def closeEvent(self, event):
+        self.closing.emit()
+        super().closeEvent(event)
+
+    def set_recent_recordings(self, paths: list[str]) -> None:
+        """List recently used recordings, most recent first."""
+        menu = self.recent_menu
+        menu.clear()
+        for number, path in enumerate(paths, start=1):
+            # Escape ampersands so Qt does not read them as mnemonics.
+            name = Path(path).name.replace("&", "&&")
+            action = menu.addAction(f"&{number} {name}" if number < 10 else name)
+            action.setToolTip(path)
+            action.setStatusTip(path)
+            action.triggered.connect(
+                lambda _checked=False, path=path: self.recent_recording_requested.emit(path)
+            )
+        if paths:
+            menu.addSeparator()
+            menu.addAction("Clear recent recordings").triggered.connect(
+                self.recent_recordings_clear_requested.emit
+            )
+        menu.setToolTipsVisible(True)
+        menu.setEnabled(bool(paths))
 
     def clear_tabs(self):
         self._tab_view_actions.clear()

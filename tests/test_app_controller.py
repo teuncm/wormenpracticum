@@ -977,7 +977,7 @@ def test_clear_data_preserves_settings(reset_messages):
         assert model.experiment_config == {}
         assert model.export_state() == state
         assert controller.analyze_io_view.curve.getData() == (None, None)
-        assert reset_messages == [("Clear complete", "Data has been cleared.")]
+        assert reset_messages == []
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -1220,10 +1220,7 @@ def test_reset_config_actions_restore_default_configs(reset_messages):
     controller.app_view.ui.actionReset_protocol.trigger()
     app.processEvents()
 
-    assert reset_messages == [
-        ("Reset complete", "Stimulus has been reset."),
-        ("Reset complete", "Protocol has been reset."),
-    ]
+    assert reset_messages == []
     assert controller.app_model.stim_config == DEFAULT_STIMULUS_CONFIG
     assert controller.app_model.stim_config is not DEFAULT_STIMULUS_CONFIG
     assert controller.app_model.protocol_config == DEFAULT_PROTOCOL_CONFIG

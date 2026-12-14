@@ -114,7 +114,8 @@ class AppModel(QObject):
 
     def update_raw_data(self, df: pd.DataFrame):
         """Update raw data with a new dataframe."""
-        if self.raw_data_df is not None and self.raw_data_df.equals(df):
+        # An identity check avoids comparing every sample of a large recording.
+        if self.raw_data_df is df:
             return
 
         self.raw_data_df = df

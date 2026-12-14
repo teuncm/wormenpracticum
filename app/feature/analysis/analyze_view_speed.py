@@ -141,6 +141,7 @@ class AnalyzeSpeedView(QWidget):
         timing_layout.addWidget(self.pin_distance)
 
         plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setObjectName("speedPlotSplitter")
         plots.setChildrenCollapsible(False)
         plots.addWidget(self.trace_panel.frame)
         plots.addWidget(timing_section)

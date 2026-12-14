@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import partial
 
 import pandas as pd
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel
@@ -34,6 +34,9 @@ class _FilterRequest:
 
 class FilterController(QObject):
     """Apply shared recording settings without depending on a preview widget."""
+
+    # Emitted from the worker thread; Qt queues delivery to the GUI thread.
+    _job_finished = Signal()
 
     def __init__(
         self,
@@ -72,9 +75,7 @@ class FilterController(QObject):
         self._live_update.setSingleShot(True)
         self._live_update.setInterval(30)
         self._live_update.timeout.connect(self._apply_pending_filters)
-        self._result_timer = QTimer(self)
-        self._result_timer.setInterval(15)
-        self._result_timer.timeout.connect(self._poll_result)
+        self._job_finished.connect(self._poll_result)
         if tabs is not None:
             tabs.currentChanged.connect(self._apply_pending_filters)
 
@@ -185,7 +186,14 @@ class FilterController(QObject):
             filter_recording, request.raw, request.config, request.sample_rate
         )
         self._running = request, future
-        self._result_timer.start()
+        future.add_done_callback(self._notify_job_finished)
+
+    def _notify_job_finished(self, _future: Future) -> None:
+        try:
+            self._job_finished.emit()
+        except RuntimeError:
+            # The controller was destroyed while the worker was still filtering.
+            pass
 
     def _poll_result(self) -> None:
         if self._running is None:
@@ -195,7 +203,6 @@ class FilterController(QObject):
             return
 
         self._running = None
-        self._result_timer.stop()
         # A preset change or new recording invalidates the old result. A new
         # slider position can wait while this result updates the live preview.
         if request.generation == self._generation:

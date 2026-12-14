@@ -96,6 +96,7 @@ class AnalyzeIOView(QWidget):
         self.response_plot = IOResponsePlot()
 
         plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setObjectName("ioPlotSplitter")
         plots.setChildrenCollapsible(False)
         plots.addWidget(self.trace_panel.frame)
         plots.addWidget(self.response_plot)

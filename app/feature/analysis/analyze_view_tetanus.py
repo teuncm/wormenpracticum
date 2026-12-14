@@ -83,6 +83,7 @@ class AnalyzeTetanusView(QWidget):
         self.response_plot = TetanusResponsePlot()
 
         plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setObjectName("tetanusPlotSplitter")
         plots.setChildrenCollapsible(False)
         plots.addWidget(self.trace_panel.frame)
         plots.addWidget(self.response_plot)

@@ -6,6 +6,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pandas as pd
 import pytest
+import shiboken6
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton
@@ -540,3 +541,97 @@ def test_manual_gaussian_apply_keeps_edits_made_after_clicking_apply():
         controls.deleteLater()
         peer.deleteLater()
         app.processEvents()
+
+
+def _wait_until(condition, timeout_ms=5000):
+    """Run the Qt event loop until the condition holds or the timeout expires."""
+    app = QApplication.instance()
+    for _ in range(timeout_ms // 10):
+        app.processEvents()
+        if condition():
+            return
+        QTest.qWait(10)
+    raise AssertionError("Timed out waiting for the condition.")
+
+
+def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatch):
+    """Worker completion is delivered by a queued signal; queued edits run afterwards."""
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+    started, release = Event(), Event()
+    calls = []
+
+    def slow_first_call(raw, config, sample_rate):
+        calls.append(config)
+        if len(calls) == 1:
+            started.set()
+            assert release.wait(5)
+        return filter_recording(raw, config, sample_rate)
+
+    monkeypatch.setattr(filter_module, "filter_recording", slow_first_call)
+    raw = pd.DataFrame({"t_(s)": np.arange(200) / 1000, "pin1": np.full(200, 3.0)})
+    try:
+        model.update_filter_config(FilterConfig(0, False, False))
+        model.update_recording(raw, {}, {})
+        controls.auto_apply.setChecked(True)
+
+        controls.remove_dc.setChecked(True)
+        # Auto apply starts after a short debounce timer on the event loop.
+        _wait_until(started.is_set)
+        # Further edits while the worker is busy must wait, then the newest one runs.
+        controls.suppress_50hz.setChecked(True)
+        controls.suppress_50hz.setChecked(False)
+        app.processEvents()
+        release.set()
+
+        final = FilterConfig(0, False, True)
+        _wait_until(lambda: controller._running is None and len(calls) >= 2)
+        _wait_until(lambda: model.applied_filter_config == final)
+        assert calls[-1] == final
+        assert model.filter_config == final
+        np.testing.assert_array_equal(model.filtered_data_df["pin1"].to_numpy(), 0)
+    finally:
+        release.set()
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_destroying_the_controller_during_filtering_is_harmless(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, parent=controls)
+    controller.register_controls(controls)
+    started, release = Event(), Event()
+
+    def blocked(raw, config, sample_rate):
+        started.set()
+        assert release.wait(5)
+        return filter_recording(raw, config, sample_rate)
+
+    monkeypatch.setattr(filter_module, "filter_recording", blocked)
+    errors = []
+    monkeypatch.setattr(
+        "concurrent.futures._base.LOGGER.exception",
+        lambda *args, **kwargs: errors.append(args),
+    )
+    model.update_recording(
+        pd.DataFrame({"t_(s)": np.arange(10) / 1000, "pin1": np.ones(10)}), {}, {}
+    )
+    controls.auto_apply.setChecked(False)
+    controls.remove_dc.setChecked(not controls.remove_dc.isChecked())
+    controls.apply_button.click()
+    controller._apply_pending_filters()
+    running = controller._running
+    assert running is not None and started.wait(5)
+
+    # Destroy the editor and its child controller while the worker is still busy.
+    shiboken6.delete(controls)
+    assert not shiboken6.isValid(controller)
+    release.set()
+    running[1].result(timeout=5)
+    app.processEvents()
+    assert errors == []

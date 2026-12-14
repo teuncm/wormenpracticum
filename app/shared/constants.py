@@ -7,6 +7,9 @@ from app.feature.stimulus.stimulus_config import StimulusConfig
 APP_ORG = "UvA"
 APP_TITLE = "Wormenpracticum"
 
+# Number of recordings listed under File > Recent recordings
+MAX_RECENT_RECORDINGS = 8
+
 # Margin and spacing for layouts
 VIEW_MARGIN_DEFAULT = 20
 VIEW_SPACING_DEFAULT = 18

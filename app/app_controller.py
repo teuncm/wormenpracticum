@@ -7,8 +7,8 @@ from pprint import pprint
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter, QWidget
 
 from app.app_model import AppModel
 from app.app_view import AppView
@@ -41,6 +41,7 @@ from app.shared.constants import (
     DEFAULT_PIN_SPACING_MM,
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
+    MAX_RECENT_RECORDINGS,
 )
 from app.shared.plot_theme import set_plot_theme
 from app.shared.recording_metadata import (
@@ -65,6 +66,8 @@ class AppController:
         self.app_model.import_state(state)
 
         self.restore_preferences()
+        self.restore_layout()
+        self.app_view.set_recent_recordings(self._recent_recordings())
 
     def init_mvc(self):
         """Initialize mvc components."""
@@ -214,6 +217,83 @@ class AppController:
             self.preferences_view.stimulus_voltage_limit_spin.value()
         )
 
+    def _layout_splitters(self) -> list[QSplitter]:
+        return [
+            splitter
+            for splitter in self.app_view.findChildren(QSplitter)
+            if splitter.objectName()
+        ]
+
+    def restore_layout(self) -> None:
+        """Restore the window geometry, plot splitters, and last workflow tab."""
+        geometry = self.settings.value("layout/geometry")
+        if isinstance(geometry, QByteArray) and not geometry.isEmpty():
+            self.app_view.restoreGeometry(geometry)
+        for splitter in self._layout_splitters():
+            state = self.settings.value(f"layout/splitters/{splitter.objectName()}")
+            if isinstance(state, QByteArray) and not state.isEmpty():
+                splitter.restoreState(state)
+
+        tab_name = self.settings.value("layout/tab")
+        tabs = self.app_view.ui.tabWidget
+        for index in range(tabs.count()):
+            if tabs.tabText(index) == tab_name and tabs.isTabVisible(index):
+                tabs.setCurrentIndex(index)
+                break
+
+    def save_layout(self) -> None:
+        """Remember the window geometry, plot splitters, and current tab."""
+        self.settings.setValue("layout/geometry", self.app_view.saveGeometry())
+        for splitter in self._layout_splitters():
+            self.settings.setValue(
+                f"layout/splitters/{splitter.objectName()}", splitter.saveState()
+            )
+        tabs = self.app_view.ui.tabWidget
+        if tabs.currentIndex() >= 0:
+            self.settings.setValue("layout/tab", tabs.tabText(tabs.currentIndex()))
+
+    def _recent_recordings(self) -> list[str]:
+        stored = self.settings.value("files/recent_recordings", [])
+        if isinstance(stored, str):
+            # Some QSettings backends return a single-item list as a plain string.
+            stored = [stored] if stored else []
+        if not isinstance(stored, list):
+            return []
+        return [path for path in stored if isinstance(path, str) and path][
+            :MAX_RECENT_RECORDINGS
+        ]
+
+    def _set_recent_recordings(self, paths: list[str]) -> None:
+        paths = paths[:MAX_RECENT_RECORDINGS]
+        self.settings.setValue("files/recent_recordings", paths)
+        self.app_view.set_recent_recordings(paths)
+
+    def _remember_recording(self, path: Path) -> None:
+        """Move a loaded or saved recording to the top of the recent list."""
+        entry = str(path)
+        key = Path(entry)
+        others = [p for p in self._recent_recordings() if Path(p) != key]
+        self._set_recent_recordings([entry, *others])
+
+    def _forget_recording(self, path: str) -> None:
+        key = Path(path)
+        self._set_recent_recordings(
+            [p for p in self._recent_recordings() if Path(p) != key]
+        )
+
+    def clear_recent_recordings(self) -> None:
+        self._set_recent_recordings([])
+
+    def open_recent_recording(self, path: str) -> None:
+        """Load a recent recording, dropping it from the list if it has moved."""
+        if not Path(path).is_file():
+            self._forget_recording(path)
+            self._show_file_error(
+                "Load data", "The recording no longer exists at this location.", path
+            )
+            return
+        self.load_experiment_data(path)
+
     def _dark_plots_preference(self) -> bool:
         return bool(self.settings.value("ui/dark_plots", False, bool))
 
@@ -246,6 +326,11 @@ class AppController:
         """Connect menu actions, recording controls, and device status updates."""
         self.app_view.data_load_requested.connect(self.load_experiment_data)
         self.app_view.data_save_requested.connect(self.save_experiment_data)
+        self.app_view.recent_recording_requested.connect(self.open_recent_recording)
+        self.app_view.recent_recordings_clear_requested.connect(
+            self.clear_recent_recordings
+        )
+        self.app_view.closing.connect(self.save_layout)
         self.app_view.metadata_load_requested.connect(self.load_experiment_metadata)
         self.app_view.metadata_save_requested.connect(self.save_recording_metadata)
 
@@ -360,6 +445,7 @@ class AppController:
             return
 
         self._mark_recording_saved(payload)
+        self._remember_recording(data_path)
         QApplication.clipboard().setText(str(data_path))
 
         dialog = info_box(title="Recording saved", message=locations)
@@ -398,6 +484,7 @@ class AppController:
             metadata, config = state
             metadata["metadata_file"] = metadata.get("metadata_file") or metadata_path.name
         self.app_model.update_recording(df, metadata, config)
+        self._remember_recording(data_path)
         self.app_view.set_current_tab(self.preview_view)
 
     def load_experiment_metadata(self):
@@ -474,7 +561,7 @@ class AppController:
         self.app_view.set_current_tab(self.stimulus_view)
 
     def reset_stimulus_state(self):
-        """Restore the default stimulus and confirm that the reset completed."""
+        """Restore the default stimulus after confirmation."""
         if (
             confirmation_box(
                 message="Reset stimulus settings to their defaults? Current stimulus settings will be lost.",
@@ -486,7 +573,6 @@ class AppController:
             return
         self.stimulus_view.stimulus_cards.select_step(0)
         self.app_model.import_state({"stim_config": DEFAULT_STIMULUS_CONFIG.to_dict()})
-        info_box(message="Stimulus has been reset.", title="Reset complete").exec()
 
     def reset_protocol_state(self):
         """Restore the default protocol and filter settings."""
@@ -505,10 +591,9 @@ class AppController:
                 "filter_config": dataclasses.asdict(DEFAULT_FILTER_CONFIG),
             }
         )
-        info_box(message="Protocol has been reset.", title="Reset complete").exec()
 
     def clear_experiment_data(self):
-        """Clear the loaded recording only after confirmation, then report completion."""
+        """Clear the loaded recording only after confirmation."""
         if (
             confirmation_box(
                 message="Clear currently loaded data and recording metadata? Unsaved data will be lost.",
@@ -519,14 +604,12 @@ class AppController:
         ):
             return
         self.app_model.clear_experiment_data()
-        info_box(message="Data has been cleared.", title="Clear complete").exec()
 
     def save_named_state(self, state_name: str, *state_keys: str):
         """Save the requested app state sections to a typed JSON file."""
         operation = f"Save {state_name}"
         filename = data_dialog.show_save_json_dialog()
         if filename is None:
-            self._show_file_error(operation, "No file name was given.")
             return
 
         filename = self._state_filename(filename, state_name)
@@ -541,7 +624,6 @@ class AppController:
         operation = f"Load {state_name}"
         filename = data_dialog.show_load_json_dialog()
         if filename is None:
-            self._show_file_error(operation, "No file was selected.")
             return
 
         state = data_io.read_metadata(filename)

@@ -2,7 +2,7 @@ from math import isfinite
 
 import numpy as np
 import pandas as pd
-from scipy.ndimage import gaussian_filter as smooth_gaussian
+from scipy.ndimage import gaussian_filter1d
 from scipy.signal import butter, iirnotch, sosfiltfilt, tf2sos
 
 from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
@@ -64,36 +64,41 @@ def filter_recording(
             samples = smoothing(samples)
         return samples
 
+    # One contiguous row per channel so SciPy can filter every channel in a single call.
+    # The stacked copy belongs to this function, so it can be modified in place.
+    values = np.stack([raw[column].to_numpy(dtype=float) for column in channels])
+    finite = np.isfinite(values)
+    complete = finite.all(axis=1) if values.shape[1] else np.zeros(len(channels), bool)
+    results: dict[str, np.ndarray] = {}
+
+    if complete.any():
+        block = values if complete.all() else values[complete]
+        if has_smoothing:
+            block = filter_segment(block)
+        if config.remove_dc_offset:
+            # Short stimulation artifacts can skew a channel's mean.
+            block -= np.median(block, axis=1, keepdims=True)
+        complete_columns = (c for c, ok in zip(channels, complete, strict=True) if ok)
+        results.update(zip(complete_columns, block, strict=True))
+
+    for index in np.flatnonzero(~complete):
+        # Filter each uninterrupted run so missing samples don't contaminate a channel.
+        samples = values[index]
+        valid = finite[index]
+        if has_smoothing:
+            edges = np.flatnonzero(np.diff(valid, prepend=False, append=False))
+            for start, end in edges.reshape(-1, 2):
+                samples[start:end] = filter_segment(samples[start:end])
+
+        if config.remove_dc_offset and valid.any():
+            valid_samples = samples[valid]
+            valid_samples -= np.median(valid_samples)
+            samples[valid] = valid_samples
+        results[channels[index]] = samples
+
     for column in channels:
-        samples = raw[column].to_numpy(dtype=float)
-        finite = np.isfinite(samples)
-
-        if samples.size and finite.all():
-            # Complete channels can go directly into SciPy without a gap scan or input copy.
-            samples = filter_segment(samples)
-            if config.remove_dc_offset:
-                # Short stimulation artifacts can skew a channel's mean.
-                baseline = np.median(samples)
-                if has_smoothing:
-                    # SciPy's output is independent of the raw column.
-                    samples -= baseline
-                else:
-                    samples = samples - baseline
-        else:
-            # Filter each uninterrupted run so missing samples don't contaminate a channel.
-            samples = samples.copy()
-            if has_smoothing:
-                edges = np.flatnonzero(np.diff(finite, prepend=False, append=False))
-                for start, end in edges.reshape(-1, 2):
-                    samples[start:end] = filter_segment(samples[start:end])
-
-            if config.remove_dc_offset and finite.any():
-                valid_samples = samples[finite]
-                valid_samples -= np.median(valid_samples)
-                samples[finite] = valid_samples
-
         # Assign an aligned Series so pandas can adopt the result with copy-on-write.
-        filtered[column] = pd.Series(samples, index=raw.index, copy=False)
+        filtered[column] = pd.Series(results[column], index=raw.index, copy=False)
 
     return filtered
 
@@ -103,7 +108,7 @@ def gaussian_filter(sample_rate: float, sigma_seconds: float):
     sigma = sigma_seconds * sample_rate
 
     def filter(data: np.ndarray) -> np.ndarray:
-        return smooth_gaussian(data, sigma=sigma)
+        return gaussian_filter1d(data, sigma=sigma, axis=-1)
 
     return filter
 
