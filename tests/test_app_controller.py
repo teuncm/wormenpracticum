@@ -317,7 +317,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert [
             tabs.tabText(index) for index in range(tabs.count())
             if tabs.isTabVisible(index)
-        ] == ["1. Stimulus", "2. Record", "3. Preview", "4a. IO", "4b. Speed", "4c. Tetanus"]
+        ] == ["1. Design", "2. Record", "3. Preview", "4a. IO", "4b. Speed", "4c. Tetanus"]
         assert visible_actions() == [view.ui.actionDebug]
 
         view.set_current_tab(preview)
@@ -1085,10 +1085,14 @@ def test_load_protocol_restores_settings(monkeypatch, file_kind):
     state["filter_config"]["suppress_50hz"] = True
     state["filter_config"]["remove_dc_offset"] = True
     state["filter_config"]["gaussian_sigma_ms"] = 0.025
+    state["filter_config"]["high_pass_cutoff_hz"] = 15.5
+    state["filter_config"]["invert_polarity"] = True
     expected_filter = controller.app_model.filter_config
     if file_kind in ("combined", "older_combined", "draft"):
         if file_kind == "older_combined":
             state["filter_config"].pop("gaussian_sigma_ms")
+            state["filter_config"].pop("high_pass_cutoff_hz")
+            state["filter_config"].pop("invert_polarity")
         if file_kind == "draft":
             state["protocol_config"]["positive_channel"] = [0, 4]
             state["protocol_config"]["negative_channel"] = []
@@ -1364,16 +1368,15 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         preferences = controller.preferences_view
         stimulus = controller.stimulus_view
         model = controller.app_model
-        spacing = controller.analyze_speed_view.ui.pinSpacingLabel
         assert preferences.pin_spacing_spin.value() == 3.0
         assert preferences.stimulus_voltage_limit_spin.value() == 1.5
-        assert spacing.text() == "Adjacent pin spacing: 3 mm"
+        assert model.analysis.pin_spacing_mm == 3
 
         preferences.pin_spacing_spin.setValue(4.5)
         preferences.stimulus_voltage_limit_spin.setValue(1.0)
         assert settings.values["hardware/pin_spacing_mm"] == 4.5
         assert settings.values["hardware/stimulus_voltage_limit_v"] == 1.0
-        assert spacing.text() == "Adjacent pin spacing: 4.5 mm"
+        assert model.analysis.pin_spacing_mm == 4.5
         assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-1.05, 1.05])
         assert model.stim_config.limit_v == 1.0
         assert model.stim_config.stim.pulses[0].amp_v == 1.5
@@ -1388,7 +1391,7 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         controller.restore_preferences()
         assert preferences.pin_spacing_spin.value() == 4.0
         assert preferences.stimulus_voltage_limit_spin.value() == 2.5
-        assert spacing.text() == "Adjacent pin spacing: 4 mm"
+        assert model.analysis.pin_spacing_mm == 4
         assert model.stim_config.limit_v == 2.5
         assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-2.625, 2.625])
     finally:

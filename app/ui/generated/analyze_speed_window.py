@@ -58,12 +58,6 @@ class Ui_AnalyzeSpeedWindow(object):
 
         self.leftLayout.addLayout(self.selectionLayout)
 
-        self.pinSpacingLabel = QLabel(AnalyzeSpeedWindow)
-        self.pinSpacingLabel.setObjectName(u"pinSpacingLabel")
-        self.pinSpacingLabel.setWordWrap(True)
-
-        self.leftLayout.addWidget(self.pinSpacingLabel)
-
         self.stimulusComboBox = QComboBox(AnalyzeSpeedWindow)
         self.stimulusComboBox.setObjectName(u"stimulusComboBox")
         self.stimulusComboBox.setEnabled(False)
@@ -106,16 +100,15 @@ class Ui_AnalyzeSpeedWindow(object):
         AnalyzeSpeedWindow.setWindowTitle(QCoreApplication.translate("AnalyzeSpeedWindow", u"Analyze speed", None))
         self.title_controls.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Speed analysis", None))
         self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection start (ms)", None))
-        self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"From start", None))
+        self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"From", None))
 #if QT_CONFIG(tooltip)
         self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Start within each stimulus, inclusive. Left-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection end (ms)", None))
-        self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"To end", None))
+        self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"To", None))
 #if QT_CONFIG(tooltip)
         self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"End within each stimulus, inclusive. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
-        self.pinSpacingLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Adjacent pin spacing: 3 mm", None))
 #if QT_CONFIG(accessibility)
         self.stimulusComboBox.setAccessibleName(QCoreApplication.translate("AnalyzeSpeedWindow", u"Recorded stimulus", None))
 #endif // QT_CONFIG(accessibility)

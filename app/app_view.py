@@ -179,6 +179,7 @@ class AppView(QMainWindow):
 
         set_global_plot_config()
 
+        self._recording_name: str | None = None
         tabs = self.ui.tabWidget
         tabs.clear()
         self.set_tab_orientation(vertical=False)
@@ -318,10 +319,13 @@ class AppView(QMainWindow):
         if index >= 0:
             tab_name = self._format_tab_name(self.ui.tabWidget.tabText(index))
 
-        if tab_name:
-            self.setWindowTitle(f"{APP_TITLE} - {tab_name}")
-        else:
-            self.setWindowTitle(APP_TITLE)
+        parts = [APP_TITLE, tab_name, self._recording_name or ""]
+        self.setWindowTitle(" - ".join(part for part in parts if part))
+
+    def set_recording_name(self, name: str | None) -> None:
+        """Show the loaded recording's file name after the tab name."""
+        self._recording_name = name
+        self._update_window_title()
 
     def _format_tab_name(self, label: str) -> str:
         return " ".join(label.split())

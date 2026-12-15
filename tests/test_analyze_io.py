@@ -284,9 +284,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     tooltip = graph.response_points.opts["tip"](
         x=point.pos().x(), y=point.pos().y(), data=point.data()
     )
-    assert tooltip.startswith("Stimulus 2\nStimulation: 0.2 V\nResponse peak:")
-    graph.minimum_peak.setValue(0.001)
-    assert graph.threshold_line.value() == pytest.approx(0.2)
+    assert tooltip.startswith("Stimulus 2\nStimulation: 0.2 V\nMaximum absolute:")
 
     selector.setText("7")
     selector.editingFinished.emit()
@@ -312,10 +310,9 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
         [times[0], times[-1] + sample_period]
     )
     assert len(graph.response_points.points()) == 5
-    assert graph.threshold_line.value() == pytest.approx(0.1)
 
 
-def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
+def test_io_response_uses_bounded_filtered_peaks(io_analysis):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 3, 4)
     metadata = payload["metadata"]
@@ -336,7 +333,6 @@ def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
 
     model.update_recording(data, metadata, config)
     graph = view.response_plot
-    assert not graph.minimum_peak.isEnabled()
     assert graph.status.isHidden()
 
     view.ui.detectionStartLineEdit.setText("1")
@@ -345,16 +341,10 @@ def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
     x, y = graph.response_points.getData()
     np.testing.assert_allclose(x, [0.3, 0.2, 0.1])
     np.testing.assert_allclose(y, [0.1, 0.5, 0.2])
-    assert graph.minimum_peak.isEnabled()
-    assert not graph.threshold_line.isVisible()
-
-    graph.minimum_peak.setValue(0.15)
-    assert graph.threshold_line.isVisible()
-    assert graph.threshold_line.value() == pytest.approx(0.1)
-    assert "0.1 V" in graph.status.text()
+    assert graph.status.isHidden()
 
     view.pin_selector.setCurrentIndex(1)
-    assert graph.threshold_line.value() == pytest.approx(0.3)
+    np.testing.assert_allclose(graph.response_points.getData()[1], [0.4, 0.05, 0.01])
     view.pin_selector.setCurrentIndex(0)
     previous_range = graph.plot_widget.viewRange()
 
@@ -363,8 +353,7 @@ def test_io_response_threshold_uses_bounded_filtered_peaks(io_analysis):
     model.update_filtered_data(filtered)
     np.testing.assert_allclose(graph.response_points.getData()[1], [0.01, 0.05, 0.02])
     assert graph.plot_widget.viewRange() == previous_range
-    assert not graph.threshold_line.isVisible()
-    assert "No tested voltage" in graph.status.text()
+    assert graph.status.isHidden()
 
     view.ui.detectionEndLineEdit.setText("1")
     view._apply_detection_region()

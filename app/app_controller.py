@@ -85,7 +85,7 @@ class AppController:
             window.setParent(self.app_view, window.windowFlags() | Qt.WindowType.Window)
 
         self.app_view.clear_tabs()
-        self.app_view.add_tab(self.stimulus_view, "1. Stimulus")
+        self.app_view.add_tab(self.stimulus_view, "1. Design")
         self.app_view.add_tab(self.protocol_view, "2. Record")
         self.app_view.add_tab(self.preview_view, "3. Preview")
         self.app_view.add_tab(self.analyze_io_view, "4a. IO")
@@ -163,6 +163,13 @@ class AppController:
                 splitter.restoreState(state)
 
         tab_name = self.settings.value("layout/tab")
+        # Accept the previous tab labels with a bullet or a plain space.
+        if isinstance(tab_name, str):
+            tab_name = tab_name.replace(" • ", ". ", 1)
+            if ". " not in tab_name:
+                tab_name = tab_name.replace(" ", ". ", 1)
+            if tab_name == "1. Stimulus":
+                tab_name = "1. Design"
         tabs = self.app_view.ui.tabWidget
         for index in range(tabs.count()):
             if tabs.tabText(index) == tab_name and tabs.isTabVisible(index):
@@ -222,6 +229,19 @@ class AppController:
             return
         self.load_experiment_data(path)
 
+    def _set_recording_title(self, name: str) -> None:
+        """Name the current recording in the window title."""
+        self.app_view.set_recording_name(name)
+
+    def _update_recording_title(self) -> None:
+        """Clear the name with the data, and mark a new recording as unsaved.
+
+        Loading and saving name the file right after this runs. Filtering does
+        not replace the recording, so it leaves the title alone.
+        """
+        unsaved = self.app_model.raw_data_df is not None
+        self.app_view.set_recording_name("Unsaved recording" if unsaved else None)
+
     def _dark_plots_preference(self) -> bool:
         return bool(self.settings.value("ui/dark_plots", False, bool))
 
@@ -259,6 +279,7 @@ class AppController:
             self.clear_recent_recordings
         )
         self.app_view.closing.connect(self.save_layout)
+        self.app_model.recording_changed.connect(self._update_recording_title)
         self.app_view.metadata_load_requested.connect(self.load_experiment_metadata)
         self.app_view.metadata_save_requested.connect(self.save_recording_metadata)
 
@@ -382,6 +403,7 @@ class AppController:
 
         self.app_model.mark_recording_saved(payload["metadata"])
         self._remember_recording(data_path)
+        self._set_recording_title(data_path.name)
         QApplication.clipboard().setText(str(data_path))
 
         dialog = info_box(title="Recording saved", message=locations)
@@ -421,6 +443,7 @@ class AppController:
             metadata["metadata_file"] = metadata.get("metadata_file") or metadata_path.name
         self.app_model.update_recording(df, metadata, config)
         self._remember_recording(data_path)
+        self._set_recording_title(data_path.name)
         self.app_view.set_current_tab(self.preview_view)
 
     def load_experiment_metadata(self):

@@ -242,11 +242,7 @@ class AppModel(Model):
         same_rate = previous == rate or (
             previous is not None and rate is not None and isclose(previous, rate)
         )
-        if (
-            not same_rate
-            and applied
-            and (applied.smoothing_method is not None or applied.suppress_50hz)
-        ):
+        if not same_rate and applied and applied.requires_sample_rate:
             state = replace(state, filtered=state.raw, applied=None)
 
         return replace(

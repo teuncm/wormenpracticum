@@ -1,89 +1,57 @@
-"""Plot the response to each measured stimulus and estimate its input threshold."""
+"""Plot the response to each measured stimulus."""
 
 from math import isfinite
 
-import pyqtgraph as pg
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
-from app.feature.analysis.stimulus_peaks import StimulusPeaks
+from app.feature.analysis.stimulus_peaks import Measurement, StimulusPeaks
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.view_helpers import (
-    active_plot_item,
     create_plot_widget,
+    create_result_points,
     set_optional_text,
 )
 
 
 class IOResponsePlot(QWidget):
-    """Show the largest absolute response in the selected window for each stimulus."""
+    """Show the selected response measurement in the detection window for each stimulus."""
 
     def __init__(self) -> None:
         super().__init__()
+        self._mode = Measurement.ABSOLUTE
 
         self._view_box = HorizontalViewBox()
         frame, self.plot_widget = create_plot_widget(
             title="Input–output response",
             x_label="Stimulation voltage",
             x_units="V",
-            y_label="Response peak",
+            y_label="Response (maximum absolute)",
             y_units="V",
             view_box=self._view_box,
         )
-        self.plot_widget.getAxis("bottom").enableAutoSIPrefix(False)
-        self.plot_widget.getAxis("left").enableAutoSIPrefix(False)
 
-        self.response_points = pg.ScatterPlotItem(
-            size=9,
-            pen=pg.mkPen("#234f77"),
-            brush=pg.mkBrush("#397db4"),
-            hoverable=True,
-            tip=self._response_tip,
-        )
+        self.response_points = create_result_points(self._response_tip)
         self.plot_widget.addItem(self.response_points)
-        self.threshold_line = pg.InfiniteLine(
-            angle=90, pen=pg.mkPen("#986416", width=2, style=Qt.PenStyle.DashLine)
-        )
-        self.threshold_line.hide()
-        active_plot_item(self.plot_widget).addItem(
-            self.threshold_line, ignoreBounds=True
-        )
 
-        self.minimum_peak = QDoubleSpinBox()
-        self.minimum_peak.setDecimals(6)
-        self.minimum_peak.setRange(0, 1_000_000)
-        self.minimum_peak.setSingleStep(0.001)
-        self.minimum_peak.setSuffix(" V")
-        self.minimum_peak.setSpecialValueText("Not set")
-        self.minimum_peak.setToolTip(
-            "Set an absolute response peak above the noise. "
-            "The threshold is the lowest tested stimulation voltage that meets it."
-        )
-        self.minimum_peak.setAccessibleName("Minimum response peak")
-        self.minimum_peak.valueChanged.connect(self._update_threshold)
         self.status = QLabel()
         self.status.setWordWrap(True)
-        self._empty_message = ""
-
-        control_row = QHBoxLayout()
-        control_row.addWidget(QLabel("Minimum response peak"))
-        control_row.addWidget(self.minimum_peak)
-        control_row.addStretch()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(frame, 1)
-        layout.addLayout(control_row)
         layout.addWidget(self.status)
 
     def set_peaks(
         self,
         measurements: list[StimulusPeaks],
         *,
+        mode: Measurement,
         has_bounds: bool,
         preserve_range: bool = False,
     ) -> None:
         """Use recorded output voltages and finite filtered samples within both bounds."""
+        self._mode = mode
+        self.plot_widget.setLabel("left", f"Response ({mode.value.lower()})", units="V")
         measured = [
             (measurement, voltage)
             for measurement in measurements
@@ -93,18 +61,21 @@ class IOResponsePlot(QWidget):
         points = []
         if has_bounds:
             for measurement, voltage in measured:
-                peak = measurement.amplitude_v
-                if peak is not None:
+                measured_point = mode.measure(measurement.extrema)
+                if measured_point is not None:
                     points.append(
-                        {"pos": (voltage, peak), "data": measurement.response.number}
+                        {
+                            "pos": (voltage, measured_point[1]),
+                            "data": measurement.response.number,
+                        }
                     )
 
-        if not measurements or not has_bounds:
-            self._empty_message = ""
+        if points or not measurements or not has_bounds:
+            message = ""
         elif not measured:
-            self._empty_message = "Recorded stimulation voltages are required."
+            message = "Recorded stimulation voltages are required."
         else:
-            self._empty_message = "No finite responses in the detection window."
+            message = "No finite responses in the detection window."
 
         had_points = bool(self.response_points.points().size)
         self.response_points.setData(points)
@@ -113,31 +84,8 @@ class IOResponsePlot(QWidget):
         elif not preserve_range or not had_points:
             self._view_box.fit_data()
 
-        self.minimum_peak.setEnabled(bool(points))
-        self._update_threshold()
-
-    def _update_threshold(self, *_args) -> None:
-        """Mark the lowest tested stimulus meeting the user-supplied response criterion."""
-        self.threshold_line.hide()
-        voltages, peaks = self.response_points.getData()
-        criterion = self.minimum_peak.value()
-        if not voltages.size:
-            message = self._empty_message
-        elif criterion == 0:
-            message = ""
-        else:
-            qualifying = voltages[peaks >= criterion]
-            if qualifying.size:
-                threshold = float(qualifying.min())
-                self.threshold_line.setValue(threshold)
-                self.threshold_line.show()
-                message = f"Estimated threshold: {threshold:.6g} V (lowest tested)"
-            else:
-                message = "No tested voltage meets the minimum response peak."
-
         set_optional_text(self.status, message)
 
-    @staticmethod
-    def _response_tip(x: float, y: float, data: int) -> str:
+    def _response_tip(self, x: float, y: float, data: int) -> str:
         """Show the stimulus number, applied voltage, and measured response."""
-        return f"Stimulus {data}\nStimulation: {x:.6g} V\nResponse peak: {y:.6g} V"
+        return f"Stimulus {data}\nStimulation: {x:.6g} V\n{self._mode.value}: {y:.6g} V"

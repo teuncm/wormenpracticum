@@ -142,3 +142,74 @@ def test_cancelling_a_settings_file_dialog_shows_nothing(monkeypatch, messages, 
     finally:
         controller.app_view.close()
         app.processEvents()
+
+
+def test_window_title_names_the_loaded_recording(tmp_path, monkeypatch, messages):
+    app = QApplication.instance() or QApplication([])
+    path = _write_recording(tmp_path / "worm 3.csv")
+    controller = AppController()
+    view = controller.app_view
+    model = controller.app_model
+    tabs = view.ui.tabWidget
+
+    def tab(widget):
+        return tabs.tabText(tabs.indexOf(widget.parentWidget()))
+
+    try:
+        view.set_current_tab(controller.stimulus_view)
+        assert view.windowTitle() == f"Wormenpracticum - {tab(controller.stimulus_view)}"
+
+        controller.load_experiment_data(str(path))
+        assert view.windowTitle() == f"Wormenpracticum - {tab(controller.preview_view)} - worm 3.csv"
+        view.set_current_tab(controller.analyze_io_view)
+        io = f"Wormenpracticum - {tab(controller.analyze_io_view)}"
+        assert view.windowTitle() == f"{io} - worm 3.csv"
+
+        # Filtering keeps the same recording, so the name stays.
+        data = model.raw_data_df
+        filtered = data.copy()
+        filtered["pin1"] *= 2
+        model.update_filtered_data(filtered)
+        assert view.windowTitle().endswith(" - worm 3.csv")
+
+        # Saving under another name renames the recording.
+        saved = tmp_path / "renamed.csv"
+        monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(saved))
+        controller.save_experiment_data()
+        assert view.windowTitle() == f"{io} - renamed.csv"
+
+        # A new recording from the DAQ has no file yet.
+        model.update_recording(data.copy(), {}, {})
+        assert view.windowTitle() == f"{io} - Unsaved recording"
+
+        model.clear_experiment_data()
+        assert view.windowTitle() == io
+    finally:
+        view.close()
+        app.processEvents()
+
+
+def test_secondary_plot_markers_share_one_style():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    try:
+        items = [
+            controller.analyze_io_view.response_plot.response_points,
+            controller.analyze_speed_view.timing_points,
+            controller.analyze_tetanus_view.response_plot.points,
+        ]
+        keys = ("symbol", "size", "hoverable", "hoverSize")
+        styles = [
+            (
+                *(item.opts[key] for key in keys),
+                item.opts["pen"].color().name(),
+                item.opts["brush"].color().name(),
+                item.zValue(),
+            )
+            for item in items
+        ]
+        assert styles[0] == ("o", 9, True, 12, "#234f77", "#397db4", 10)
+        assert styles[1:] == [styles[0], styles[0]]
+    finally:
+        controller.app_view.close()
+        app.processEvents()

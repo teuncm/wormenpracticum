@@ -102,8 +102,8 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
         "Pin 8",
     ]
     x, y = view.timing_points.getData()
-    np.testing.assert_array_equal(x, [0, 21])
-    np.testing.assert_allclose(y, times_ms[[2, 2]])
+    np.testing.assert_allclose(x, [0, 0.021])
+    np.testing.assert_allclose(y, times_ms[[2, 2]] / 1000)
 
     point = view.timing_points.points()[-1]
     tooltip = view.timing_points.opts["tip"](
@@ -119,17 +119,17 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     assert view.pin_distance.text() == "Pins 1 and 8 are 21 mm apart."
     assert not view.pin_distance.isHidden()
     x, y = view.timing_points.getData()
-    np.testing.assert_array_equal(x, [0, 21])
-    np.testing.assert_allclose(y, times_ms[[12, 16]])
+    np.testing.assert_allclose(x, [0, 0.021])
+    np.testing.assert_allclose(y, times_ms[[12, 16]] / 1000)
     view.display_options.minimum.setChecked(False)
     np.testing.assert_allclose(view.peak_markers.getData()[0], times_ms[[12, 16]] / 1000)
 
-    view.timing_plot.setXRange(5, 15, padding=0)
+    view.timing_plot.setXRange(0.005, 0.015, padding=0)
     timing_range = view.timing_plot.viewRange()
     view.vertical_zoom.slider.setValue(100)
     assert view.timing_plot.viewRange() == timing_range
-    np.testing.assert_array_equal(view.timing_points.getData()[0], [0, 21])
-    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[12, 16]])
+    np.testing.assert_allclose(view.timing_points.getData()[0], [0, 0.021])
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[12, 16]] / 1000)
     np.testing.assert_allclose(
         view.peak_markers.getData()[1],
         [0.005, 0.005 + view.curves[1].pos().y()],
@@ -141,18 +141,18 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     view.pins_selector.setText("4, 8")
     view.pins_selector.editingFinished.emit()
     assert view.pin_distance.text() == "Pins 4 and 8 are 12 mm apart."
-    np.testing.assert_array_equal(view.timing_points.getData()[0], [21])
+    np.testing.assert_allclose(view.timing_points.getData()[0], [0.021])
 
     view.set_pin_spacing(3.75)
     assert view.pin_distance.text() == "Pins 4 and 8 are 15 mm apart."
-    np.testing.assert_array_equal(view.timing_points.getData()[0], [26.25])
-    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]])
+    np.testing.assert_allclose(view.timing_points.getData()[0], [0.02625])
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]] / 1000)
 
     original_range = view.timing_plot.viewRange()
     filtered = data.copy()
     filtered["ai7_(V)"] = filtered["ai7_(V)"].shift(2, fill_value=0)
     model.update_filtered_data(filtered)
-    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[18]])
+    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[18]] / 1000)
     assert view.timing_plot.viewRange() == original_range
 
 
@@ -180,7 +180,7 @@ def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
 
     assert len(view.curves) == 2
-    np.testing.assert_array_equal(view.timing_points.getData()[0], [21])
+    np.testing.assert_allclose(view.timing_points.getData()[0], [0.021])
     assert view.pin_distance.isHidden()
 
 

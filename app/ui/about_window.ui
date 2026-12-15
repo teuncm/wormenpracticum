@@ -43,10 +43,11 @@ Hardware
 • 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2
 
 Filter types (SciPy)
-• Butterworth low-pass — fourth-order design, cutoff in Hz, zero-phase filtering
+• Butterworth low-pass and high-pass — fourth-order design, cutoff in Hz, zero-phase filtering
 • Gaussian smoothing — centred kernel, standard deviation in ms
 • 50 Hz notch — optional power-line suppression, zero-phase filtering
 • Median correction — subtracts each channel's median voltage
+• Polarity inversion — reverses the voltage sign on all pins
 
 Choose one smoothing method at a time. Filters always start from the original recording.</string>
      </property>

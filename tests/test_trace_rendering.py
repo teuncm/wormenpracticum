@@ -23,6 +23,15 @@ def test_render_blocks_keep_samples_at_extrema_gaps_and_endpoints():
     )
 
 
+@pytest.mark.parametrize("value", [np.inf, -np.inf, np.nan])
+def test_render_blocks_keep_every_sample_around_nonfinite_values(value):
+    samples = np.zeros(24)
+    samples[2], samples[12] = -1, value
+    kept = trace_render_indices(samples, 8)
+
+    np.testing.assert_array_equal(kept, [0, 2, 7, *range(8, 16), 16, 23])
+
+
 def test_zoom_reuses_nearby_samples_and_refreshes_when_panning():
     app = QApplication.instance() or QApplication([])
     view = PreviewView()

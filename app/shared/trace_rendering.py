@@ -18,16 +18,15 @@ def trace_render_indices(samples: np.ndarray, block_size: int) -> np.ndarray:
         return np.arange(samples.size)
     blocks = samples[:complete].reshape(-1, block_size)
     starts = np.arange(0, complete, block_size)
+    lowest = blocks.argmin(axis=1)
+    highest = blocks.argmax(axis=1)
     indices = np.stack(
-        (
-            starts,
-            starts + blocks.argmin(axis=1),
-            starts + blocks.argmax(axis=1),
-            starts + block_size - 1,
-        ),
-        axis=1,
+        (starts, starts + lowest, starts + highest, starts + block_size - 1), axis=1
     )
-    gaps = ~np.isfinite(blocks).all(axis=1)
+    # argmin and argmax select NaN and infinite values, so a block is finite
+    # exactly when both selected samples are. This avoids another full pass.
+    rows = np.arange(len(blocks))
+    gaps = ~(np.isfinite(blocks[rows, lowest]) & np.isfinite(blocks[rows, highest]))
     if gaps.any():
         # A nonfinite value must still break the trace at its original timestamp.
         keep = np.repeat(gaps, block_size)

@@ -3,6 +3,8 @@
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import QLabel, QSlider, QVBoxLayout, QWidget
 
+from app.shared.constants import ZOOM_SLIDER_STEPS
+
 
 class LogarithmicZoomControl(QWidget):
     """Display a positive zoom factor on a logarithmic vertical slider."""
@@ -23,7 +25,7 @@ class LogarithmicZoomControl(QWidget):
 
         self.slider = QSlider(Qt.Orientation.Vertical)
         self.slider.setAccessibleName("Vertical zoom")
-        self.slider.setRange(0, 200)
+        self.slider.setRange(0, ZOOM_SLIDER_STEPS)
         self.slider.setValue(self.slider.maximum() if start_at_maximum else 0)
         self.slider.setPageStep(10)
         self.slider.setTickInterval(100)

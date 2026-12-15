@@ -307,3 +307,25 @@ def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recor
     assert view.curves[0].getOriginalDataset()[1].tolist() == data["ai2_(V)"].tolist()
     assert view.ui.recordingStatusLabel.isHidden()
     assert view.curves[0].pos().y() == pytest.approx(0)
+
+
+def test_stimulus_selection_reuses_trace_items_and_shows_new_samples(preview_recording):
+    model, view, _ = preview_recording
+    data, payload = gen_dummy_recording(0.02, 3, 4)
+    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    size = payload["metadata"]["stimulus_size_samples"]
+    curves = list(view.curves)
+    labels = list(view.pin_labels)
+
+    view.ui.stimuliLineEdit.setText("2")
+    view.ui.stimuliLineEdit.editingFinished.emit()
+    assert view.curves == curves and view.pin_labels == labels
+    for column, trace in zip(view._channels, view.curves, strict=True):
+        times, samples = trace.getOriginalDataset()
+        np.testing.assert_array_equal(times, data["t_(s)"].to_numpy()[size : 2 * size])
+        np.testing.assert_array_equal(samples, data[column].to_numpy()[size : 2 * size])
+
+    view.ui.pinsLineEdit.setText("1-2")
+    view.ui.pinsLineEdit.editingFinished.emit()
+    assert len(view.curves) == 2
+    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 2"]

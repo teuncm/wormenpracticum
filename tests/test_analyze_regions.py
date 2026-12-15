@@ -48,6 +48,24 @@ def apply_bounds(view, lower="5", upper="8"):
     view._apply_detection_region()
 
 
+def test_detection_bounds_round_only_the_display(qt_app):
+    lower, upper, error = QLineEdit(), QLineEdit(), QLabel()
+    editor = DetectionRegionEditor(lower, upper, error)
+    lower.setText("1.23456789")
+    lower.editingFinished.emit()
+    assert lower.text() == "1.235"
+    assert upper.text() == ""
+
+    assert editor.set_bound_ms("end", 5.6789123456789)
+    assert upper.text() == "5.679"
+    assert editor.bounds_ms == (1.23456789, 5.6789123456789)
+
+    lower.clear()
+    lower.editingFinished.emit()
+    assert lower.text() == ""
+    assert editor.bounds_ms == (None, 5.6789123456789)
+
+
 def test_shared_region_editor_retains_last_valid_bounds_and_extrema_are_finite(qt_app):
     lower, upper, error = QLineEdit(), QLineEdit(), QLabel()
     editor = DetectionRegionEditor(lower, upper, error)
@@ -243,7 +261,7 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
             qt_app.processEvents()
             click = Click(view, Qt.MouseButton.LeftButton, timestamp)
             view._set_region_from_click(click)
-            assert float(view.ui.detectionStartLineEdit.text()) == pytest.approx(6.0)
+            assert view.ui.detectionStartLineEdit.text() == "6.000"
             assert view._detection_region_ms[0] == pytest.approx(6.0)
             assert view._local_stimulus_time(timestamp) == pytest.approx(0.006)
 
@@ -254,6 +272,7 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
                 view, Qt.MouseButton.LeftButton, timestamp + 0.001, Qt.KeyboardModifier.ShiftModifier
             )
             view._set_region_from_click(end_click)
+            assert view.ui.detectionEndLineEdit.text() == "7.000"
             assert view._detection_region_ms[1] == pytest.approx(7.0)
         finally:
             view.close()

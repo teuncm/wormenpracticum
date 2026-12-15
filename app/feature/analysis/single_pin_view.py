@@ -17,6 +17,7 @@ from app.feature.analysis.display_selection import (
     selected_stimulus_slices,
     slice_stimulus_trace,
 )
+from app.feature.analysis.measurement_selector import MeasurementSelector
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
@@ -49,7 +50,7 @@ class SinglePinAnalysisView(QWidget):
 
     display_selection_changed = Signal(str, str)
 
-    def __init__(self, ui: Ui_AnalyzeIOWindow | Ui_AnalyzeTetanusWindow):
+    def __init__(self, ui: Ui_AnalyzeIOWindow | Ui_AnalyzeTetanusWindow, analysis: str):
         super().__init__()
 
         self.ui = ui
@@ -66,7 +67,7 @@ class SinglePinAnalysisView(QWidget):
 
         self.stimuli_selector = QLineEdit(self)
         self.stimuli_selector.setAccessibleName("Stimuli on display")
-        self.stimuli_selector.setPlaceholderText("All stimuli")
+        self.stimuli_selector.setPlaceholderText("All")
         self.stimuli_selector.setToolTip(
             "Enter stimulus numbers or ranges, for example 1, 3-5."
         )
@@ -80,6 +81,10 @@ class SinglePinAnalysisView(QWidget):
             form=self.ui.selectionLayout,
         )
         selectors.insertRow(2, self.stimuli_error)
+        self.measurement_selector = MeasurementSelector(selectors, analysis)
+        self.measurement_selector.changed.connect(
+            lambda: self._update_response_plot(preserve_range=False)
+        )
 
         self.recording_status = self.ui.recordingStatusLabel
 

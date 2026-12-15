@@ -17,10 +17,68 @@ from PySide6.QtWidgets import (
 
 from app.feature.filter.filter_config import (
     DEFAULT_GAUSSIAN_SIGMA_MS,
+    DEFAULT_HIGH_PASS_CUTOFF_HZ,
     FilterConfig,
     SmoothingMethod,
 )
 from app.shared.view_helpers import Blocker
+
+
+class _CutoffControl(QWidget):
+    """Keep a Butterworth cutoff field and its linear slider in sync."""
+
+    def __init__(self, label: str):
+        super().__init__()
+        self._limit_hz = 0.0
+        self.field = QDoubleSpinBox()
+        self.field.setRange(0.01, 100_000)
+        self.field.setSuffix(" Hz")
+
+        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setAccessibleName(label)
+        self.slider.setRange(0, 300)
+
+        layout = QFormLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addRow(label, self.field)
+        layout.addRow(self.slider)
+        self.slider.valueChanged.connect(self._dragged)
+        self.field.valueChanged.connect(self.sync_slider)
+
+    def set_sample_rate(self, rate: float | None) -> None:
+        # Keep the slider below Nyquist even after rounding to the field precision.
+        maximum = min(self.field.maximum(), rate * 0.499) if rate else 0.0
+        self._limit_hz = floor(maximum * 100) / 100
+        self.slider.setEnabled(self._limit_hz > self.field.minimum())
+        self.sync_slider()
+
+    def clamp_to_recording(self) -> None:
+        """A remembered cutoff may exceed the new recording's available bandwidth."""
+        if self.field.minimum() <= self._limit_hz < self.field.value():
+            with Blocker(self.field):
+                self.field.setValue(self._limit_hz)
+            self.sync_slider()
+
+    def _dragged(self, position: int) -> None:
+        minimum = self.field.minimum()
+        if self._limit_hz <= minimum:
+            return
+
+        fraction = position / self.slider.maximum()
+        # Spinbox rounding should never move the slider under the pointer.
+        with Blocker(self.slider):
+            self.field.setValue(minimum + (self._limit_hz - minimum) * fraction)
+
+    def sync_slider(self) -> None:
+        if self.slider.signalsBlocked():
+            return
+
+        minimum = self.field.minimum()
+        fraction = 0.0
+        if self._limit_hz > minimum:
+            fraction = (self.field.value() - minimum) / (self._limit_hz - minimum)
+        with Blocker(self.slider):
+            self.slider.setValue(round(self.slider.maximum() * min(1.0, fraction)))
 
 
 class FilterControls(QWidget):
@@ -29,7 +87,6 @@ class FilterControls(QWidget):
     settings_changed = Signal()
     apply_requested = Signal()
     auto_apply_changed = Signal(bool)
-    _cutoff_steps = 300
     _gaussian_steps_per_ms = 1000
     _gaussian_slider_max_ms = 2.0
 
@@ -37,19 +94,20 @@ class FilterControls(QWidget):
         super().__init__()
 
         self._recording_available = False
-        self._slider_limit_hz = 0.0
 
         self.smoothing_enabled = QCheckBox("Enable smoothing")
         self.smoothing_type = QComboBox()
         self.smoothing_type.addItems(("Butterworth low-pass", "Gaussian smoothing"))
 
-        self.cutoff = QDoubleSpinBox()
-        self.cutoff.setRange(0.01, 100_000)
-        self.cutoff.setSuffix(" Hz")
+        self._low_pass = _CutoffControl("Low-pass cutoff")
+        self.cutoff = self._low_pass.field
+        self.cutoff_slider = self._low_pass.slider
 
-        self.cutoff_slider = QSlider(Qt.Orientation.Horizontal)
-        self.cutoff_slider.setAccessibleName("Low-pass cutoff")
-        self.cutoff_slider.setRange(0, self._cutoff_steps)
+        self.high_pass_enabled = QCheckBox("Enable Butterworth high-pass")
+        self._high_pass = _CutoffControl("High-pass cutoff")
+        self.high_pass_cutoff = self._high_pass.field
+        self.high_pass_cutoff.setValue(DEFAULT_HIGH_PASS_CUTOFF_HZ)
+        self.high_pass_slider = self._high_pass.slider
 
         self.gaussian_sigma = QDoubleSpinBox()
         self.gaussian_sigma.setDecimals(3)
@@ -69,6 +127,10 @@ class FilterControls(QWidget):
         )
 
         self.suppress_50hz = QCheckBox("Suppress 50 Hz interference")
+        self.invert_polarity = QCheckBox("Invert polarity")
+        self.invert_polarity.setToolTip(
+            "Reverse the voltage sign on every pin for the entire recording."
+        )
         self.remove_dc = QCheckBox("Median correction")
         self.remove_dc.setToolTip("Subtract the median voltage from each channel.")
 
@@ -98,19 +160,20 @@ class FilterControls(QWidget):
 
         # Keep the panels in the same order as the method selector.
         self._smoothing_parameters = QStackedWidget()
-        for label, field, slider in (
-            ("Low-pass cutoff", self.cutoff, self.cutoff_slider),
-            ("Standard deviation", self.gaussian_sigma, self.gaussian_slider),
-        ):
-            panel = QWidget()
-            parameters = QFormLayout(panel)
-            parameters.setContentsMargins(0, 0, 0, 0)
-            parameters.addRow(label, field)
-            parameters.addRow(slider)
-            self._smoothing_parameters.addWidget(panel)
+        self._smoothing_parameters.addWidget(self._low_pass)
+        gaussian_panel = QWidget()
+        parameters = QFormLayout(gaussian_panel)
+        parameters.setContentsMargins(0, 0, 0, 0)
+        parameters.addRow("Standard deviation", self.gaussian_sigma)
+        parameters.addRow(self.gaussian_slider)
+        self._smoothing_parameters.addWidget(gaussian_panel)
         settings.addRow(self._smoothing_parameters)
+
+        settings.addRow(self.high_pass_enabled)
+        settings.addRow(self._high_pass)
         settings.addRow(self.suppress_50hz)
         settings.addRow(self.remove_dc)
+        settings.addRow(self.invert_polarity)
         settings.addRow(self.auto_apply)
 
         # QFormLayout redistributes its rows when a child is hidden. Keep one
@@ -125,28 +188,31 @@ class FilterControls(QWidget):
         self.auto_apply.toggled.connect(self.auto_apply_changed.emit)
         self.smoothing_enabled.toggled.connect(self._smoothing_changed)
         self.smoothing_type.currentIndexChanged.connect(self._smoothing_changed)
-        self.cutoff_slider.valueChanged.connect(self._cutoff_dragged)
-        self.cutoff.valueChanged.connect(self._cutoff_changed)
+        self.high_pass_enabled.toggled.connect(self._high_pass_changed)
+        self.cutoff.valueChanged.connect(self.settings_changed)
+        self.high_pass_cutoff.valueChanged.connect(self.settings_changed)
         self.gaussian_slider.valueChanged.connect(self._gaussian_dragged)
         self.gaussian_sigma.valueChanged.connect(self._gaussian_sigma_changed)
-        self.suppress_50hz.toggled.connect(
-            lambda _checked: self.settings_changed.emit()
-        )
-        self.remove_dc.toggled.connect(lambda _checked: self.settings_changed.emit())
+        for checkbox in (self.suppress_50hz, self.remove_dc, self.invert_polarity):
+            checkbox.toggled.connect(self.settings_changed)
 
     def set_config(
         self,
         config: FilterConfig,
         *,
         inactive_cutoff: float = 0.0,
+        inactive_high_pass: float = DEFAULT_HIGH_PASS_CUTOFF_HZ,
         inactive_gaussian_sigma: float = DEFAULT_GAUSSIAN_SIGMA_MS,
         inactive_method: SmoothingMethod = SmoothingMethod.BUTTERWORTH,
     ) -> None:
         # Loading saved settings must not schedule a new filter pass.
         with Blocker(
             self.smoothing_enabled,
+            self.high_pass_enabled,
+            self.invert_polarity,
             self.smoothing_type,
             self.cutoff,
+            self.high_pass_cutoff,
             self.gaussian_sigma,
             self.suppress_50hz,
             self.remove_dc,
@@ -157,22 +223,26 @@ class FilterControls(QWidget):
                 method if method is not None else inactive_method
             )
             self.cutoff.setValue(config.low_pass_cutoff_hz or inactive_cutoff)
+            self.high_pass_enabled.setChecked(bool(config.high_pass_cutoff_hz))
+            self.high_pass_cutoff.setValue(
+                config.high_pass_cutoff_hz or inactive_high_pass
+            )
+            self.invert_polarity.setChecked(config.invert_polarity)
             self.gaussian_sigma.setValue(
                 config.gaussian_sigma_ms or inactive_gaussian_sigma
             )
             self.suppress_50hz.setChecked(config.suppress_50hz)
             self.remove_dc.setChecked(config.remove_dc_offset)
 
-        self._update_smoothing_controls()
-        self._sync_cutoff_slider()
+        self._update_filter_controls()
+        self._low_pass.sync_slider()
+        self._high_pass.sync_slider()
         self._sync_gaussian_slider()
 
     def set_sample_rate(self, rate: float | None) -> None:
-        # Round down so the rightmost position stays below Nyquist.
-        maximum = min(self.cutoff.maximum(), rate * 0.499) if rate else 0.0
-        self._slider_limit_hz = floor(maximum * 100) / 100
-        self._update_smoothing_controls()
-        self._sync_cutoff_slider()
+        self._low_pass.set_sample_rate(rate)
+        self._high_pass.set_sample_rate(rate)
+        self._update_filter_controls()
 
         # At slow sample rates, let the slider reach a standard deviation of one sample.
         gaussian_max_ms = max(self._gaussian_slider_max_ms, 1000 / rate if rate else 0)
@@ -189,6 +259,7 @@ class FilterControls(QWidget):
             self.auto_apply.setChecked(enabled)
 
         self.cutoff.setKeyboardTracking(enabled)
+        self.high_pass_cutoff.setKeyboardTracking(enabled)
         self.gaussian_sigma.setKeyboardTracking(enabled)
 
     def set_recording_available(
@@ -200,6 +271,8 @@ class FilterControls(QWidget):
 
         for control in (
             self.smoothing_enabled,
+            self.high_pass_enabled,
+            self.invert_polarity,
             self.suppress_50hz,
             self.remove_dc,
         ):
@@ -227,7 +300,7 @@ class FilterControls(QWidget):
     def selected_method(self) -> SmoothingMethod:
         return SmoothingMethod(self.smoothing_type.currentIndex())
 
-    def _update_smoothing_controls(self) -> None:
+    def _update_filter_controls(self) -> None:
         method = self.selected_method
         self._smoothing_parameters.setCurrentIndex(method)
 
@@ -236,9 +309,9 @@ class FilterControls(QWidget):
         gaussian = enabled and method == SmoothingMethod.GAUSSIAN
 
         self.smoothing_type.setEnabled(enabled)
-        self.cutoff.setEnabled(butterworth)
-        self.cutoff_slider.setEnabled(
-            butterworth and self._slider_limit_hz > self.cutoff.minimum()
+        self._low_pass.setEnabled(butterworth)
+        self._high_pass.setEnabled(
+            self._recording_available and self.high_pass_enabled.isChecked()
         )
         self.gaussian_sigma.setEnabled(gaussian)
         self.gaussian_slider.setEnabled(gaussian)
@@ -247,14 +320,15 @@ class FilterControls(QWidget):
         if (
             self.smoothing_enabled.isChecked()
             and self.selected_method == SmoothingMethod.BUTTERWORTH
-            and self.cutoff.minimum() <= self._slider_limit_hz < self.cutoff.value()
         ):
-            # A remembered cutoff may be outside the range of a new recording.
-            with Blocker(self.cutoff):
-                self.cutoff.setValue(self._slider_limit_hz)
-            self._sync_cutoff_slider()
+            self._low_pass.clamp_to_recording()
+        self._update_filter_controls()
+        self.settings_changed.emit()
 
-        self._update_smoothing_controls()
+    def _high_pass_changed(self, enabled: bool) -> None:
+        if enabled:
+            self._high_pass.clamp_to_recording()
+        self._update_filter_controls()
         self.settings_changed.emit()
 
     def _gaussian_dragged(self, position: int) -> None:
@@ -270,42 +344,18 @@ class FilterControls(QWidget):
                 round(self.gaussian_sigma.value() * self._gaussian_steps_per_ms)
             )
 
-    def _cutoff_dragged(self, position: int) -> None:
-        minimum = self.cutoff.minimum()
-        if self._slider_limit_hz <= minimum:
-            return
-        # Bypassing the filter is handled by the checkbox, even at the left edge.
-        cutoff = (
-            minimum + (self._slider_limit_hz - minimum) * position / self._cutoff_steps
-        )
-
-        # The spin box rounds the cutoff; don't snap the pointer back to that rounded value.
-        with Blocker(self.cutoff_slider):
-            self.cutoff.setValue(cutoff)
-
-    def _cutoff_changed(self, _value: float) -> None:
-        if not self.cutoff_slider.signalsBlocked():
-            self._sync_cutoff_slider()
-        self.settings_changed.emit()
-
-    def _sync_cutoff_slider(self) -> None:
-        minimum = self.cutoff.minimum()
-        position = 0
-        if self._slider_limit_hz > minimum:
-            fraction = (self.cutoff.value() - minimum) / (
-                self._slider_limit_hz - minimum
-            )
-            position = round(self._cutoff_steps * min(1.0, fraction))
-
-        with Blocker(self.cutoff_slider):
-            self.cutoff_slider.setValue(position)
-
     def to_config(self) -> FilterConfig:
         method = self.selected_method if self.smoothing_enabled.isChecked() else None
         return FilterConfig(
-            self.cutoff.value() if method == SmoothingMethod.BUTTERWORTH else 0.0,
-            self.suppress_50hz.isChecked(),
-            self.remove_dc.isChecked(),
+            low_pass_cutoff_hz=self.cutoff.value()
+            if method == SmoothingMethod.BUTTERWORTH
+            else 0.0,
+            high_pass_cutoff_hz=self.high_pass_cutoff.value()
+            if self.high_pass_enabled.isChecked()
+            else 0.0,
+            invert_polarity=self.invert_polarity.isChecked(),
+            suppress_50hz=self.suppress_50hz.isChecked(),
+            remove_dc_offset=self.remove_dc.isChecked(),
             gaussian_sigma_ms=self.gaussian_sigma.value()
             if method == SmoothingMethod.GAUSSIAN
             else 0.0,

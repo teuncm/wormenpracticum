@@ -3,6 +3,7 @@ from enum import IntEnum
 from math import isfinite
 
 DEFAULT_LOW_PASS_CUTOFF_HZ = 5000.0
+DEFAULT_HIGH_PASS_CUTOFF_HZ = 1.0
 DEFAULT_GAUSSIAN_SIGMA_MS = 0.025
 
 
@@ -21,15 +22,30 @@ class FilterConfig:
     suppress_50hz: bool
     remove_dc_offset: bool = True
     gaussian_sigma_ms: float = 0.0
+    high_pass_cutoff_hz: float = 0.0
+    invert_polarity: bool = False
 
     def __post_init__(self) -> None:
-        for value in (self.low_pass_cutoff_hz, self.gaussian_sigma_ms):
+        for value in (
+            self.low_pass_cutoff_hz,
+            self.high_pass_cutoff_hz,
+            self.gaussian_sigma_ms,
+        ):
             if not isfinite(value) or value < 0:
                 raise ValueError("Filter parameters must be finite and nonnegative.")
 
         # Older protocols could store both. Prefer the explicitly enabled Gaussian filter.
         if self.gaussian_sigma_ms:
             object.__setattr__(self, "low_pass_cutoff_hz", 0.0)
+
+    @property
+    def requires_sample_rate(self) -> bool:
+        """Only frequency and time based operations depend on the recording clock."""
+        return (
+            self.smoothing_method is not None
+            or self.high_pass_cutoff_hz > 0
+            or self.suppress_50hz
+        )
 
     @property
     def smoothing_method(self) -> SmoothingMethod | None:

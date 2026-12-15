@@ -7,6 +7,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, Signal
 from app.app_model import AppModel, Change
 from app.feature.filter.filter_config import (
     DEFAULT_GAUSSIAN_SIGMA_MS,
+    DEFAULT_HIGH_PASS_CUTOFF_HZ,
     DEFAULT_LOW_PASS_CUTOFF_HZ,
     FilterConfig,
     SmoothingMethod,
@@ -50,9 +51,10 @@ class FilterController(QObject):
         self._publishing: FilterConfig | None = None
         self._draft_revision = 0
 
-        # Disabled smoothing stores zero in the protocol. Retain the last
+        # Disabled filters store zero in the protocol. Retain the last
         # successful parameter values when switching method or bypassing it.
         self._last_low_pass_cutoff = DEFAULT_LOW_PASS_CUTOFF_HZ
+        self._last_high_pass_cutoff = DEFAULT_HIGH_PASS_CUTOFF_HZ
         self._last_gaussian_sigma = DEFAULT_GAUSSIAN_SIGMA_MS
         self._smoothing_method = SmoothingMethod.BUTTERWORTH
 
@@ -62,6 +64,8 @@ class FilterController(QObject):
 
         self._live_update = QTimer(self)
         self._live_update.setSingleShot(True)
+        # Windows rounds coarse timers up to its ~16 ms clock, turning 30 ms into 47.
+        self._live_update.setTimerType(Qt.TimerType.PreciseTimer)
         self._live_update.setInterval(30)
         self._live_update.timeout.connect(self._apply_pending_filters)
         # A very short job may finish before add_done_callback returns.
@@ -175,9 +179,11 @@ class FilterController(QObject):
             return
 
         self._running = None
-        # Skip superseded results and errors. A later manual draft alone is
-        # not a new request, so the last explicit Apply still takes effect.
-        if request.generation == self._generation and self._pending_request is None:
+        # Show each finished result, even while a newer edit waits: otherwise a
+        # recording that takes longer to filter than the slider takes to move
+        # never updates during a drag. The newest request runs next and wins.
+        # Skip only results for a replaced recording or preset, and errors.
+        if request.generation == self._generation:
             try:
                 self._publish(request, future.result())
             except (ValueError, TypeError) as error:
@@ -215,6 +221,8 @@ class FilterController(QObject):
             self._smoothing_method = config.smoothing_method
         if config.low_pass_cutoff_hz:
             self._last_low_pass_cutoff = config.low_pass_cutoff_hz
+        if config.high_pass_cutoff_hz:
+            self._last_high_pass_cutoff = config.high_pass_cutoff_hz
         if config.gaussian_sigma_ms:
             self._last_gaussian_sigma = config.gaussian_sigma_ms
 
@@ -226,6 +234,7 @@ class FilterController(QObject):
             controls.to_config() == config
             and controls.selected_method == self._smoothing_method
             and controls.cutoff.value() == self._last_low_pass_cutoff
+            and controls.high_pass_cutoff.value() == self._last_high_pass_cutoff
             and controls.gaussian_sigma.value() == self._last_gaussian_sigma
         ):
             return
@@ -233,6 +242,7 @@ class FilterController(QObject):
         controls.set_config(
             config,
             inactive_cutoff=self._last_low_pass_cutoff,
+            inactive_high_pass=self._last_high_pass_cutoff,
             inactive_gaussian_sigma=self._last_gaussian_sigma,
             inactive_method=self._smoothing_method,
         )

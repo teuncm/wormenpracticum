@@ -17,11 +17,9 @@ class RecordingTraceStack:
         self.curves: list[RecordingTrace] = []
         self.labels: list[pg.TextItem] = []
 
-    def prepare(
-        self, pin_labels: tuple[str, ...], start_s: float, *, reuse: bool
-    ) -> None:
-        """Allocate items once per pin layout and keep them on filter refreshes."""
-        if not reuse or self._pin_labels != pin_labels:
+    def prepare(self, pin_labels: tuple[str, ...], start_s: float) -> None:
+        """Allocate items once per pin layout and reuse them for new samples."""
+        if self._pin_labels != pin_labels:
             self.clear()
             self._pin_labels = pin_labels
             plot_item = active_plot_item(self._plot)

@@ -9,6 +9,7 @@ APP_TITLE = "Wormenpracticum"
 
 # Number of recordings listed under File > Recent recordings
 MAX_RECENT_RECORDINGS = 8
+ZOOM_SLIDER_STEPS = 200
 
 # Margin and spacing for layouts
 VIEW_MARGIN_DEFAULT = 20

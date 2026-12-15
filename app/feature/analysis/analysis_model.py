@@ -6,8 +6,15 @@ from types import MappingProxyType
 from PySide6.QtCore import QObject, Signal
 
 from app.feature.analysis.display_selection import parse_display_selection
-from app.shared.constants import DEFAULT_PIN_SPACING_MM
+from app.feature.analysis.stimulus_peaks import Measurement
+from app.shared.constants import DEFAULT_PIN_SPACING_MM, ZOOM_SLIDER_STEPS
 from app.shared.model_updates import Model, model_update
+
+DEFAULT_MEASUREMENTS = {
+    "io": Measurement.ABSOLUTE,
+    "speed": Measurement.MAXIMUM,
+    "tetanus": Measurement.MAXIMUM,
+}
 
 
 class AnalysisModel(Model):
@@ -16,6 +23,8 @@ class AnalysisModel(Model):
     selection_changed = Signal(str, str, object)
     option_changed = Signal(str, bool)
     pin_spacing_changed = Signal(float)
+    zoom_changed = Signal(int)
+    measurement_changed = Signal(str, object)
 
     def __init__(self, parent: QObject):
         super().__init__(parent)
@@ -28,6 +37,31 @@ class AnalysisModel(Model):
             "clipping": False,
         }
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
+        self._zoom_position = 0
+        self._measurements = DEFAULT_MEASUREMENTS.copy()
+
+    def measurement(self, analysis: str) -> Measurement:
+        return self._measurements[analysis]
+
+    @model_update
+    def set_measurement(self, analysis: str, measurement: Measurement) -> None:
+        """Keep each analysis's measurement independent of shared display choices."""
+        if self._measurements[analysis] != measurement:
+            self._measurements[analysis] = measurement
+            self.measurement_changed.emit(analysis, measurement)
+
+    @property
+    def zoom_position(self) -> int:
+        return self._zoom_position
+
+    @model_update
+    def set_zoom_position(self, position: int) -> None:
+        """Share magnification while each plot retains its own fitted voltage span."""
+        if not 0 <= position <= ZOOM_SLIDER_STEPS:
+            raise ValueError("Invalid vertical zoom position.")
+        if position != self._zoom_position:
+            self._zoom_position = position
+            self.zoom_changed.emit(position)
 
     @property
     def selection(self) -> MappingProxyType[str, str]:

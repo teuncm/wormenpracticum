@@ -104,7 +104,6 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     assert view.pin_selector.count() == 0
     assert len(view.peak_markers.points()) == 0
     assert not view.response_plot.points.points().size
-    assert view.response_plot.curve.getData()[0] is None
     assert not view.display_options.minimum.isEnabled()
     assert not view.display_options.maximum.isEnabled()
 
@@ -154,7 +153,8 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
     view._apply_detection_region()
 
     assert trend.plot_widget.getAxis("bottom").labelText == "Stimulus number"
-    np.testing.assert_array_equal(trend.curve.getOriginalDataset()[0], [1, 2, 3, 4])
+    assert trend.plot_widget.listDataItems() == [trend.points]
+    np.testing.assert_array_equal(trend.points.getData()[0], [1, 2, 3, 4])
     np.testing.assert_array_equal(trend.points.getData()[1], [0.8, 0.6, 0.3, 0.1])
 
     # Display clipping and marker visibility only affect the upper plot.
@@ -168,7 +168,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
         x=point.pos().x(), y=point.pos().y(), data=point.data()
     )
     assert "Stimulus 1" in tooltip
-    assert "Peak voltage: 0.8 V" in tooltip
+    assert "Maximum: 0.8 V" in tooltip
     assert point.data() == data["t_(s)"].iloc[2]
 
     box = trend.plot_widget.getViewBox()
@@ -192,18 +192,15 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
     view.pin_selector.setCurrentIndex(1)
     np.testing.assert_array_equal(trend.points.getData()[0], [1, 3, 4])
     np.testing.assert_array_equal(trend.points.getData()[1], [0.4, 0.15, 0.05])
-    np.testing.assert_array_equal(trend.curve.opts["connect"], [False, True, False])
 
     view.stimuli_selector.setText("1, 4")
     view.stimuli_selector.editingFinished.emit()
     np.testing.assert_array_equal(trend.points.getData()[0], [1, 4])
-    np.testing.assert_array_equal(trend.curve.opts["connect"], [False, False])
 
     view.ui.detectionStartLineEdit.setText("30")
     view.ui.detectionEndLineEdit.clear()
     view._apply_detection_region()
     assert not trend.points.points().size
-    assert trend.curve.getData()[0] is None
 
 
 def test_tetanus_amplitude_uses_total_span_and_preserves_time_zoom(tetanus_analysis):

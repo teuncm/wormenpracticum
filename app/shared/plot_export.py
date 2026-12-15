@@ -43,7 +43,7 @@ def _plot_filename_stem(plot: pg.PlotWidget, name: str) -> str:
             for index in range(parent.count()):
                 page = parent.widget(index)
                 if page is not None and page.isAncestorOf(plot):
-                    label = re.sub(r"^\d+[a-z]?\.\s*", "", parent.tabText(index).lower())
+                    label = re.sub(r"^\d+[a-z]?\.?\s+(?:•\s+)?", "", parent.tabText(index).lower())
                     tab_name = re.sub(r"[^a-z0-9]+", "-", label).strip("-")
                     if tab_name and tab_name != plot_name:
                         return f"{tab_name}-{plot_name}"

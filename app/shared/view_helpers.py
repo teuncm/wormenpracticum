@@ -92,6 +92,21 @@ def create_plot_widget(
     return frame, plot
 
 
+def create_result_points(tip) -> pg.ScatterPlotItem:
+    """Create the markers shared by every secondary (result) plot."""
+    points = pg.ScatterPlotItem(
+        symbol="o",
+        size=9,
+        pen=pg.mkPen("#234f77"),
+        brush=pg.mkBrush("#397db4"),
+        hoverable=True,
+        hoverSize=12,
+        tip=tip,
+    )
+    points.setZValue(10)
+    return points
+
+
 def active_plot_item(plot: pg.PlotWidget) -> pg.PlotItem:
     """Return the plot item while its widget is open."""
     item = plot.getPlotItem()

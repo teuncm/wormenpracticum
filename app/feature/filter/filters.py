@@ -1,4 +1,6 @@
-from math import isfinite
+import os
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -7,6 +9,30 @@ from scipy.signal import butter, iirnotch, sosfiltfilt, tf2sos
 
 from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
 from app.shared.recording_metadata import recording_sample_rate
+
+# SciPy's IIR filters and NumPy's median release the GIL, so channels of a long
+# recording can be processed in parallel. Each channel is filtered on its own,
+# so splitting the channels does not change any result.
+_CHANNEL_WORKERS = min(8, os.cpu_count() or 1)
+_channel_pool = ThreadPoolExecutor(
+    max_workers=_CHANNEL_WORKERS, thread_name_prefix="filter-channels"
+)
+_PARALLEL_MIN_SAMPLES = 1_000_000
+
+
+def _map_channels(
+    function: Callable[[np.ndarray], np.ndarray], block: np.ndarray
+) -> np.ndarray:
+    """Apply a per-channel operation to rows of a block, in parallel when large."""
+    workers = min(_CHANNEL_WORKERS, block.shape[0])
+    if workers < 2 or block.size < _PARALLEL_MIN_SAMPLES:
+        return function(block)
+    chunks = np.array_split(block, workers)
+    return np.concatenate(list(_channel_pool.map(function, chunks)))
+
+
+def _channel_medians(block: np.ndarray) -> np.ndarray:
+    return np.median(block, axis=1, keepdims=True)
 
 
 def filter_recording(
@@ -17,25 +43,20 @@ def filter_recording(
     if not channels:
         raise ValueError("The recording has no voltage channels.")
 
-    sigma_ms = config.gaussian_sigma_ms
-    if not isfinite(sigma_ms) or sigma_ms < 0:
-        raise ValueError("Gaussian standard deviation must be finite and nonnegative.")
-
     smoothing = None
     coefficients = None
-    if config.smoothing_method is not None or config.suppress_50hz:
+    use_time_filters = config.requires_sample_rate
+    if use_time_filters:
         sample_rate_hz = recording_sample_rate(raw, sample_rate_hz)
         coefficients = _filter_sections(config, sample_rate_hz)
-        if sigma_ms:
-            smoothing = gaussian_filter(sample_rate_hz, sigma_ms / 1000)
+        if config.gaussian_sigma_ms:
+            smoothing = gaussian_filter(sample_rate_hz, config.gaussian_sigma_ms / 1000)
 
     # Pandas copy-on-write keeps the result independent without copying the
     # raw samples and timestamps before replacing the filtered columns.
     filtered = raw.copy(deep=False)
-    if coefficients is None and smoothing is None and not config.remove_dc_offset:
+    if not (use_time_filters or config.remove_dc_offset or config.invert_polarity):
         return filtered
-
-    has_smoothing = coefficients is not None or smoothing is not None
 
     def filter_segment(samples: np.ndarray) -> np.ndarray:
         if coefficients is not None:
@@ -48,16 +69,23 @@ def filter_recording(
     # The stacked copy belongs to this function, so it can be modified in place.
     values = np.stack([raw[column].to_numpy(dtype=float) for column in channels])
     finite = np.isfinite(values)
+    if config.invert_polarity:
+        # Invert all pins together, leaving timestamps and missing samples untouched.
+        np.negative(values, out=values, where=finite)
+
     complete = finite.all(axis=1) if values.shape[1] else np.zeros(len(channels), bool)
     results: dict[str, np.ndarray] = {}
 
     if complete.any():
         block = values if complete.all() else values[complete]
-        if has_smoothing:
+        if coefficients is not None:
+            block = _map_channels(filter_segment, block)
+        elif use_time_filters:
+            # SciPy's Gaussian filter holds the GIL, so threads would only add overhead.
             block = filter_segment(block)
         if config.remove_dc_offset:
             # Short stimulation artifacts can skew a channel's mean.
-            block -= np.median(block, axis=1, keepdims=True)
+            block -= _map_channels(_channel_medians, block)
         complete_columns = (c for c, ok in zip(channels, complete, strict=True) if ok)
         results.update(zip(complete_columns, block, strict=True))
 
@@ -65,7 +93,7 @@ def filter_recording(
         # Filter each uninterrupted run so missing samples don't contaminate a channel.
         samples = values[index]
         valid = finite[index]
-        if has_smoothing:
+        if use_time_filters:
             edges = np.flatnonzero(np.diff(valid, prepend=False, append=False))
             for start, end in edges.reshape(-1, 2):
                 samples[start:end] = filter_segment(samples[start:end])
@@ -92,12 +120,21 @@ def _filter_sections(config: FilterConfig, rate: float) -> np.ndarray | None:
             raise ValueError("Turn off 50 Hz suppression for this sample rate.")
         stages.append(tf2sos(*iirnotch(50, Q=30, fs=rate)))
 
+    if config.high_pass_cutoff_hz:
+        if config.high_pass_cutoff_hz >= nyquist:
+            raise ValueError(
+                f"Set the high-pass cutoff below {nyquist:g} Hz or turn it off."
+            )
+        if 0 < config.low_pass_cutoff_hz <= config.high_pass_cutoff_hz:
+            raise ValueError("Set the high-pass cutoff below the low-pass cutoff.")
+        stages.append(_butterworth_sos(rate, config.high_pass_cutoff_hz, "high"))
+
     if config.smoothing_method == SmoothingMethod.BUTTERWORTH:
         if config.low_pass_cutoff_hz >= nyquist:
             raise ValueError(
                 f"Set the low-pass cutoff below {nyquist:g} Hz or turn it off."
             )
-        stages.append(_lowpass_sos(rate, config.low_pass_cutoff_hz))
+        stages.append(_butterworth_sos(rate, config.low_pass_cutoff_hz, "low"))
 
     return np.vstack(stages) if stages else None
 
@@ -112,8 +149,8 @@ def gaussian_filter(sample_rate: float, sigma_seconds: float):
     return filter
 
 
-def _lowpass_sos(sample_rate: float, cutoff_hz: float, order: int = 4):
-    return butter(order, cutoff_hz, btype="low", fs=sample_rate, output="sos")
+def _butterworth_sos(sample_rate: float, cutoff_hz: float, kind: str, order: int = 4):
+    return butter(order, cutoff_hz, btype=kind, fs=sample_rate, output="sos")
 
 
 def _apply_zero_phase(sos, data: np.ndarray) -> np.ndarray:
@@ -123,7 +160,7 @@ def _apply_zero_phase(sos, data: np.ndarray) -> np.ndarray:
 
 def lowpass_filter(sample_rate: float, cutoff_hz: float, order: int = 4):
     """Build a forward–backward Butterworth low-pass filter."""
-    sos = _lowpass_sos(sample_rate, cutoff_hz, order)
+    sos = _butterworth_sos(sample_rate, cutoff_hz, "low", order)
 
     def filter(data: np.ndarray) -> np.ndarray:
         return _apply_zero_phase(sos, data)

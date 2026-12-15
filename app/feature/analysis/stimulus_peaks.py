@@ -1,8 +1,36 @@
-"""Bounded measurements for single-pin analysis."""
+"""Bounded measurements shared by the analysis plots."""
 
 from dataclasses import dataclass
+from enum import StrEnum
 
 from app.feature.analysis.recording_layout import StimulusResponse, stimulus_window_mask
+
+
+class Measurement(StrEnum):
+    MAXIMUM = "Maximum"
+    MINIMUM = "Minimum"
+    ABSOLUTE = "Maximum absolute"
+    PEAK_TO_PEAK = "Peak-to-peak"
+
+    def measure(
+        self, extrema: dict[str, tuple[float, float]]
+    ) -> tuple[float, float] | None:
+        """Return the representative time and voltage from the cached extrema."""
+        if not extrema:
+            return None
+
+        low, high = extrema["min"], extrema["max"]
+        if self is Measurement.MAXIMUM:
+            return high
+        if self is Measurement.MINIMUM:
+            return low
+        if self is Measurement.ABSOLUTE:
+            # Equal magnitudes use the earlier sample, independent of polarity.
+            time, voltage = max((low, high), key=lambda point: (abs(point[1]), -point[0]))
+            return time, abs(voltage)
+
+        # Speed uses the midpoint in time. IO and Tetanus use the voltage span.
+        return (low[0] + high[0]) / 2, high[1] - low[1]
 
 
 def bounded_extrema(
@@ -20,6 +48,3 @@ class StimulusPeaks:
     response: StimulusResponse
     extrema: dict[str, tuple[float, float]]
 
-    @property
-    def amplitude_v(self) -> float | None:
-        return max((abs(voltage) for _, voltage in self.extrema.values()), default=None)

@@ -63,6 +63,8 @@ def test_import_publishes_one_consistent_state_without_mutating_input():
     ("settings", "depends_on_clock"),
     [
         (FilterConfig(150, False), True),
+        (FilterConfig(0, False, False, high_pass_cutoff_hz=10), True),
+        (FilterConfig(0, False, False, invert_polarity=True), False),
         (FilterConfig(0, True), True),
         (FilterConfig(0, False, gaussian_sigma_ms=0.25), True),
         (FilterConfig(0, False, True), False),
@@ -443,15 +445,47 @@ def test_analysis_model_drives_hidden_tabs_and_prevents_feedback(window):
         assert not view.display_options.maximum.isChecked()
         assert view.trace_clipping.action.isChecked()
     assert window.analyze_tetanus_view.pin_selector.currentText().startswith("Pin 3:")
-    assert (
-        window.analyze_speed_view.ui.pinSpacingLabel.text()
-        == "Adjacent pin spacing: 4 mm"
-    )
+    # Pins 3 and 5 are two intervals apart at the configured 4 mm spacing.
+    assert window.analyze_speed_view.pin_distance.text() == "Pins 3 and 5 are 8 mm apart."
     assert changes.count() == toggles.count() == 2
 
     window.analyze_tetanus_view.pin_selector.setCurrentIndex(4)
     assert analysis.selection["pins"] == "5"
     assert changes.count() == 3
+
+
+def test_vertical_zoom_tracks_all_data_tabs_without_changing_time_ranges(window):
+    model = window.app_model
+    data, saved = gen_dummy_recording(0.02, 3, 4)
+    model.update_recording(data, saved["metadata"], saved["experiment_config"])
+    activate = window.app_view.set_current_tab
+    views = (
+        window.analyze_io_view,
+        window.analyze_speed_view,
+        window.analyze_tetanus_view,
+        window.preview_view,
+    )
+    ranges = []
+    for view in views:
+        activate(view)
+        view.plot_widget.setXRange(0.002, 0.008, padding=0)
+        ranges.append(view.plot_widget.viewRange())
+
+    changes = QSignalSpy(model.analysis.zoom_changed)
+    window.preview_view.vertical_zoom.slider.setValue(100)
+    assert all(view.vertical_zoom.factor == pytest.approx(10) for view in views)
+    assert views[0].plot_widget.viewRange() == ranges[0]
+    model.update_filtered_data(data.copy())
+    for view, (times, volts) in zip(views, ranges, strict=True):
+        activate(view)
+        x, y = view.plot_widget.viewRange()
+        assert x == pytest.approx(times)
+        assert np.ptp(y) == pytest.approx(np.ptp(volts) / 10)
+
+    activate(window.analyze_speed_view)
+    window.analyze_speed_view.vertical_zoom.slider.setValue(50)
+    assert all(view.vertical_zoom.slider.value() == 50 for view in views)
+    assert changes.count() == 2
 
 
 def test_duplicate_device_discovery_is_silent():

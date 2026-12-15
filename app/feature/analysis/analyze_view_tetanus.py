@@ -7,12 +7,13 @@ class AnalyzeTetanusView(SinglePinAnalysisView):
     """Track peak voltage over successive stimuli on one pin."""
 
     def __init__(self) -> None:
-        super().__init__(Ui_AnalyzeTetanusWindow())
+        super().__init__(Ui_AnalyzeTetanusWindow(), "tetanus")
         self.response_plot = TetanusResponsePlot()
         self._setup_plots(self.response_plot, "tetanusPlotSplitter")
 
     def _update_response_plot(self, *, preserve_range: bool) -> None:
         self.response_plot.set_peaks(
             self._response_peaks,
+            mode=self.measurement_selector.measurement,
             preserve_range=preserve_range,
         )

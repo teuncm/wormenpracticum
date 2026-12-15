@@ -27,6 +27,7 @@ class DrawUpdate(Flag):
     GUIDES = auto()
     CLIPPING = auto()
     SAVE_DETAILS = auto()
+    ZOOM = auto()
 
 
 class AnalysisSession:
@@ -63,11 +64,20 @@ class AnalysisSession:
         self._controllers.append(controller)
         view = controller.view
         analysis = self.model.analysis
+        slider = view.vertical_zoom.slider
+        with Blocker(slider):
+            slider.setValue(analysis.zoom_position)
+        slider.valueChanged.connect(analysis.set_zoom_position)
+        analysis.zoom_changed.connect(controller.sync_zoom)
+
         view.display_selection_changed.connect(
             partial(analysis.select, origin=controller)
         )
         for dimension, text in analysis.selection.items():
             view.set_shared_selection(dimension, text)
+
+        if not isinstance(view, PreviewView):
+            view.measurement_selector.bind(analysis)
 
         if isinstance(view, AnalyzeSpeedView):
             analysis.pin_spacing_changed.connect(view.set_pin_spacing)
@@ -129,6 +139,16 @@ class AnalysisController:
         self.session.register(self)
         self.request(DrawUpdate.RECORDING)
 
+    def sync_zoom(self, position: int) -> None:
+        """Mirror the slider immediately and defer hidden plots until activation."""
+        slider = self.view.vertical_zoom.slider
+        if slider.value() == position:
+            return
+
+        with Blocker(slider):
+            slider.setValue(position)
+        self.request(DrawUpdate.ZOOM)
+
     def request(self, update: DrawUpdate) -> None:
         self._pending |= update
         self._draw.request()
@@ -165,6 +185,11 @@ class AnalysisController:
             and not refit
         ):
             view.set_recording_metadata(model.experiment_metadata)
+
+        # A refit already uses the new slider position. A filter-only update
+        # preserves the viewport, so it still needs the pending vertical change.
+        if pending & DrawUpdate.ZOOM and not refit:
+            view.trace_panel.update_vertical_scale()
 
         if full:
             view.set_data(

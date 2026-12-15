@@ -13,7 +13,7 @@ from app.feature.analysis.recording_layout import (
     StimulusWindow,
     stimulus_window_mask,
 )
-from app.shared.view_helpers import active_plot_item, sync_vertical_guides
+from app.shared.view_helpers import Blocker, active_plot_item, sync_vertical_guides
 
 
 def create_peak_markers(
@@ -135,11 +135,18 @@ class DetectionRegionEditor(QObject):
         """Return the last valid inclusive lower and upper bounds."""
         return self._bounds_ms
 
+    @staticmethod
+    def _read_bound(edit: QLineEdit, previous: float | None) -> float | None:
+        """Keep the exact value when the other field is edited."""
+        if previous is not None and not edit.isModified() and edit.text() == f"{previous:.3f}":
+            return previous
+        return parse_region_bound(edit.text())
+
     def apply(self) -> bool:
         """Validate both fields, retaining the last valid bounds on errors."""
         try:
-            lower = parse_region_bound(self.start_edit.text())
-            upper = parse_region_bound(self.end_edit.text())
+            lower = self._read_bound(self.start_edit, self._bounds_ms[0])
+            upper = self._read_bound(self.end_edit, self._bounds_ms[1])
             if lower is not None and upper is not None and lower > upper:
                 raise ValueError("Detection start must not exceed detection end.")
         except ValueError as exc:
@@ -149,8 +156,11 @@ class DetectionRegionEditor(QObject):
             return False
         self._bounds_ms = (lower, upper)
         self.error_label.clear()
-        self.start_edit.setStyleSheet("")
-        self.end_edit.setStyleSheet("")
+        for edit, value in ((self.start_edit, lower), (self.end_edit, upper)):
+            edit.setStyleSheet("")
+            with Blocker(edit):
+                edit.setText("" if value is None else f"{value:.3f}")
+
         self.changed.emit()
         return True
 
@@ -162,7 +172,9 @@ class DetectionRegionEditor(QObject):
             edit = self.end_edit
         else:
             raise ValueError("Bound side must be 'start' or 'end'.")
-        edit.setText(f"{value_ms:.12g}")
+        with Blocker(edit):
+            edit.setText(str(value_ms))
+            edit.setModified(True)
         return self.apply()
 
     def set_bound_from_click(

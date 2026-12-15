@@ -10,6 +10,7 @@ import shiboken6
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from scipy.signal import butter, sosfiltfilt
 
 from app.app_model import AppModel
 from app.feature.filter import filter_controller as filter_module
@@ -74,7 +75,10 @@ def test_filter_editor_offers_apply_without_resizing_the_form(apply_filter):
         app.processEvents()
 
 
-@pytest.mark.parametrize("control_name", ["smoothing_enabled", "suppress_50hz", "remove_dc"])
+@pytest.mark.parametrize(
+    "control_name",
+    ["smoothing_enabled", "high_pass_enabled", "suppress_50hz", "remove_dc", "invert_polarity"],
+)
 def test_filter_checkboxes_wait_for_manual_apply(control_name):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -125,6 +129,8 @@ def test_filter_controls_keep_slider_and_checkbox_positions():
     controls.show_applied_config(None)
     widgets = (
         controls.cutoff_slider,
+        controls.high_pass_slider,
+        controls.invert_polarity,
         controls.suppress_50hz,
         controls.remove_dc,
         controls.auto_apply,
@@ -189,6 +195,98 @@ def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
         release.set()
         controls.deleteLater()
         app.processEvents()
+
+
+def test_invert_all_pins_without_a_clock_preserves_gaps_and_raw_data():
+    raw = pd.DataFrame({
+        "pin1": [2, -3, 0, 1],
+        "pin2": [np.nan, 0.25, np.inf, -np.inf],
+    })
+    original = raw.copy()
+    config = FilterConfig(0, False, False, invert_polarity=True)
+    filtered = filter_recording(raw, config, None)
+
+    np.testing.assert_array_equal(filtered["pin1"], [-2, 3, 0, -1])
+    np.testing.assert_array_equal(filtered["pin2"], [np.nan, -0.25, np.inf, -np.inf])
+    pd.testing.assert_frame_equal(raw, original)
+
+
+@pytest.mark.parametrize("low_pass", [0, 200])
+def test_high_pass_uses_one_fourth_order_forward_backward_pass(low_pass):
+    times = np.arange(600) / 1000
+    first = np.sin(2 * np.pi * 5 * times) + np.sin(2 * np.pi * 90 * times)
+    second = first.copy()
+    second[251:254] = np.nan
+    raw = pd.DataFrame({"t_(s)": times, "pin1": first, "pin2": second})
+    config = FilterConfig(low_pass, False, False, high_pass_cutoff_hz=20)
+    result = filter_recording(raw, config, None)
+
+    sections = butter(4, 20, btype="highpass", fs=1000, output="sos")
+    if low_pass:
+        sections = np.vstack([sections, butter(4, low_pass, fs=1000, output="sos")])
+    np.testing.assert_allclose(
+        result["pin1"], sosfiltfilt(sections, first, padtype=None), atol=1e-12
+    )
+    for run in (slice(0, 251), slice(254, None)):
+        np.testing.assert_allclose(
+            result["pin2"].iloc[run], sosfiltfilt(sections, second[run], padtype=None),
+            atol=1e-12,
+        )
+    assert result["pin2"].iloc[251:254].isna().all()
+    np.testing.assert_array_equal(result["t_(s)"], times)
+
+
+def test_high_pass_and_inversion_apply_across_stimulus_boundaries(apply_filter):
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, controls)
+    times = np.arange(600) / 1000
+    raw = pd.DataFrame({"t_(s)": times, "pin1": times, "pin2": -times})
+    raw.loc[299, "pin1"] += 1
+    metadata = {"sample_rate_hz": 1000, "stimulus_count": 2, "stimulus_size_samples": 300}
+    try:
+        assert not controls.high_pass_enabled.isEnabled()
+        assert not controls.invert_polarity.isEnabled()
+        model.update_recording(raw, metadata, {})
+        assert not controls.high_pass_enabled.isChecked()
+        assert not controls.high_pass_slider.isEnabled()
+        assert not controls.invert_polarity.isChecked()
+
+        controls.high_pass_enabled.setChecked(True)
+        controls.high_pass_slider.setValue(30)
+        assert controls.high_pass_cutoff.value() == pytest.approx(49.91)
+        controls.high_pass_cutoff.setValue(20)
+        controls.invert_polarity.setChecked(True)
+        _wait_until(lambda: model.applied_filter_config == controls.to_config())
+
+        sos = butter(4, 20, btype="highpass", fs=1000, output="sos")
+        expected = -sosfiltfilt(sos, raw[["pin1", "pin2"]].to_numpy(), axis=0, padtype=None)
+        for _ in range(2):
+            filtered = model.filtered_data_df
+            assert filtered is not None
+            np.testing.assert_allclose(filtered[["pin1", "pin2"]], expected)
+            np.testing.assert_array_equal(filtered["t_(s)"], times)
+            apply_filter(controller)
+
+        saved = model.export_state()
+        assert saved["filter_config"]["high_pass_cutoff_hz"] == 20
+        assert saved["filter_config"]["invert_polarity"]
+        controls.high_pass_cutoff.setValue(500)
+        apply_filter(controller)
+        assert "below 500 Hz" in controls.status.text()
+        assert model.export_state() == saved
+        pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
+        pd.testing.assert_frame_equal(model.raw_data_df, raw)
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_high_pass_must_be_below_low_pass():
+    raw = pd.DataFrame({"pin1": [0.0, 1.0, 0.0]})
+    with pytest.raises(ValueError, match="below the low-pass cutoff"):
+        filter_recording(raw, FilterConfig(100, False, False, high_pass_cutoff_hz=100), 1000)
 
 
 def test_gaussian_smoothing_is_centered_and_respects_recording_gaps():
@@ -535,7 +633,7 @@ def _wait_until(condition, timeout_ms=5000):
 
 
 def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatch):
-    """Worker completion is delivered by a queued signal; queued edits run afterwards."""
+    """Each finished result is shown at once; the queued newest edit runs afterwards."""
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     controls = FilterControls()
@@ -568,12 +666,15 @@ def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatc
         app.processEvents()
         release.set()
 
-        final = FilterConfig(0, True, False)
+        first, final = FilterConfig(0, False, True), FilterConfig(0, True, False)
         _wait_until(lambda: controller._running is None and len(calls) >= 2)
         _wait_until(lambda: model.applied_filter_config == final)
-        assert calls[-1] == final
+        assert calls == [first, final]
         assert model.filter_config == final
-        assert published == [final]
+        # The superseded result is shown while the newest edit is filtered.
+        assert published == [first, final]
+        # Showing it did not reset the editor to the older settings.
+        assert controls.to_config() == final
         pd.testing.assert_frame_equal(model.filtered_data_df, filter_recording(raw, final, 1000))
     finally:
         release.set()
@@ -616,3 +717,92 @@ def test_destroying_the_controller_during_filtering_is_harmless(monkeypatch):
     running[1].result(timeout=5)
     app.processEvents()
     assert errors == []
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        FilterConfig(0, True, True, gaussian_sigma_ms=0.1),
+        FilterConfig(2000, True, True),
+        FilterConfig(2000, False, False, high_pass_cutoff_hz=1, invert_polarity=True),
+        FilterConfig(0, False, True),
+    ],
+)
+def test_parallel_channel_filtering_matches_one_pass(monkeypatch, config):
+    from app.feature.filter import filters
+
+    rng = np.random.default_rng(7)
+    times = np.arange(2_000) / 10_000
+    raw = pd.DataFrame(
+        {"t_(s)": times}
+        | {f"pin{pin}": rng.normal(pin, 0.01, times.size) for pin in range(1, 12)}
+    )
+    raw.loc[[50, 51, 900], "pin4"] = np.nan
+
+    monkeypatch.setattr(filters, "_PARALLEL_MIN_SAMPLES", np.inf)
+    expected = filter_recording(raw, config, 10_000)
+
+    calls = []
+    real_map = filters._channel_pool.map
+
+    def record(function, chunks):
+        chunks = list(chunks)
+        calls.append(len(chunks))
+        return real_map(function, chunks)
+
+    monkeypatch.setattr(filters, "_PARALLEL_MIN_SAMPLES", 0)
+    monkeypatch.setattr(filters, "_CHANNEL_WORKERS", 4)
+    monkeypatch.setattr(filters._channel_pool, "map", record)
+    parallel = filter_recording(raw, config, 10_000)
+
+    # The complete channels are split into several groups for every stage.
+    assert calls and all(count == 4 for count in calls)
+    pd.testing.assert_frame_equal(parallel, expected, check_exact=True)
+
+
+def test_live_filter_keeps_updating_while_the_slider_moves(monkeypatch):
+    """A filter slower than the slider still shows results during a drag."""
+    import time
+
+    from PySide6.QtCore import Qt
+
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, controls)
+    assert controller._live_update.timerType() == Qt.TimerType.PreciseTimer
+
+    def slow(raw, config, sample_rate):
+        time.sleep(0.04)
+        return filter_recording(raw, config, sample_rate)
+
+    monkeypatch.setattr(filter_module, "filter_recording", slow)
+    published = []
+    model.filtered_data_changed.connect(
+        lambda: published.append(model.applied_filter_config)
+    )
+    raw = pd.DataFrame({"t_(s)": np.arange(500) / 1000, "pin1": np.sin(np.arange(500))})
+    try:
+        model.update_filter_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.25))
+        model.update_recording(raw, {}, {})
+        controls.auto_apply.setChecked(True)
+        slider = controls.gaussian_slider
+        slider.setSliderDown(True)
+        # Move the slider every 10 ms, faster than one filter run, for 0.6 s.
+        for position in range(300, 360):
+            slider.setSliderPosition(position)
+            QTest.qWait(10)
+        during_drag = len(published)
+        slider.setSliderDown(False)
+
+        final = controls.to_config()
+        _wait_until(lambda: model.applied_filter_config == final)
+        assert during_drag >= 3
+        assert published[-1] == final
+        assert controls.to_config() == final
+        pd.testing.assert_frame_equal(
+            model.filtered_data_df, filter_recording(raw, final, 1000)
+        )
+    finally:
+        controls.deleteLater()
+        app.processEvents()

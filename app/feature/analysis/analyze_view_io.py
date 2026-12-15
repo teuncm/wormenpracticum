@@ -7,13 +7,14 @@ class AnalyzeIOView(SinglePinAnalysisView):
     """Compare response magnitudes with the stimulation voltage."""
 
     def __init__(self) -> None:
-        super().__init__(Ui_AnalyzeIOWindow())
+        super().__init__(Ui_AnalyzeIOWindow(), "io")
         self.response_plot = IOResponsePlot()
         self._setup_plots(self.response_plot, "ioPlotSplitter")
 
     def _update_response_plot(self, *, preserve_range: bool) -> None:
         self.response_plot.set_peaks(
             self._response_peaks,
+            mode=self.measurement_selector.measurement,
             has_bounds=None not in self._detection_region_ms,
             preserve_range=preserve_range,
         )

@@ -1,5 +1,4 @@
 import pandas as pd
-import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QLabel,
@@ -13,6 +12,7 @@ from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
     focused_display_id,
 )
+from app.feature.analysis.measurement_selector import MeasurementSelector
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
     bind_range_errors,
@@ -34,6 +34,7 @@ from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.view_helpers import (
     Blocker,
     create_plot_widget,
+    create_result_points,
     plot_scene,
     set_optional_text,
     setup_ui_custom,
@@ -59,9 +60,8 @@ class AnalyzeSpeedView(QWidget):
         )
 
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
-        self.ui.pinSpacingLabel.setText(f"Adjacent pin spacing: {self._pin_spacing_mm:g} mm")
         self.pins_selector = QLineEdit(self)
-        self.pins_selector.setPlaceholderText("All pins")
+        self.pins_selector.setPlaceholderText("All")
         self.pins_selector.setAccessibleName("Pins on display")
         self.pins_selector.setToolTip(
             "Enter pin numbers or ranges, for example 1, 3-5."
@@ -77,6 +77,8 @@ class AnalyzeSpeedView(QWidget):
             form=self.ui.selectionLayout,
         )
         timing_controls.insertRow(2, self.pins_error)
+        self.measurement_selector = MeasurementSelector(timing_controls, "speed")
+        self.measurement_selector.changed.connect(self._update_peak_timing)
 
         setup_ui_custom(self)
         self.trace_panel = AnalysisTracePanel(self, x_label="Time within stimulus")
@@ -89,20 +91,13 @@ class AnalyzeSpeedView(QWidget):
         timing_panel, self.timing_plot = create_plot_widget(
             title="Peak timing across pins",
             x_label="Distance from pin 1",
-            x_units="mm",
+            x_units="m",
             y_label="Peak time",
-            y_units="ms",
+            y_units="s",
             view_box=self._timing_view_box,
         )
-        for axis in ("bottom", "left"):
-            self.timing_plot.getAxis(axis).enableAutoSIPrefix(False)
-        self.timing_points = pg.ScatterPlotItem(
-            symbol="d",
-            size=9,
-            brush=pg.mkBrush("#397db4"),
-            hoverable=True,
-            tip=self._timing_tooltip,
-        )
+        # Points use metres and seconds so the axes can pick the best SI prefix.
+        self.timing_points = create_result_points(self._timing_tooltip)
         self.timing_plot.addItem(self.timing_points)
         self.pin_distance = QLabel()
         self.pin_distance.setWordWrap(True)
@@ -155,7 +150,6 @@ class AnalyzeSpeedView(QWidget):
             return
 
         self._pin_spacing_mm = spacing_mm
-        self.ui.pinSpacingLabel.setText(f"Adjacent pin spacing: {spacing_mm:g} mm")
         self._update_peak_timing()
 
     def set_data(
@@ -182,7 +176,7 @@ class AnalyzeSpeedView(QWidget):
         self._channels = layout.ordered_channels
         self._pin_numbers = layout.pin_numbers
         self._physical_pins = layout.physical_pins
-        self.ui.pinSpacingLabel.setToolTip(
+        self.timing_plot.setToolTip(
             "Unlabeled channels use CSV order for display. Distance requires a physical pin number."
             if any(pin not in self._physical_pins for pin in self._pin_numbers.values())
             else ""
@@ -276,7 +270,7 @@ class AnalyzeSpeedView(QWidget):
         times = times - times[0]
 
         pins = tuple(f"Pin {self._pin_numbers[column]}" for column in channels)
-        self.trace_panel.stack.prepare(pins, 0, reuse=preserve_range)
+        self.trace_panel.stack.prepare(pins, 0)
         for rank, (column, trace) in enumerate(zip(channels, self.curves, strict=True)):
             pin = self._pin_numbers[column]
             samples = segment[column].to_numpy()
@@ -331,12 +325,15 @@ class AnalyzeSpeedView(QWidget):
     @staticmethod
     def _timing_tooltip(x: float, y: float, data: int) -> str:
         """Show the pin number, distance in millimetres, and peak time."""
-        return f"Pin {data}\nDistance: {x:g} mm\nPeak time: {y:.6g} ms"
+        return f"Pin {data}\nDistance: {x * 1000:g} mm\nPeak time: {y * 1000:.6g} ms"
 
     def _update_peak_timing(self, *, preserve_range: bool = False) -> None:
-        """Show one timing peak per usable pin at its physical distance."""
-        # Use the same bounded maxima as the trace markers, even when hidden.
-        maxima = {peak.rank: peak for peak in self._extrema if peak.kind == "max"}
+        """Show one timing point per usable pin at its physical distance."""
+        # Use the same bounded extrema as the trace markers, even when hidden.
+        extrema: dict[int, dict[str, tuple[float, float]]] = {}
+        for peak in self._extrema:
+            extrema.setdefault(peak.rank, {})[peak.kind] = (peak.time_s, peak.voltage_v)
+        mode = self.measurement_selector.measurement
         had_points = bool(self.timing_points.points().size)
         timing = []
         distances = {}
@@ -345,9 +342,9 @@ class AnalyzeSpeedView(QWidget):
                 continue
             distance_mm = (pin - 1) * self._pin_spacing_mm
             distances[pin] = distance_mm
-            peak = maxima.get(rank)
-            if peak is not None:
-                timing.append({"pos": (distance_mm, peak.time_s * 1000), "data": pin})
+            measured = mode.measure(extrema.get(rank, {}))
+            if measured is not None:
+                timing.append({"pos": (distance_mm / 1000, measured[0]), "data": pin})
 
         self.timing_points.setData(timing)
         count = len(self._pin_responses)
@@ -373,7 +370,7 @@ class AnalyzeSpeedView(QWidget):
             if first_mm == last_mm:
                 first_mm -= self._pin_spacing_mm / 2
                 last_mm += self._pin_spacing_mm / 2
-            self._timing_view_box.fit_x(first_mm, last_mm, padding=0.05)
+            self._timing_view_box.fit_x(first_mm / 1000, last_mm / 1000, padding=0.05)
 
     def _apply_detection_region(self) -> None:
         """Validate region edits through the shared editor."""

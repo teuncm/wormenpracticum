@@ -91,11 +91,11 @@ class Ui_PreviewWindow(object):
     def retranslateUi(self, PreviewWindow):
         PreviewWindow.setWindowTitle(QCoreApplication.translate("PreviewWindow", u"Preview", None))
         self.title_controls.setText(QCoreApplication.translate("PreviewWindow", u"Data preview", None))
-        self.pinsLineEdit.setPlaceholderText(QCoreApplication.translate("PreviewWindow", u"All (e.g. 1,3,5-8)", None))
+        self.pinsLineEdit.setPlaceholderText(QCoreApplication.translate("PreviewWindow", u"All", None))
 #if QT_CONFIG(tooltip)
         self.pinsLineEdit.setToolTip(QCoreApplication.translate("PreviewWindow", u"Physical pin IDs. Leave blank to display all available pins.", None))
 #endif // QT_CONFIG(tooltip)
-        self.stimuliLineEdit.setPlaceholderText(QCoreApplication.translate("PreviewWindow", u"All (e.g. 1,3,5-8)", None))
+        self.stimuliLineEdit.setPlaceholderText(QCoreApplication.translate("PreviewWindow", u"All", None))
 #if QT_CONFIG(tooltip)
         self.stimuliLineEdit.setToolTip(QCoreApplication.translate("PreviewWindow", u"One-based stimulus numbers. Leave blank to display all available stimuli.", None))
 #endif // QT_CONFIG(tooltip)
