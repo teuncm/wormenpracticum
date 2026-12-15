@@ -11,11 +11,11 @@ from app.app_controller import AppController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.io_recording import bounded_extrema
 from app.feature.analysis.recording_layout import StimulusResponse
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
 )
+from app.feature.analysis.stimulus_peaks import bounded_extrema
 from app.feature.filter.filter_config import SmoothingMethod
 from tools.worm_recording_gen import gen_dummy_recording
 
@@ -96,13 +96,12 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         view.set_data(data, metadata, payload["experiment_config"])
         if isinstance(view, AnalyzeSpeedView):
             view.ui.stimulusComboBox.setCurrentIndex(1)
-        if isinstance(view, AnalyzeIOView):
+        if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
             view.pin_selector.setCurrentIndex(1)
         apply_bounds(view)
 
         points = view.peak_markers.points()
-        expected_points = 8 if isinstance(view, AnalyzeTetanusView) else 4
-        assert len(points) == expected_points
+        assert len(points) == 4
         assert {point.data().get("voltage_v", point.pos().y()) for point in points} == {
             -2.0,
             3.0,
@@ -113,7 +112,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         assert len(view.guide_lines["start"]) == (
             1 if isinstance(view, AnalyzeSpeedView) else 2
         )
-        if isinstance(view, AnalyzeIOView):
+        if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
             view.pin_selector.setCurrentIndex(0)
             assert view._detection_region_ms == (5.0, 8.0)
             view.pin_selector.setCurrentIndex(1)
@@ -123,12 +122,12 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
             view.ui.stimulusComboBox.setCurrentIndex(1)
 
         before = np.array(view.plot_widget.viewRange())
-        curves = [view.curve] if isinstance(view, AnalyzeIOView) else list(view.curves)
+        curves = [view.curve] if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else list(view.curves)
         apply_bounds(view, "100", "101")
         assert len(view.peak_markers.points()) == 0
         assert np.array_equal(view.plot_widget.viewRange(), before)
         assert curves == (
-            [view.curve] if isinstance(view, AnalyzeIOView) else list(view.curves)
+            [view.curve] if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else list(view.curves)
         )
 
         apply_bounds(view, "5", "8")

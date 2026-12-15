@@ -6,7 +6,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QDoubleSpinBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
-from app.feature.analysis.io_recording import StimulusPeaks
+from app.feature.analysis.stimulus_peaks import StimulusPeaks
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.view_helpers import (
     active_plot_item,

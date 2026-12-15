@@ -1,44 +1,67 @@
 import copy
-import dataclasses
-from math import isclose
+from dataclasses import asdict, dataclass, field, replace
+from enum import Flag, auto
+from math import isclose, isfinite
 
 import pandas as pd
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import Signal
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.analysis.analysis_model import AnalysisModel
+from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import (
     DEFAULT_FILTER_CONFIG,
-    DEFAULT_LIMIT_V,
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
 )
+from app.shared.model_updates import Model, model_update
 from app.shared.recording_metadata import recording_sample_rate
 
 
-class AppModel(QObject):
-    """Own the experiment configuration, recording, and derived data."""
+class Change(Flag):
+    """Sections affected by one committed operation."""
 
-    # Current design and recorded state.
-    stim_config: StimulusConfig
-    protocol_config: ProtocolConfig
-    filter_config: FilterConfig
-    experiment_config: dict
-    experiment_metadata: dict
-    raw_data_df: pd.DataFrame | None
+    STIMULUS = auto()
+    PROTOCOL = auto()
+    FILTER = auto()
+    RECORDING = auto()
+    LAYOUT = auto()
+    SAMPLES = auto()
+    SAVE_DETAILS = auto()
 
-    # Derived waveform and filtered samples used by the views.
-    stim_generator: StimulusGenerator
-    # The filtered frame initially points to the raw recording until a filter is applied.
-    filtered_data_df: pd.DataFrame | None
 
+@dataclass(frozen=True, eq=False)
+class _Experiment:
+    """Replace the entire snapshot before any synchronous Qt slot can run."""
+
+    generator: StimulusGenerator
+    protocol: ProtocolConfig
+    filters: FilterConfig
+    metadata: dict = field(default_factory=dict)
+    config: dict = field(default_factory=dict)
+    raw: pd.DataFrame | None = None
+    filtered: pd.DataFrame | None = None
+    rate_hz: float | None = None
+    applied: FilterConfig | None = None
+
+
+def _frame_snapshot(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    """Pandas 3 copy-on-write isolates edits without duplicating sample buffers."""
+    return frame.copy(deep=False) if frame is not None else None
+
+
+class AppModel(Model):
+    """Own the experiment. Only model methods may replace committed state."""
+
+    # Multi-section subscribers receive one notification, even on import or reset.
+    state_changed = Signal(object)
     stim_config_changed = Signal()
     protocol_config_changed = Signal()
     filter_config_changed = Signal()
-
     recording_changed = Signal()
     recording_layout_changed = Signal()
     filtered_data_changed = Signal()
@@ -46,103 +69,176 @@ class AppModel(QObject):
 
     def __init__(self):
         super().__init__()
+        self.analysis = AnalysisModel(self)
+        self._layout: RecordingLayout | None = None
+        self._state = _Experiment(
+            StimulusGenerator(copy.deepcopy(DEFAULT_STIMULUS_CONFIG)),
+            copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
+            copy.deepcopy(DEFAULT_FILTER_CONFIG),
+        )
 
-        self.stim_config = copy.deepcopy(DEFAULT_STIMULUS_CONFIG)
-        self._stimulus_voltage_limit_v = DEFAULT_LIMIT_V
-        self.protocol_config = copy.deepcopy(DEFAULT_PROTOCOL_CONFIG)
-        self.filter_config = copy.deepcopy(DEFAULT_FILTER_CONFIG)
+    @property
+    def stim_generator(self) -> StimulusGenerator:
+        return self._state.generator
 
-        self.experiment_config = {}
-        self.experiment_metadata = {}
-        self.raw_data_df = None
-        self.recording_rate_hz: float | None = None
+    @property
+    def stim_config(self) -> StimulusConfig:
+        return self.stim_generator.config
 
-        self.stim_generator = StimulusGenerator(self.stim_config)
-        self.filtered_data_df = None
-        self.applied_filter_config: FilterConfig | None = None
+    @property
+    def protocol_config(self) -> ProtocolConfig:
+        return copy.deepcopy(self._state.protocol)
 
-    def export_state(self):
-        """Export editable experiment settings for saving or resetting."""
+    @property
+    def filter_config(self) -> FilterConfig:
+        return self._state.filters
+
+    @property
+    def experiment_config(self) -> dict:
+        return copy.deepcopy(self._state.config)
+
+    @property
+    def experiment_metadata(self) -> dict:
+        return copy.deepcopy(self._state.metadata)
+
+    @property
+    def raw_data_df(self) -> pd.DataFrame | None:
+        return _frame_snapshot(self._state.raw)
+
+    @property
+    def filtered_data_df(self) -> pd.DataFrame | None:
+        return _frame_snapshot(self._state.filtered)
+
+    @property
+    def recording_rate_hz(self) -> float | None:
+        return self._state.rate_hz
+
+    @property
+    def applied_filter_config(self) -> FilterConfig | None:
+        return self._state.applied
+
+    def recording_layout(self) -> RecordingLayout:
+        """Derive the shared analysis layout lazily from the current recording."""
+        if self._layout is None:
+            self._layout = RecordingLayout.from_recording(
+                self._state.filtered, self._state.metadata, self.experiment_config
+            )
+        return self._layout
+
+    def _commit(self, state: _Experiment, changes: Change) -> None:
+        """Publish a complete snapshot before notifying any interested section."""
+        if not changes:
+            return
+
+        # Invalidate before the first slot runs, regardless of connection order.
+        if changes & (Change.RECORDING | Change.LAYOUT):
+            self._layout = None
+        self._state = state
+        self.state_changed.emit(changes)
+        if changes & Change.STIMULUS:
+            self.stim_config_changed.emit()
+        if changes & Change.PROTOCOL:
+            self.protocol_config_changed.emit()
+        if changes & Change.FILTER:
+            self.filter_config_changed.emit()
+        if changes & Change.RECORDING:
+            self.recording_changed.emit()
+        if changes & Change.LAYOUT:
+            self.recording_layout_changed.emit()
+        if changes & Change.SAMPLES:
+            self.filtered_data_changed.emit()
+        if changes & Change.SAVE_DETAILS:
+            self.recording_metadata_changed.emit(copy.deepcopy(state.metadata))
+
+    def export_state(self) -> dict:
+        """Export editable experiment settings using the existing JSON keys."""
         return {
             "stim_config": self.stim_config.to_dict(),
-            "protocol_config": dataclasses.asdict(self.protocol_config),
-            "filter_config": dataclasses.asdict(self.filter_config),
+            "protocol_config": asdict(self.protocol_config),
+            "filter_config": asdict(self.filter_config),
         }
 
-    def import_state(self, state: dict):
-        """Decode the entire import before publishing any part of it to Qt."""
-        protocol = (
-            ProtocolConfig(**state["protocol_config"])
-            if "protocol_config" in state
-            else None
+    @model_update
+    def new_experiment(self) -> None:
+        """Reset the design and recording together, retaining the user voltage limit."""
+        design = DEFAULT_STIMULUS_CONFIG.to_dict()
+        design["limit_v"] = self.stim_config.limit_v
+        state = _Experiment(
+            StimulusGenerator(StimulusConfig.from_dict(design)),
+            copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
+            copy.deepcopy(DEFAULT_FILTER_CONFIG),
         )
-        filters = (
-            FilterConfig(**state["filter_config"]) if "filter_config" in state else None
+        self._commit(
+            state, Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING
         )
-        generator = None
+
+    @model_update
+    def import_state(self, state: dict) -> None:
+        """Stage every section first. A failed import leaves the old snapshot intact."""
+        candidate = self._state
+        changes = Change(0)
         if "stim_config" in state:
             design = StimulusConfig.from_dict(
-                state["stim_config"] | {"limit_v": self._stimulus_voltage_limit_v}
+                state["stim_config"] | {"limit_v": self.stim_config.limit_v}
             )
             if design != self.stim_config:
-                generator = StimulusGenerator(design)
+                candidate = replace(candidate, generator=self._generator(design))
+                changes |= Change.STIMULUS
 
-        layout_changed = "experiment_config" in state or "experiment_metadata" in state
-        if layout_changed:
-            self._set_recording_layout(
-                state.get("experiment_metadata", self.experiment_metadata),
-                state.get("experiment_config", self.experiment_config),
+        # Explicit imports restore pending editor drafts even for an unchanged preset.
+        if "protocol_config" in state:
+            candidate = replace(
+                candidate, protocol=ProtocolConfig(**state["protocol_config"])
             )
+            changes |= Change.PROTOCOL
+        if "filter_config" in state:
+            candidate = replace(
+                candidate, filters=FilterConfig(**state["filter_config"])
+            )
+            changes |= Change.FILTER
 
-        if generator is not None:
-            self.stim_config = generator.config
-            self.stim_generator = generator
-        if protocol is not None:
-            self.protocol_config = protocol
-        if filters is not None:
-            self.filter_config = filters
+        if "experiment_config" in state or "experiment_metadata" in state:
+            candidate = self._with_layout(
+                candidate,
+                state.get("experiment_metadata", candidate.metadata),
+                state.get("experiment_config", candidate.config),
+            )
+            changes |= Change.LAYOUT
 
-        # A reset also restores any uncommitted editor values in the imported sections.
-        if generator is not None:
-            self.stim_config_changed.emit()
-        if protocol is not None:
-            self.protocol_config_changed.emit()
-        if filters is not None:
-            self.filter_config_changed.emit()
-        if layout_changed:
-            self.recording_layout_changed.emit()
+        self._commit(candidate, changes)
 
-    def clear_experiment_data(self):
-        """Clear samples and recorded settings as one change."""
+    def clear_experiment_data(self) -> None:
         self.update_recording(None, {}, {})
 
-    def update_raw_data(self, df: pd.DataFrame):
+    def update_raw_data(self, df: pd.DataFrame) -> None:
         """Replace the recording with samples that have no accompanying metadata."""
-        if self.raw_data_df is not df:
-            self.update_recording(df, {}, {})
+        self.update_recording(df, {}, {})
 
-    def update_recording(self, df: pd.DataFrame | None, metadata: dict, config: dict):
-        """Replace a recording and its settings together before notifying views."""
-        self.raw_data_df = df
-        self.filtered_data_df = df
-        self.applied_filter_config = None
-        self._set_recording_layout(metadata, config)
-        self.recording_changed.emit()
+    @model_update
+    def update_recording(
+        self, df: pd.DataFrame | None, metadata: dict, config: dict
+    ) -> None:
+        """Replace both frames, the recorded settings and the clock in one operation."""
+        raw = _frame_snapshot(df)
+        state = replace(self._state, raw=raw, filtered=raw, applied=None)
+        self._commit(self._with_layout(state, metadata, config), Change.RECORDING)
 
-    def _set_recording_layout(self, metadata: dict, config: dict) -> None:
+    @staticmethod
+    def _with_layout(state: _Experiment, metadata: dict, config: dict) -> _Experiment:
         """Invalidate clock-dependent samples when attaching a different clock."""
+        if not isinstance(metadata, dict) or not isinstance(config, dict):
+            raise TypeError("Recording metadata and configuration must be objects.")
+
         rate = None
-        if self.raw_data_df is not None:
+        if state.raw is not None:
             try:
-                rate = recording_sample_rate(
-                    self.raw_data_df, metadata.get("sample_rate_hz")
-                )
+                rate = recording_sample_rate(state.raw, metadata.get("sample_rate_hz"))
             except (TypeError, ValueError):
                 # Median correction and continuous preview also work without a clock.
                 pass
 
-        applied = self.applied_filter_config
-        previous = self.recording_rate_hz
+        applied = state.applied
+        previous = state.rate_hz
         same_rate = previous == rate or (
             previous is not None and rate is not None and isclose(previous, rate)
         )
@@ -151,98 +247,134 @@ class AppModel(QObject):
             and applied
             and (applied.smoothing_method is not None or applied.suppress_50hz)
         ):
-            self.filtered_data_df = self.raw_data_df
-            self.applied_filter_config = None
+            state = replace(state, filtered=state.raw, applied=None)
 
-        self.recording_rate_hz = rate
-        self.experiment_metadata = copy.deepcopy(metadata)
-        self.experiment_config = copy.deepcopy(config)
+        return replace(
+            state,
+            rate_hz=rate,
+            metadata=copy.deepcopy(metadata),
+            config=copy.deepcopy(config),
+        )
 
-    def update_recording_metadata(self, metadata: dict, config: dict):
+    @model_update
+    def update_recording_metadata(self, metadata: dict, config: dict) -> None:
         """Attach metadata and notify consumers of the new layout once."""
-        self._set_recording_layout(metadata, config)
-        self.recording_layout_changed.emit()
+        self._commit(self._with_layout(self._state, metadata, config), Change.LAYOUT)
 
+    @model_update
     def mark_recording_saved(self, metadata: dict) -> None:
-        """Publish save details without resetting analysis, filtering or zoom."""
-        self.experiment_metadata = copy.deepcopy(metadata)
-        self.recording_metadata_changed.emit(self.experiment_metadata)
-
-    def update_filtered_data(
-        self,
-        df: pd.DataFrame,
-        *,
-        applied_config: FilterConfig | None = None,
-        commit_settings: bool = True,
-    ):
-        """Publish the samples and the settings used to produce them together."""
-        # Applying an identity filter still replaces the initial raw-data alias.
-        if (
-            applied_config == self.applied_filter_config
-            and self.filtered_data_df is not None
-            and self.filtered_data_df is not self.raw_data_df
-            and self.filtered_data_df.equals(df)
-        ):
-            if commit_settings and applied_config is not None:
-                self.update_filter_config(applied_config)
+        """A save can add file details, but cannot silently change the recording layout."""
+        details = self._state.metadata | copy.deepcopy(metadata)
+        if details == self._state.metadata:
             return
 
-        self.filtered_data_df = df
-        self.applied_filter_config = applied_config
-        if commit_settings and applied_config is not None:
-            self.update_filter_config(applied_config)
-        self.filtered_data_changed.emit()
+        # A standalone save may add the sample rate inferred from the CSV.
+        layout_keys = (
+            "stimulus_count",
+            "stimulus_size_samples",
+            "sample_count",
+            "pin_channels",
+        )
+        if any(
+            details.get(key) != self._state.metadata.get(key) for key in layout_keys
+        ) or (
+            "sample_rate_hz" in metadata
+            and metadata["sample_rate_hz"] != self.recording_rate_hz
+        ):
+            raise ValueError("Saving cannot change the recording layout.")
 
+        self._commit(replace(self._state, metadata=details), Change.SAVE_DETAILS)
+
+    @model_update
+    def update_filtered_data(
+        self, df: pd.DataFrame, *, applied_config: FilterConfig | None = None
+    ) -> None:
+        """Commit a completed filter job and its settings in the same snapshot."""
+        state = self._state
+        if state.raw is None:
+            raise ValueError("Cannot apply filters without a recording.")
+
+        raw = state.raw
+        if (
+            not raw.columns.equals(df.columns)
+            or not raw.index.equals(df.index)
+            or ("t_(s)" in raw and not raw["t_(s)"].equals(df["t_(s)"]))
+        ):
+            raise ValueError(
+                "Filtered data must retain the recording channels and timeline."
+            )
+
+        changes = Change(0)
+        if applied_config is not None and applied_config != state.filters:
+            state = replace(state, filters=applied_config)
+            changes |= Change.FILTER
+
+        # Applying an identity filter still replaces the initial raw-data alias.
+        if (
+            applied_config != state.applied
+            or state.filtered is None
+            or state.filtered is state.raw
+            or not state.filtered.equals(df)
+        ):
+            state = replace(state, filtered=_frame_snapshot(df), applied=applied_config)
+            changes |= Change.SAMPLES
+
+        self._commit(state, changes)
+
+    @staticmethod
+    def _generator(design: StimulusConfig) -> StimulusGenerator:
+        """Reject designs that cannot produce a selectable step or a time axis."""
+        if type(design.n_steps) is not int or design.n_steps < 1:
+            raise ValueError("A stimulus requires at least one step.")
+        if not isfinite(design.stim.dur_s) or design.stim.dur_s <= 0:
+            raise ValueError("Stimulus duration must be positive and finite.")
+        for pulse in design.stim.pulses:
+            if not all(isfinite(value) for value in vars(pulse).values()):
+                raise ValueError("Pulse parameters must be finite.")
+        return StimulusGenerator(design)
+
+    @model_update
     def set_stimulus_voltage_limit(self, limit_v: float) -> None:
-        """Apply the user limit to the current design and subsequent stimulus edits."""
+        """Apply the preference to the design and the sampled waveform together."""
         if not 0 < limit_v <= NI_DAQ_MAX_OUTPUT_V:
             raise ValueError(
                 f"Stimulus voltage limit must be above 0 and at most {NI_DAQ_MAX_OUTPUT_V:g} V."
             )
-        if limit_v != self._stimulus_voltage_limit_v:
-            self._stimulus_voltage_limit_v = limit_v
-            self.update_stim_config(self.stim_config)
+        if limit_v != self.stim_config.limit_v:
+            self._set_design(self.stim_config, limit_v)
 
-    def update_stim_config(self, stim_config: StimulusConfig):
-        """Update the editable stimulus design using the current output limit."""
-        # Keep the legacy limit field when saving, but take the active limit from Preferences.
-        stim_config = StimulusConfig(
-            dur_s=stim_config.stim.dur_s,
-            limit_v=self._stimulus_voltage_limit_v,
-            pulses=stim_config.stim.pulses,
-            n_steps=stim_config.n_steps,
+    @model_update
+    def update_stim_config(self, stim_config: StimulusConfig) -> None:
+        """Keep the saved voltage field subordinate to the active user preference."""
+        self._set_design(stim_config, self.stim_config.limit_v)
+
+    def _set_design(self, config: StimulusConfig, limit_v: float) -> None:
+        design = StimulusConfig(
+            dur_s=config.stim.dur_s,
+            limit_v=limit_v,
+            pulses=config.stim.pulses,
+            n_steps=config.n_steps,
         )
-        if self.stim_config == stim_config:
-            return
+        if self.stim_config != design:
+            self._commit(
+                replace(self._state, generator=self._generator(design)), Change.STIMULUS
+            )
 
-        stim_generator = StimulusGenerator(stim_config)
-        self.stim_config = stim_config
-        self.stim_generator = stim_generator
-        self.stim_config_changed.emit()
+    @model_update
+    def update_protocol_config(self, protocol_config: ProtocolConfig) -> None:
+        if self._state.protocol != protocol_config:
+            state = replace(self._state, protocol=copy.deepcopy(protocol_config))
+            self._commit(state, Change.PROTOCOL)
 
-    def update_protocol_config(self, protocol_config: ProtocolConfig):
-        """Update the protocol config with a new config object."""
-        if self.protocol_config == protocol_config:
-            return
-
-        self.protocol_config = protocol_config
-        self.protocol_config_changed.emit()
-
-    def update_filter_config(self, filter_config: FilterConfig):
-        """Update the filter config with a new config object."""
-        if self.filter_config == filter_config:
-            return
-
-        self.filter_config = filter_config
-        self.filter_config_changed.emit()
+    @model_update
+    def update_filter_config(self, filter_config: FilterConfig) -> None:
+        if self.filter_config != filter_config:
+            self._commit(replace(self._state, filters=filter_config), Change.FILTER)
 
     def get_x_bounds(self):
-        t_max = self.stim_generator.config.stim.dur_s
-
-        return (0, t_max)
+        return (0, self.stim_config.stim.dur_s)
 
     def get_y_bounds(self):
         v_min, v_max = self.stim_generator.v_bounds()
         v_peak = max(abs(v_min), abs(v_max))
-
         return (-v_peak, v_peak)

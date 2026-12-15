@@ -4,7 +4,7 @@ from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus import Stimulus
 
 
-@dataclass
+@dataclass(frozen=True)
 class StimulusConfig:
     """Configuration for the stimulus generator stage."""
 
@@ -17,17 +17,17 @@ class StimulusConfig:
         self,
         dur_s: float,
         limit_v: float,
-        pulses: list[Pulse],
+        pulses: list[Pulse] | tuple[Pulse, ...],
         n_steps: int = 1,
     ):
-        if type(pulses) is not list:
-            raise TypeError("pulses must be a list of Pulse objects.")
+        if not isinstance(pulses, (list, tuple)):
+            raise TypeError("pulses must be a list or tuple of Pulse objects.")
         if not all(isinstance(pulse, Pulse) for pulse in pulses):
             raise TypeError("All elements in pulses must be Pulse objects.")
 
-        self.n_steps = n_steps
-        self.limit_v = limit_v
-        self.stim = Stimulus(dur_s=dur_s, pulses=pulses)
+        object.__setattr__(self, "n_steps", n_steps)
+        object.__setattr__(self, "limit_v", limit_v)
+        object.__setattr__(self, "stim", Stimulus(dur_s=dur_s, pulses=pulses))
 
     @classmethod
     def from_dict(cls, state: dict) -> "StimulusConfig":

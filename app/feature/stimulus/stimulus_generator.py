@@ -1,5 +1,5 @@
-import copy
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -8,16 +8,23 @@ from app.feature.stimulus.stimulus import Stimulus
 from app.feature.stimulus.stimulus_config import StimulusConfig
 
 
+@dataclass(frozen=True)
 class StimulusGenerator:
     """Expand the stimulus design into a sequence of steps that can be sampled."""
 
     config: StimulusConfig
-    stims: list[Stimulus]
+    stims: tuple[Stimulus, ...] = field(init=False)
 
-    def __init__(self, config: StimulusConfig):
-        self.config = config
-        self.stims = []
-        self._expand()
+    def __post_init__(self) -> None:
+        # Immutable steps can share the design without copying or mutating it.
+        steps = []
+        stimulus = self.config.stim
+        for index in range(self.config.n_steps):
+            if index:
+                stimulus = stimulus.next_step()
+            steps.append(stimulus)
+
+        object.__setattr__(self, "stims", tuple(steps))
 
     def v_bounds(self) -> tuple[float, float]:
         """Voltage bounds of the stimulus generator."""
@@ -101,15 +108,3 @@ class StimulusGenerator:
         """Yield each clipped output waveform independently on the sample grid."""
         for stimulus in self.stims:
             yield self.clip_samples(stimulus.sample(sr_hz))
-
-    def _expand(self) -> None:
-        """Expand the stimulus for each step."""
-        # Advance a copy because stepping mutates the pulse fields in place.
-        cur_stim = copy.deepcopy(self.config.stim)
-        expanded_stims = []
-
-        for _ in range(self.config.n_steps):
-            expanded_stims.append(copy.deepcopy(cur_stim))
-            cur_stim._step()
-
-        self.stims = expanded_stims

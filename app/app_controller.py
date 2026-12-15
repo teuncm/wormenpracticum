@@ -44,7 +44,7 @@ from app.shared.recording_metadata import (
     recording_duration_s,
 )
 from app.shared.settings import create_app_settings
-from app.shared.view_helpers import confirmation_box, info_box, set_font_size
+from app.shared.view_helpers import Blocker, confirmation_box, info_box, set_font_size
 
 
 class AppController:
@@ -77,9 +77,6 @@ class AppController:
         self.analyze_speed_view = AnalyzeSpeedView()
         self.analyze_tetanus_view = AnalyzeTetanusView()
         self.preview_view = PreviewView()
-        self.app_model.recording_metadata_changed.connect(
-            self.preview_view.set_recording_metadata
-        )
         self.debug_view = DebugView(self.app_model)
         self.preferences_view = PreferencesView()
 
@@ -143,7 +140,7 @@ class AppController:
             float, self.settings.value("hardware/stimulus_voltage_limit_v", DEFAULT_LIMIT_V, float)
         )
         self.preferences_view.set_hardware_preferences(spacing_mm, limit_v)
-        self.analyze_speed_view.set_pin_spacing(self.preferences_view.pin_spacing_spin.value())
+        self.app_model.analysis.set_pin_spacing(self.preferences_view.pin_spacing_spin.value())
         self.app_model.set_stimulus_voltage_limit(
             self.preferences_view.stimulus_voltage_limit_spin.value()
         )
@@ -238,7 +235,7 @@ class AppController:
         self.preview_view.set_sample_rate_si(enabled)
 
     def update_pin_spacing_preference(self, spacing_mm: float) -> None:
-        self.analyze_speed_view.set_pin_spacing(spacing_mm)
+        self.app_model.analysis.set_pin_spacing(spacing_mm)
         self.settings.setValue("hardware/pin_spacing_mm", spacing_mm)
 
     def update_stimulus_voltage_limit_preference(self, limit_v: float) -> None:
@@ -364,7 +361,8 @@ class AppController:
         if filename is None:
             return
 
-        if self.app_model.raw_data_df is None:
+        raw = self.app_model.raw_data_df
+        if raw is None:
             self._show_file_error("Save data", "There is no recording to save.", filename)
             return
 
@@ -377,7 +375,7 @@ class AppController:
             self._show_file_error("Save data", f"Could not prepare metadata. {error}", locations)
             return
 
-        msg = data_io.write_recording(data_path, self.app_model.raw_data_df, payload)
+        msg = data_io.write_recording(data_path, raw, payload)
         if msg:
             self._show_file_error("Save data", msg, locations)
             return
@@ -487,15 +485,10 @@ class AppController:
         if dialog.exec() != QMessageBox.StandardButton.Yes:
             return
 
-        self.stimulus_view.stimulus_cards.select_step(0)
-        self.app_model.clear_experiment_data()
-        self.app_model.import_state(
-            {
-                "stim_config": DEFAULT_STIMULUS_CONFIG.to_dict(),
-                "protocol_config": dataclasses.asdict(DEFAULT_PROTOCOL_CONFIG),
-                "filter_config": dataclasses.asdict(DEFAULT_FILTER_CONFIG),
-            }
-        )
+        # The model reset will draw the first card with the new design.
+        with Blocker(self.stimulus_view.stimulus_cards):
+            self.stimulus_view.stimulus_cards.select_step(0)
+        self.app_model.new_experiment()
         self.app_view.set_current_tab(self.stimulus_view)
 
     def reset_stimulus_state(self):

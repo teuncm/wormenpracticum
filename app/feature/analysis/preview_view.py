@@ -206,8 +206,8 @@ class PreviewView(QWidget):
             editor.setPlainText(summary)
 
     def _selection_changed(self, dimension: str, text: str) -> None:
-        self.plot_recording(preserve_x=dimension == "pins")
         self.display_selection_changed.emit(dimension, text)
+        self.plot_recording(preserve_x=dimension == "pins")
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""

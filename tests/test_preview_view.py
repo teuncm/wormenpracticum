@@ -85,7 +85,7 @@ def test_preview_mouse_navigates_only_within_the_visible_time_span(preview_recor
 def test_preview_zoom_preserves_pin_layout_and_uses_filtered_traces(
     preview_recording,
 ):
-    model, view, controller = preview_recording
+    model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
 
@@ -129,8 +129,7 @@ def test_preview_zoom_preserves_pin_layout_and_uses_filtered_traces(
     )
     assert view.curves[1].pos().y() == pytest.approx(pin_spacing / 10)
 
-    view.set_shared_selection("stimuli", "2")
-    controller.request_selection_draw()
+    model.analysis.select("stimuli", "2")
     assert view.plot_widget.viewRange()[1] == pytest.approx(zoomed_range)
     assert view.plot_widget.viewRange()[0] != pytest.approx(previous_x)
 

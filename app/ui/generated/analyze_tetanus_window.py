@@ -15,8 +15,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
-    QSizePolicy, QSpacerItem, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QFormLayout, QHBoxLayout, QLabel,
+    QLineEdit, QSizePolicy, QSpacerItem, QVBoxLayout,
+    QWidget)
 
 class Ui_AnalyzeTetanusWindow(object):
     def setupUi(self, AnalyzeTetanusWindow):
@@ -32,35 +33,30 @@ class Ui_AnalyzeTetanusWindow(object):
 
         self.leftLayout.addWidget(self.title_controls)
 
+        self.selectionLayout = QFormLayout()
+        self.selectionLayout.setObjectName(u"selectionLayout")
         self.detectionStartLabel = QLabel(AnalyzeTetanusWindow)
         self.detectionStartLabel.setObjectName(u"detectionStartLabel")
 
-        self.leftLayout.addWidget(self.detectionStartLabel)
+        self.selectionLayout.setWidget(0, QFormLayout.ItemRole.LabelRole, self.detectionStartLabel)
 
-        self.detectionStartLayout = QHBoxLayout()
-        self.detectionStartLayout.setObjectName(u"detectionStartLayout")
         self.detectionStartLineEdit = QLineEdit(AnalyzeTetanusWindow)
         self.detectionStartLineEdit.setObjectName(u"detectionStartLineEdit")
 
-        self.detectionStartLayout.addWidget(self.detectionStartLineEdit)
-
-
-        self.leftLayout.addLayout(self.detectionStartLayout)
+        self.selectionLayout.setWidget(0, QFormLayout.ItemRole.FieldRole, self.detectionStartLineEdit)
 
         self.detectionEndLabel = QLabel(AnalyzeTetanusWindow)
         self.detectionEndLabel.setObjectName(u"detectionEndLabel")
 
-        self.leftLayout.addWidget(self.detectionEndLabel)
+        self.selectionLayout.setWidget(1, QFormLayout.ItemRole.LabelRole, self.detectionEndLabel)
 
-        self.detectionEndLayout = QHBoxLayout()
-        self.detectionEndLayout.setObjectName(u"detectionEndLayout")
         self.detectionEndLineEdit = QLineEdit(AnalyzeTetanusWindow)
         self.detectionEndLineEdit.setObjectName(u"detectionEndLineEdit")
 
-        self.detectionEndLayout.addWidget(self.detectionEndLineEdit)
+        self.selectionLayout.setWidget(1, QFormLayout.ItemRole.FieldRole, self.detectionEndLineEdit)
 
 
-        self.leftLayout.addLayout(self.detectionEndLayout)
+        self.leftLayout.addLayout(self.selectionLayout)
 
         self.regionErrorLabel = QLabel(AnalyzeTetanusWindow)
         self.regionErrorLabel.setObjectName(u"regionErrorLabel")
@@ -97,17 +93,17 @@ class Ui_AnalyzeTetanusWindow(object):
     def retranslateUi(self, AnalyzeTetanusWindow):
         AnalyzeTetanusWindow.setWindowTitle(QCoreApplication.translate("AnalyzeTetanusWindow", u"Analyze tetanus", None))
         self.title_controls.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Tetanus analysis", None))
-        self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection start (ms within stimulus)", None))
+        self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection start (ms)", None))
         self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeTetanusWindow", u"From start", None))
 #if QT_CONFIG(tooltip)
-        self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive lower time bound. Left click the plot to set it.", None))
+        self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Start within each stimulus, inclusive. Left-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
-        self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection end (ms within stimulus)", None))
+        self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Detection end (ms)", None))
         self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeTetanusWindow", u"To end", None))
 #if QT_CONFIG(tooltip)
-        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
+        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeTetanusWindow", u"End within each stimulus, inclusive. Shift-click the plot to set it.", None))
 #endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
-        self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeTetanusWindow", u"Load a recording to compare responses across all pins.", None))
+        self.recordingStatusLabel.setText("")
     # retranslateUi
 

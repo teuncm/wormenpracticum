@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import IntEnum
+from math import isfinite
 
 DEFAULT_LOW_PASS_CUTOFF_HZ = 5000.0
 DEFAULT_GAUSSIAN_SIGMA_MS = 0.025
@@ -12,7 +13,7 @@ class SmoothingMethod(IntEnum):
     GAUSSIAN = 1
 
 
-@dataclass
+@dataclass(frozen=True)
 class FilterConfig:
     """Configuration for the filter stage."""
 
@@ -22,9 +23,13 @@ class FilterConfig:
     gaussian_sigma_ms: float = 0.0
 
     def __post_init__(self) -> None:
+        for value in (self.low_pass_cutoff_hz, self.gaussian_sigma_ms):
+            if not isfinite(value) or value < 0:
+                raise ValueError("Filter parameters must be finite and nonnegative.")
+
         # Older protocols could store both. Prefer the explicitly enabled Gaussian filter.
         if self.gaussian_sigma_ms:
-            self.low_pass_cutoff_hz = 0.0
+            object.__setattr__(self, "low_pass_cutoff_hz", 0.0)
 
     @property
     def smoothing_method(self) -> SmoothingMethod | None:

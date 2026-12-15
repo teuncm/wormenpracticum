@@ -24,31 +24,27 @@
       </widget>
      </item>
      <item>
-      <widget class="QLabel" name="detectionStartLabel">
-       <property name="text"><string>Detection start (ms within stimulus)</string></property>
-      </widget>
-     </item>
-     <item>
-      <layout class="QHBoxLayout" name="detectionStartLayout">
-       <item>
-        <widget class="QLineEdit" name="detectionStartLineEdit">
-         <property name="placeholderText"><string>From start</string></property>
-         <property name="toolTip"><string>Optional inclusive lower time bound. Left click the plot to set it.</string></property>
+      <layout class="QFormLayout" name="selectionLayout">
+       <item row="0" column="0">
+        <widget class="QLabel" name="detectionStartLabel">
+         <property name="text"><string>Detection start (ms)</string></property>
         </widget>
        </item>
-      </layout>
-     </item>
-     <item>
-      <widget class="QLabel" name="detectionEndLabel">
-       <property name="text"><string>Detection end (ms within stimulus)</string></property>
-      </widget>
-     </item>
-     <item>
-      <layout class="QHBoxLayout" name="detectionEndLayout">
-       <item>
+       <item row="0" column="1">
+        <widget class="QLineEdit" name="detectionStartLineEdit">
+         <property name="placeholderText"><string>From start</string></property>
+         <property name="toolTip"><string>Start within each stimulus, inclusive. Left-click the plot to set it.</string></property>
+        </widget>
+       </item>
+       <item row="1" column="0">
+        <widget class="QLabel" name="detectionEndLabel">
+         <property name="text"><string>Detection end (ms)</string></property>
+        </widget>
+       </item>
+       <item row="1" column="1">
         <widget class="QLineEdit" name="detectionEndLineEdit">
          <property name="placeholderText"><string>To end</string></property>
-         <property name="toolTip"><string>Optional inclusive upper time bound. Shift-click the plot to set it.</string></property>
+         <property name="toolTip"><string>End within each stimulus, inclusive. Shift-click the plot to set it.</string></property>
         </widget>
        </item>
       </layout>
@@ -61,7 +57,7 @@
      </item>
      <item>
       <widget class="QLabel" name="recordingStatusLabel">
-       <property name="text"><string>Load a recording to compare responses across all pins.</string></property>
+       <property name="text"><string/></property>
        <property name="wordWrap"><bool>true</bool></property>
       </widget>
      </item>

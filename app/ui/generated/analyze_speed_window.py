@@ -15,9 +15,9 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QFont, QFontDatabase, QGradient, QIcon,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
-from PySide6.QtWidgets import (QApplication, QComboBox, QHBoxLayout, QLabel,
-    QLineEdit, QSizePolicy, QSpacerItem, QVBoxLayout,
-    QWidget)
+from PySide6.QtWidgets import (QApplication, QComboBox, QFormLayout, QHBoxLayout,
+    QLabel, QLineEdit, QSizePolicy, QSpacerItem,
+    QVBoxLayout, QWidget)
 
 class Ui_AnalyzeSpeedWindow(object):
     def setupUi(self, AnalyzeSpeedWindow):
@@ -33,6 +33,31 @@ class Ui_AnalyzeSpeedWindow(object):
 
         self.leftLayout.addWidget(self.title_controls)
 
+        self.selectionLayout = QFormLayout()
+        self.selectionLayout.setObjectName(u"selectionLayout")
+        self.detectionStartLabel = QLabel(AnalyzeSpeedWindow)
+        self.detectionStartLabel.setObjectName(u"detectionStartLabel")
+
+        self.selectionLayout.setWidget(0, QFormLayout.ItemRole.LabelRole, self.detectionStartLabel)
+
+        self.detectionStartLineEdit = QLineEdit(AnalyzeSpeedWindow)
+        self.detectionStartLineEdit.setObjectName(u"detectionStartLineEdit")
+
+        self.selectionLayout.setWidget(0, QFormLayout.ItemRole.FieldRole, self.detectionStartLineEdit)
+
+        self.detectionEndLabel = QLabel(AnalyzeSpeedWindow)
+        self.detectionEndLabel.setObjectName(u"detectionEndLabel")
+
+        self.selectionLayout.setWidget(1, QFormLayout.ItemRole.LabelRole, self.detectionEndLabel)
+
+        self.detectionEndLineEdit = QLineEdit(AnalyzeSpeedWindow)
+        self.detectionEndLineEdit.setObjectName(u"detectionEndLineEdit")
+
+        self.selectionLayout.setWidget(1, QFormLayout.ItemRole.FieldRole, self.detectionEndLineEdit)
+
+
+        self.leftLayout.addLayout(self.selectionLayout)
+
         self.pinSpacingLabel = QLabel(AnalyzeSpeedWindow)
         self.pinSpacingLabel.setObjectName(u"pinSpacingLabel")
         self.pinSpacingLabel.setWordWrap(True)
@@ -44,36 +69,6 @@ class Ui_AnalyzeSpeedWindow(object):
         self.stimulusComboBox.setEnabled(False)
 
         self.leftLayout.addWidget(self.stimulusComboBox)
-
-        self.detectionStartLabel = QLabel(AnalyzeSpeedWindow)
-        self.detectionStartLabel.setObjectName(u"detectionStartLabel")
-
-        self.leftLayout.addWidget(self.detectionStartLabel)
-
-        self.detectionStartLayout = QHBoxLayout()
-        self.detectionStartLayout.setObjectName(u"detectionStartLayout")
-        self.detectionStartLineEdit = QLineEdit(AnalyzeSpeedWindow)
-        self.detectionStartLineEdit.setObjectName(u"detectionStartLineEdit")
-
-        self.detectionStartLayout.addWidget(self.detectionStartLineEdit)
-
-
-        self.leftLayout.addLayout(self.detectionStartLayout)
-
-        self.detectionEndLabel = QLabel(AnalyzeSpeedWindow)
-        self.detectionEndLabel.setObjectName(u"detectionEndLabel")
-
-        self.leftLayout.addWidget(self.detectionEndLabel)
-
-        self.detectionEndLayout = QHBoxLayout()
-        self.detectionEndLayout.setObjectName(u"detectionEndLayout")
-        self.detectionEndLineEdit = QLineEdit(AnalyzeSpeedWindow)
-        self.detectionEndLineEdit.setObjectName(u"detectionEndLineEdit")
-
-        self.detectionEndLayout.addWidget(self.detectionEndLineEdit)
-
-
-        self.leftLayout.addLayout(self.detectionEndLayout)
 
         self.regionErrorLabel = QLabel(AnalyzeSpeedWindow)
         self.regionErrorLabel.setObjectName(u"regionErrorLabel")
@@ -110,20 +105,20 @@ class Ui_AnalyzeSpeedWindow(object):
     def retranslateUi(self, AnalyzeSpeedWindow):
         AnalyzeSpeedWindow.setWindowTitle(QCoreApplication.translate("AnalyzeSpeedWindow", u"Analyze speed", None))
         self.title_controls.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Speed analysis", None))
+        self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection start (ms)", None))
+        self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"From start", None))
+#if QT_CONFIG(tooltip)
+        self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Start within each stimulus, inclusive. Left-click the plot to set it.", None))
+#endif // QT_CONFIG(tooltip)
+        self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection end (ms)", None))
+        self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"To end", None))
+#if QT_CONFIG(tooltip)
+        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"End within each stimulus, inclusive. Shift-click the plot to set it.", None))
+#endif // QT_CONFIG(tooltip)
         self.pinSpacingLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Adjacent pin spacing: 3 mm", None))
 #if QT_CONFIG(accessibility)
         self.stimulusComboBox.setAccessibleName(QCoreApplication.translate("AnalyzeSpeedWindow", u"Recorded stimulus", None))
 #endif // QT_CONFIG(accessibility)
-        self.detectionStartLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection start (ms within stimulus)", None))
-        self.detectionStartLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"From start", None))
-#if QT_CONFIG(tooltip)
-        self.detectionStartLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Optional inclusive lower time bound. Left click the plot to set it.", None))
-#endif // QT_CONFIG(tooltip)
-        self.detectionEndLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Detection end (ms within stimulus)", None))
-        self.detectionEndLineEdit.setPlaceholderText(QCoreApplication.translate("AnalyzeSpeedWindow", u"To end", None))
-#if QT_CONFIG(tooltip)
-        self.detectionEndLineEdit.setToolTip(QCoreApplication.translate("AnalyzeSpeedWindow", u"Optional inclusive upper time bound. Shift-click the plot to set it.", None))
-#endif // QT_CONFIG(tooltip)
         self.regionErrorLabel.setText("")
         self.recordingStatusLabel.setText(QCoreApplication.translate("AnalyzeSpeedWindow", u"Load a recording with stimulus metadata.", None))
     # retranslateUi

@@ -96,15 +96,15 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
         controller.app_view.ui.actionLoad_metadata.trigger()
         assert model.experiment_metadata == saved["metadata"]
         assert model.experiment_config == saved["experiment_config"]
-        assert model.raw_data_df is data
-        assert model.filtered_data_df is filtered
+        pd.testing.assert_frame_equal(model.raw_data_df, data)
+        pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
         assert model.export_state() == settings
         controller.app_view.set_current_tab(controller.analyze_io_view)
         assert len(controller.analyze_io_view.responses) == 3
         controller.app_view.set_current_tab(controller.analyze_speed_view)
         assert controller.analyze_speed_view.ui.stimulusComboBox.count() == 3
         controller.app_view.set_current_tab(controller.analyze_tetanus_view)
-        assert len(controller.analyze_tetanus_view.peak_markers.points()) == 96
+        assert len(controller.analyze_tetanus_view.peak_markers.points()) == 6
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -201,7 +201,7 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         for view, draw in zip(views, draws, strict=True):
             controller.app_view.set_current_tab(view)
             assert draw.call_count == 1
-            assert draw.call_args.args[0] is filtered
+            pd.testing.assert_frame_equal(draw.call_args.args[0], filtered)
 
         # Only the active Preview tab draws immediately. Already clean tabs skip activation.
         controller.app_view.set_current_tab(views[0])
@@ -249,9 +249,9 @@ def test_analysis_tabs_share_pin_and_stimulus_selections():
         assert preview.ui.stimuliLineEdit.text() == "3"
         assert preview_changes.count() == 0
         assert not preview.curves
-        assert tetanus.pins_selector.text() == "3, 5-6"
+        assert tetanus._shared_pins == "3, 5-6"
         assert tetanus.stimuli_selector.text() == "3"
-        assert not tetanus.curves
+        assert tetanus.curve.getData()[0] is None
         window.set_current_tab(preview)
         assert preview._pin_selection.selected() == [3, 5, 6]
         assert preview._stimulus_selection.selected() == [3]
@@ -280,14 +280,13 @@ def test_analysis_tabs_share_pin_and_stimulus_selections():
         assert preview_changes.count() == 2
 
         window.set_current_tab(tetanus)
-        assert [label.toPlainText() for label in tetanus.pin_labels] == ["Pin 8"]
-        tetanus.pins_selector.setText("2-3")
-        tetanus.pins_selector.editingFinished.emit()
+        assert tetanus.pin_selector.currentText().startswith("Pin 8:")
+        tetanus.pin_selector.setCurrentIndex(1)
         tetanus.stimuli_selector.setText("1, 3")
         tetanus.stimuli_selector.editingFinished.emit()
-        assert [label.toPlainText() for label in tetanus.pin_labels] == ["Pin 2", "Pin 3"]
+        assert tetanus.pin_selector.currentText().startswith("Pin 2:")
         assert {marker.data()["number"] for marker in tetanus.peak_markers.points()} == {1, 3}
-        assert preview.ui.pinsLineEdit.text() == "2-3"
+        assert preview.ui.pinsLineEdit.text() == "2"
         assert preview.ui.stimuliLineEdit.text() == "1, 3"
     finally:
         window.close()
@@ -430,20 +429,20 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
 
         assert editor.cutoff_slider.isSliderDown()
         assert model.filtered_data_df is not None
-        assert model.filtered_data_df is not raw
+        assert model.applied_filter_config is not None
         assert not model.filtered_data_df.equals(raw)
         assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
         assert editor.to_config() == model.filter_config
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
-        assert draws[-1].call_args.args[0] is model.filtered_data_df
+        pd.testing.assert_frame_equal(draws[-1].call_args.args[0], model.filtered_data_df)
         editor.cutoff_slider.setSliderDown(False)
 
         window.close()
         model.update_filtered_data(original)
         controller.app_view.set_current_tab(views[0])
         draws[0].assert_called_once()
-        assert draws[0].call_args.args[0] is original
+        pd.testing.assert_frame_equal(draws[0].call_args.args[0], original)
 
         action.trigger()
         assert window.isVisible()
@@ -509,9 +508,12 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
             controller.load_experiment_data(str(csv_path))
         else:
             controller.app_view.ui.actionLoad_metadata.trigger()
-        assert model.experiment_metadata is previous_metadata
-        assert model.experiment_config is previous_config
-        assert model.raw_data_df is previous_data
+        assert model.experiment_metadata == previous_metadata
+        assert model.experiment_config == previous_config
+        if previous_data is None:
+            assert model.raw_data_df is None
+        else:
+            pd.testing.assert_frame_equal(model.raw_data_df, previous_data)
         assert tabs.currentWidget() is previous_page
         expected = "Load data" if case == "sidecar_count" else "Load metadata"
         assert messages == ([] if case == "cancel" else [expected])
@@ -798,8 +800,9 @@ def test_load_csv_without_json_clears_previous_recording_metadata(
     monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(saved_path))
     messages = []
     monkeypatch.setattr(QMessageBox, "exec", lambda dialog: messages.append(dialog.text()))
-    controller.app_model.experiment_metadata = {"stimulus_count": 10}
-    controller.app_model.experiment_config = {"stim_config": {"n_steps": 10}}
+    controller.app_model.update_recording_metadata(
+        {"stimulus_count": 10}, {"stim_config": {"n_steps": 10}}
+    )
     try:
         if use_picker:
             controller.app_view.ui.actionLoad_data.trigger()
@@ -853,8 +856,7 @@ def test_new_experiment_requires_confirmation(monkeypatch, confirm):
     model.update_protocol_config(ProtocolConfig(2, 3, [5], 4))
     model.update_filter_config(FilterConfig(250.0, False, False))
     data = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]})
-    model.update_raw_data(data)
-    model.experiment_metadata = {"run": 3}
+    model.update_recording(data, {"run": 3}, {})
     original_state = model.export_state()
     tabs = controller.app_view.ui.tabWidget
     controller.app_view.set_current_tab(controller.protocol_view)
@@ -864,7 +866,7 @@ def test_new_experiment_requires_confirmation(monkeypatch, confirm):
     def answer(dialog):
         dialogs.append(dialog)
         assert model.export_state() == original_state
-        assert model.raw_data_df is data
+        pd.testing.assert_frame_equal(model.raw_data_df, data)
         assert tabs.currentWidget() is original_tab
         assert dialog.defaultButton() == dialog.button(
             QMessageBox.StandardButton.Cancel
@@ -890,7 +892,7 @@ def test_new_experiment_requires_confirmation(monkeypatch, confirm):
         else:
             assert tabs.currentWidget() is original_tab
             assert model.export_state() == original_state
-            assert model.raw_data_df is data
+            pd.testing.assert_frame_equal(model.raw_data_df, data)
             assert model.experiment_metadata == {"run": 3}
     finally:
         controller.app_view.close()
@@ -908,15 +910,14 @@ def test_cancel_edit_action_preserves_state(monkeypatch, action_name):
     model.update_protocol_config(ProtocolConfig(2, 3, [5], 4))
     model.update_filter_config(FilterConfig(250.0, False, False))
     data = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]})
-    model.update_raw_data(data)
-    model.experiment_metadata = {"run": 3}
+    model.update_recording(data, {"run": 3}, {})
     original_state = model.export_state()
     dialogs = []
 
     def cancel(dialog):
         dialogs.append(dialog.icon())
         assert model.export_state() == original_state
-        assert model.raw_data_df is data
+        pd.testing.assert_frame_equal(model.raw_data_df, data)
         assert dialog.defaultButton() == dialog.button(
             QMessageBox.StandardButton.Cancel
         )
@@ -927,8 +928,8 @@ def test_cancel_edit_action_preserves_state(monkeypatch, action_name):
         getattr(controller.app_view.ui, action_name).trigger()
         assert dialogs == [QMessageBox.Icon.Question]
         assert model.export_state() == original_state
-        assert model.raw_data_df is data
-        assert model.filtered_data_df is data
+        pd.testing.assert_frame_equal(model.raw_data_df, data)
+        pd.testing.assert_frame_equal(model.filtered_data_df, data)
         assert model.experiment_metadata == {"run": 3}
     finally:
         controller.app_view.close()
@@ -940,8 +941,7 @@ def test_clear_data_preserves_settings(reset_messages):
     controller = AppController()
     model = controller.app_model
     model.update_raw_data(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]}))
-    model.experiment_metadata = {"run": 3}
-    model.experiment_config = {"name": "recording"}
+    model.update_recording_metadata({"run": 3}, {"name": "recording"})
     state = model.export_state()
     try:
         controller.app_view.ui.actionClear_data.trigger()

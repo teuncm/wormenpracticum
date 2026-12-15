@@ -2,7 +2,7 @@ from dataclasses import replace
 
 from PySide6.QtWidgets import QTabWidget
 
-from app.app_model import AppModel
+from app.app_model import AppModel, Change
 from app.feature.acquisition.protocol_config import PinRole
 from app.feature.acquisition.protocol_view import ProtocolView
 from app.shared.deferred_tab_draw import DeferredTabDraw
@@ -27,10 +27,16 @@ class ProtocolController:
         protocol_view.pin_role_requested.connect(self._change_pin_role)
         protocol_view.record_all_requested.connect(self._set_all_recording_pins)
         protocol_view.sample_rate_changed.connect(self._change_sample_rate)
-        app_model.protocol_config_changed.connect(self.update_ui_from_model)
-        app_model.stim_config_changed.connect(self._preview_draw.request)
+        app_model.state_changed.connect(self._model_changed)
 
         self.update_ui_from_model()
+
+    def _model_changed(self, changes: Change) -> None:
+        """A combined import needs only one preview, at the committed clock rate."""
+        if changes & Change.PROTOCOL:
+            self.update_ui_from_model()
+        elif changes & Change.STIMULUS:
+            self._preview_draw.request()
 
     def _change_pin_role(self, pin: int, role: int) -> None:
         config = self.app_model.protocol_config.with_pin_role(pin, PinRole(role))
@@ -55,7 +61,7 @@ class ProtocolController:
 
     def _draw_stimulus_preview(self) -> None:
         generator = self.app_model.stim_generator
-        rate = self.protocol_view.actual_sample_rate_hz
+        rate = self.app_model.protocol_config.sample_rate_hz
 
         peak_v = generator.sampled_peak_v(rate) if rate is not None else 0.0
         self.protocol_view.set_sampled_stimulus_range(

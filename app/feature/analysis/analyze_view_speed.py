@@ -2,7 +2,6 @@ import pandas as pd
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QLabel,
     QLineEdit,
     QSplitter,
@@ -29,13 +28,11 @@ from app.feature.analysis.region_selection import (
     draw_region_guides,
     measure_pin_extrema,
 )
-from app.feature.analysis.speed_recording import ordered_positive_peak
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.constants import DEFAULT_PIN_SPACING_MM
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.view_helpers import (
     Blocker,
-    active_plot_item,
     create_plot_widget,
     plot_scene,
     set_optional_text,
@@ -75,19 +72,11 @@ class AnalyzeSpeedView(QWidget):
         self.pins_error.setWordWrap(True)
         bind_range_errors(self.pins_error, self._pin_selection, hide_when_empty=True)
 
-        self.peak_order = QComboBox(self)
-        self.peak_order.addItems(("First positive peak", "Second positive peak"))
-        self.peak_order.setAccessibleName("Peak for timing")
-        self.peak_order.setToolTip(
-            "Count local maxima in time order within the detection window."
-        )
-        self.peak_order.currentIndexChanged.connect(self._update_peak_timing)
-
         timing_controls = insert_selection_form(
-            self.ui.leftLayout, self.pins_selector, self.ui.stimulusComboBox
+            self.ui.leftLayout, self.pins_selector, self.ui.stimulusComboBox,
+            form=self.ui.selectionLayout,
         )
-        timing_controls.addRow(self.pins_error)
-        timing_controls.addRow("Peak for timing", self.peak_order)
+        timing_controls.insertRow(2, self.pins_error)
 
         setup_ui_custom(self)
         self.trace_panel = AnalysisTracePanel(self, x_label="Time within stimulus")
@@ -95,13 +84,6 @@ class AnalyzeSpeedView(QWidget):
         self.vertical_zoom = self.trace_panel.zoom
         self.trace_clipping = self.trace_panel.clipping
         self.peak_markers = create_peak_markers(self.plot_widget, self._peak_tooltip)
-        self.timing_markers = pg.ScatterPlotItem(
-            symbol="d", size=15, pen=pg.mkPen("#234f77", width=2), brush=None
-        )
-        self.timing_markers.setZValue(11)
-        active_plot_item(self.plot_widget).addItem(
-            self.timing_markers, ignoreBounds=True
-        )
 
         self._timing_view_box = HorizontalViewBox()
         timing_panel, self.timing_plot = create_plot_widget(
@@ -151,13 +133,12 @@ class AnalyzeSpeedView(QWidget):
         self._responses = []
         self._pin_responses: list[tuple[StimulusResponse, int, int]] = []
         self._extrema: list[PinExtremum] = []
-        self._timing_peaks: list[tuple[int, float, float]] = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
         self._detection_region_ms: tuple[float | None, float | None] = (None, None)
 
         self.ui.stimulusComboBox.currentIndexChanged.connect(self._stimulus_changed)
-        self.trace_panel.scale_changed.connect(self._update_marker_positions)
-        self.trace_panel.clipping_changed.connect(self._update_marker_positions)
+        self.trace_panel.scale_changed.connect(self.update_peak_markers)
+        self.trace_panel.clipping_changed.connect(self.update_peak_markers)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
@@ -239,8 +220,8 @@ class AnalyzeSpeedView(QWidget):
         self.plot_stimulus(preserve_range=preserve_range)
 
     def _pin_selection_changed(self, text: str) -> None:
-        self.plot_stimulus(preserve_x=True)
         self.display_selection_changed.emit("pins", text)
+        self.plot_stimulus(preserve_x=True)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
@@ -253,15 +234,14 @@ class AnalyzeSpeedView(QWidget):
         """Redraw when the selected stimulus changes."""
         if index >= 0:
             self._shared_stimuli = str(index + 1)
-            self.plot_stimulus()
             self.display_selection_changed.emit("stimuli", self._shared_stimuli)
+            self.plot_stimulus()
 
     def plot_stimulus(
         self, preserve_x: bool = False, *, preserve_range: bool = False
     ) -> None:
         """Slice the selected stimulus from the visible pins and stack their traces."""
         self._pin_responses = []
-        self._timing_peaks.clear()
 
         selected = set(self._pin_selection.selected())
         channels = [
@@ -271,7 +251,6 @@ class AnalyzeSpeedView(QWidget):
         self.vertical_zoom.setEnabled(show_traces)
         self.display_options.minimum.setEnabled(show_traces)
         self.display_options.maximum.setEnabled(show_traces)
-        self.peak_order.setEnabled(show_traces)
 
         data = self._data
         if data is None or not show_traces:
@@ -322,10 +301,6 @@ class AnalyzeSpeedView(QWidget):
         duration = max(float(times[-1]), 1 / self._metadata["sample_rate_hz"])
         self.trace_panel.fit_timeline(0, duration, preserve_x=preserve_x)
 
-    def _update_marker_positions(self) -> None:
-        self.update_peak_markers()
-        self._draw_timing_markers()
-
     @staticmethod
     def _peak_tooltip(x: float, y: float, data: dict) -> str:
         """Show measured voltage without the display offset and local response time."""
@@ -343,7 +318,7 @@ class AnalyzeSpeedView(QWidget):
         self._extrema = measure_pin_extrema(responses, self._detection_region_ms)
 
     def update_peak_markers(self) -> None:
-        """Mark selected first extrema for every pin without resetting plot zoom."""
+        """Mark selected extrema for every pin without resetting plot zoom."""
         draw_pin_extrema(
             self.peak_markers,
             self._extrema,
@@ -360,23 +335,20 @@ class AnalyzeSpeedView(QWidget):
 
     def _update_peak_timing(self, *, preserve_range: bool = False) -> None:
         """Show one timing peak per usable pin at its physical distance."""
-        order = self.peak_order.currentIndex() + 1
+        # Use the same bounded maxima as the trace markers, even when hidden.
+        maxima = {peak.rank: peak for peak in self._extrema if peak.kind == "max"}
         had_points = bool(self.timing_points.points().size)
         timing = []
-        self._timing_peaks.clear()
         distances = {}
-        for response, pin, rank in self._pin_responses:
+        for _, pin, rank in self._pin_responses:
             if pin not in self._physical_pins:
                 continue
             distance_mm = (pin - 1) * self._pin_spacing_mm
             distances[pin] = distance_mm
-            peak = ordered_positive_peak(response, self._detection_region_ms, order)
+            peak = maxima.get(rank)
             if peak is not None:
-                time_s, voltage = peak
-                timing.append({"pos": (distance_mm, time_s * 1000), "data": pin})
-                self._timing_peaks.append((rank, time_s, voltage))
+                timing.append({"pos": (distance_mm, peak.time_s * 1000), "data": pin})
 
-        self._draw_timing_markers()
         self.timing_points.setData(timing)
         count = len(self._pin_responses)
         title = "Peak timing across pins"
@@ -402,19 +374,6 @@ class AnalyzeSpeedView(QWidget):
                 first_mm -= self._pin_spacing_mm / 2
                 last_mm += self._pin_spacing_mm / 2
             self._timing_view_box.fit_x(first_mm, last_mm, padding=0.05)
-
-    def _draw_timing_markers(self) -> None:
-        self.timing_markers.setData(
-            [
-                {
-                    "pos": (
-                        time_s,
-                        self.trace_clipping.clip_voltage(voltage) + self.trace_panel.offsets[rank],
-                    )
-                }
-                for rank, time_s, voltage in self._timing_peaks
-            ]
-        )
 
     def _apply_detection_region(self) -> None:
         """Validate region edits through the shared editor."""

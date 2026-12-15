@@ -7,7 +7,7 @@ from functools import partial
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QTabWidget
 
-from app.app_model import AppModel
+from app.app_model import AppModel, Change
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
@@ -26,6 +26,7 @@ class DrawUpdate(Flag):
     MARKERS = auto()
     GUIDES = auto()
     CLIPPING = auto()
+    SAVE_DETAILS = auto()
 
 
 class AnalysisSession:
@@ -33,65 +34,61 @@ class AnalysisSession:
 
     def __init__(self, model: AppModel):
         self.model = model
-        self._layout: RecordingLayout | None = None
-        self._schema: tuple[int, tuple] | None = None
         self._controllers: list[AnalysisController] = []
-        self._selection: dict[str, str] = {}
-        self.options: dict[str, bool] = {}
 
-        model.recording_changed.connect(self._recording_changed)
-        model.recording_layout_changed.connect(self._recording_changed)
-        model.filtered_data_changed.connect(self._samples_changed)
+        model.state_changed.connect(self._model_changed)
+        model.analysis.selection_changed.connect(self._selection_changed)
+        model.analysis.option_changed.connect(self._option_changed)
 
-    def _recording_changed(self) -> None:
-        self._layout = None
+    def _model_changed(self, changes: Change) -> None:
+        if changes & (Change.RECORDING | Change.LAYOUT):
+            update = DrawUpdate.RECORDING
+        elif changes & Change.SAMPLES:
+            update = DrawUpdate.SAMPLES
+        elif changes & Change.SAVE_DETAILS:
+            for controller in self._controllers:
+                if isinstance(controller.view, PreviewView):
+                    controller.request(DrawUpdate.SAVE_DETAILS)
+            return
+        else:
+            return
+
         for controller in self._controllers:
-            controller.request(DrawUpdate.RECORDING)
-
-    def _samples_changed(self) -> None:
-        for controller in self._controllers:
-            controller.request(DrawUpdate.SAMPLES)
+            controller.request(update)
 
     def recording_layout(self) -> RecordingLayout:
-        """Share the layout until the recording, metadata or channel set changes."""
-        data = self.model.filtered_data_df
-        schema = (len(data), tuple(data.columns)) if data is not None else None
-        if self._layout is None or self._schema != schema:
-            self._layout = RecordingLayout.from_recording(
-                data, self.model.experiment_metadata, self.model.experiment_config
-            )
-            self._schema = schema
-        return self._layout
+        return self.model.recording_layout()
 
     def register(self, controller: "AnalysisController") -> None:
         self._controllers.append(controller)
         view = controller.view
-        view.display_selection_changed.connect(partial(self._select, controller))
-        for dimension, text in self._selection.items():
+        analysis = self.model.analysis
+        view.display_selection_changed.connect(
+            partial(analysis.select, origin=controller)
+        )
+        for dimension, text in analysis.selection.items():
             view.set_shared_selection(dimension, text)
 
-        for name, (action, update) in controller.options.items():
-            self.options.setdefault(name, action.isChecked())
-            action.toggled.connect(partial(self._toggle, controller, name, update))
+        if isinstance(view, AnalyzeSpeedView):
+            analysis.pin_spacing_changed.connect(view.set_pin_spacing)
+            view.set_pin_spacing(analysis.pin_spacing_mm)
 
-    def _select(self, source: "AnalysisController", dimension: str, text: str) -> None:
-        """Mirror text immediately so a hidden editor always has the latest selection."""
-        self._selection[dimension] = text
+        for name, (action, _) in controller.options.items():
+            action.toggled.connect(partial(analysis.set_option, name))
+
+    def _selection_changed(self, dimension: str, text: str, origin: object) -> None:
+        """Update the other editors now, deferring only their expensive drawings."""
         for controller in self._controllers:
-            if controller is not source:
+            if controller is not origin:
                 controller.view.set_shared_selection(dimension, text)
-                controller.request_selection_draw()
+                controller.request(DrawUpdate.SELECTION)
 
-    def _toggle(
-        self, source: "AnalysisController", name: str, update: DrawUpdate, enabled: bool
-    ) -> None:
-        if self.options[name] == enabled:
-            return
-
-        self.options[name] = enabled
+    def _option_changed(self, name: str, enabled: bool) -> None:
         for controller in self._controllers:
-            if controller is not source and name in controller.options:
-                controller.request(update)
+            if name in controller.options:
+                action, update = controller.options[name]
+                if action.isChecked() != enabled:
+                    controller.request(update)
 
 
 class AnalysisController:
@@ -132,9 +129,6 @@ class AnalysisController:
         self.session.register(self)
         self.request(DrawUpdate.RECORDING)
 
-    def request_selection_draw(self) -> None:
-        self.request(DrawUpdate.SELECTION)
-
     def request(self, update: DrawUpdate) -> None:
         self._pending |= update
         self._draw.request()
@@ -146,26 +140,33 @@ class AnalysisController:
         )
         view = self.view
 
+        options = self.session.model.analysis.options
         # Synchronize actions silently before measuring or drawing the new samples.
         for name, (action, update) in self.options.items():
-            if (
-                update != DrawUpdate.CLIPPING
-                and action.isChecked() != self.session.options[name]
-            ):
+            if update != DrawUpdate.CLIPPING and action.isChecked() != options[name]:
                 with Blocker(action):
-                    action.setChecked(self.session.options[name])
+                    action.setChecked(options[name])
 
         clipping = view.trace_clipping
-        enabled = self.session.options["clipping"]
+        enabled = options["clipping"]
         clip_changed = clipping.action.isChecked() != enabled
         if clip_changed:
             # A full redraw replaces every trace. Skip clipping the outgoing samples.
             with Blocker(clipping) if full else nullcontext():
                 clipping.action.setChecked(enabled)
 
+        # A filter refresh reuses the layout, so a deferred save still needs
+        # its text update. A full refit already refreshes that text in set_data.
+        model = self.session.model
+        refit = pending & (DrawUpdate.RECORDING | DrawUpdate.SELECTION)
+        if (
+            isinstance(view, PreviewView)
+            and pending & DrawUpdate.SAVE_DETAILS
+            and not refit
+        ):
+            view.set_recording_metadata(model.experiment_metadata)
+
         if full:
-            model = self.session.model
-            refit = pending & (DrawUpdate.RECORDING | DrawUpdate.SELECTION)
             view.set_data(
                 model.filtered_data_df,
                 model.experiment_metadata,

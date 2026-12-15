@@ -44,7 +44,7 @@ class StimulusResponse:
     def extrema(
         self, window: np.ndarray | None = None
     ) -> dict[str, tuple[float, float]]:
-        """Return the first finite minimum and maximum on the recording timeline."""
+        """Return the lowest and highest finite samples inside the window."""
         samples = self.samples_v
         if not samples.size:
             return {}

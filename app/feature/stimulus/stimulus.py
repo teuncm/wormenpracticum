@@ -6,14 +6,14 @@ import app.feature.stimulus.signal as sgn
 from app.feature.stimulus.pulse import Pulse
 
 
-@dataclass
+@dataclass(frozen=True)
 class Stimulus(sgn.Signal):
     dur_s: float
-    pulses: list[Pulse]
+    pulses: tuple[Pulse, ...]
 
-    def __init__(self, dur_s: float, pulses: list[Pulse]):
-        self.dur_s = dur_s
-        self.pulses = pulses
+    def __init__(self, dur_s: float, pulses: list[Pulse] | tuple[Pulse, ...]):
+        object.__setattr__(self, "dur_s", dur_s)
+        object.__setattr__(self, "pulses", tuple(pulses))
 
     def v_bounds(self) -> tuple[float, float]:
         """Voltage bounds of the stimulus."""
@@ -100,7 +100,6 @@ class Stimulus(sgn.Signal):
 
         return latest_end_time
 
-    def _step(self) -> None:
-        """Advance the stimulus state in-place."""
-        for pulse in self.pulses:
-            pulse._step()
+    def next_step(self) -> "Stimulus":
+        """Build the next step from the current pulse values."""
+        return Stimulus(self.dur_s, [pulse.next_step() for pulse in self.pulses])

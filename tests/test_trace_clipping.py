@@ -32,12 +32,12 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
 
     try:
         view.set_data(data, payload["metadata"], payload["experiment_config"])
-        if isinstance(view, AnalyzeIOView):
+        if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
             view.ui.detectionStartLineEdit.setText("0")
             view.ui.detectionEndLineEdit.setText("6")
             view._apply_detection_region()
 
-        curves = [view.curve] if isinstance(view, AnalyzeIOView) else view.curves
+        curves = [view.curve] if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else view.curves
         samples = []
         for curve in curves:
             _, voltage = curve.getOriginalDataset()
@@ -47,6 +47,8 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
         analysis_points = None
         if isinstance(view, AnalyzeIOView):
             analysis_points = view.response_plot.response_points
+        elif isinstance(view, AnalyzeTetanusView):
+            analysis_points = view.response_plot.points
         elif isinstance(view, AnalyzeSpeedView):
             analysis_points = view.timing_points
         before_analysis = analysis_points.getData() if analysis_points is not None else None
@@ -91,11 +93,6 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
         if analysis_points is not None:
             assert before_analysis is not None
             np.testing.assert_array_equal(analysis_points.getData(), before_analysis)
-        if isinstance(view, AnalyzeSpeedView):
-            _, marker_voltages = view.timing_markers.getData()
-            np.testing.assert_allclose(
-                marker_voltages, [half_band + curve.pos().y() for curve in curves]
-            )
 
         view.vertical_zoom.slider.setValue(0)
         for curve, values in zip(curves, samples, strict=True):
@@ -136,7 +133,7 @@ def test_single_pin_clips_to_the_current_viewport():
 
 def test_stacked_clipping_follows_manual_zoom_without_crossing_pin_rows():
     app = QApplication.instance() or QApplication([])
-    view = AnalyzeTetanusView()
+    view = AnalyzeSpeedView()
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data.reindex(columns=["t_(s)", "ai0_(V)", "ai1_(V)"])
     data.iloc[10, 1:] = 2.0

@@ -1,32 +1,46 @@
-"""Plot the measured response amplitude across successive stimuli."""
+"""Plot the peak voltage of successive stimuli on one recording pin."""
 
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
-from app.feature.analysis.region_selection import PinExtremum
+from app.feature.analysis.stimulus_peaks import StimulusPeaks
+from app.shared.plot_axis import PlotAxis
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.view_helpers import create_plot_widget
 
 
+class StimulusNumberAxis(PlotAxis):
+    """Keep automatic tick spacing, down to a single stimulus."""
+
+    def tickSpacing(self, minVal, maxVal, size):
+        levels = super().tickSpacing(minVal, maxVal, size)
+        return [(step, offset) for step, offset in levels if float(step).is_integer()] or [(1, 0)]
+
+
 class TetanusResponsePlot(QWidget):
-    """Track one peak magnitude per stimulus for each displayed pin."""
+    """Track the signed maximum in each selected stimulus window."""
 
     def __init__(self) -> None:
         super().__init__()
 
         self._view_box = HorizontalViewBox()
+        self._view_box.setLimits(minXRange=1)
+        axis = StimulusNumberAxis("bottom")
+        axis.enableAutoSIPrefix(False)
         frame, self.plot_widget = create_plot_widget(
-            title="Peak amplitude over time",
-            x_label="Time in recording",
-            x_units="s",
-            y_label="Peak amplitude",
+            title="Peak voltage by stimulus",
+            x_label="Stimulus number",
+            y_label="Peak voltage",
             y_units="V",
             view_box=self._view_box,
+            axis_items={"bottom": axis},
         )
-        self._curves: dict[int, pg.PlotDataItem] = {}
+        color = pg.mkColor("#397db4")
+        self.curve = self.plot_widget.plot(pen=pg.mkPen(color))
         self.points = pg.ScatterPlotItem(
-            size=7, pen=None, hoverable=True, hoverSize=11, tip=self._peak_tooltip
+            size=7, pen=None, brush=color, hoverable=True, hoverSize=11,
+            tip=self._peak_tooltip,
         )
         self.points.setZValue(10)
         self.plot_widget.addItem(self.points)
@@ -36,53 +50,45 @@ class TetanusResponsePlot(QWidget):
         layout.addWidget(frame)
 
     def set_peaks(
-        self, extrema: list[PinExtremum], *, preserve_range: bool = False
+        self, measurements: list[StimulusPeaks], *, preserve_range: bool = False
     ) -> None:
-        """Reuse the bounded measurements and keep their original timestamps."""
-        peaks_by_pin: dict[int, dict[int, PinExtremum]] = {}
-        for extremum in extrema:
-            peaks = peaks_by_pin.setdefault(extremum.rank, {})
-            previous = peaks.get(extremum.stimulus)
-            if previous is None or (
-                abs(extremum.voltage_v), -extremum.time_s
-            ) > (abs(previous.voltage_v), -previous.time_s):
-                peaks[extremum.stimulus] = extremum
+        """Keep the original stimulus numbers, including gaps in the selection."""
+        numbers = []
+        voltages = []
+        times = []
+        for measurement in measurements:
+            peak = measurement.extrema.get("max")
+            if peak is None:
+                continue
 
-        for rank in self._curves.keys() - peaks_by_pin.keys():
-            self.plot_widget.removeItem(self._curves.pop(rank))
+            time_s, voltage_v = peak
+            numbers.append(measurement.response.number)
+            voltages.append(voltage_v)
+            times.append(time_s)
 
-        had_points = bool(self.points.getData()[0].size)
-        spots = []
-        for rank, peaks in peaks_by_pin.items():
-            stimuli = sorted(peaks)
-            ordered = [peaks[number] for number in stimuli]
-            times = np.array([peak.time_s for peak in ordered])
-            amplitudes = np.array([abs(peak.voltage_v) for peak in ordered])
-
-            # Leave a gap when a stimulus is hidden or has no usable samples.
-            connections = np.diff(stimuli, append=stimuli[-1]) == 1
-            color = pg.intColor(rank, hues=11, values=2, minValue=155, maxValue=225)
-            if rank not in self._curves:
-                self._curves[rank] = self.plot_widget.plot(pen=pg.mkPen(color))
-            self._curves[rank].setData(times, amplitudes, connect=connections)
-
-            brush = pg.mkBrush(color)
-            spots.extend(
-                {"pos": (time, amplitude), "brush": brush, "data": peak}
-                for time, amplitude, peak in zip(times, amplitudes, ordered, strict=True)
-            )
-
-        self.points.setData(spots)
-        if not spots:
+        if not numbers:
+            self.curve.clear()
+            self.points.clear()
             self._view_box.clear_navigation()
-        elif not preserve_range or not had_points:
+            return
+
+        # Do not connect across hidden stimuli or windows with no finite samples.
+        had_points = bool(self.points.getData()[0].size)
+        connections = np.diff(numbers, append=numbers[-1]) == 1
+        self.curve.setData(numbers, voltages, connect=connections)
+        self.points.setData(x=numbers, y=voltages, data=times)
+
+        if not preserve_range or not had_points:
             self._view_box.fit_data()
+            first = measurements[0].response.number
+            last = measurements[-1].response.number
+            self._view_box.fit_x(first - 0.5, last + 0.5)
 
     @staticmethod
-    def _peak_tooltip(x: float, y: float, data: PinExtremum) -> str:
-        """Identify the pin and stimulus and include the signed voltage."""
+    def _peak_tooltip(x: float, y: float, data: float) -> str:
+        """Retain the peak timestamp even though the x axis counts stimuli."""
         return (
-            f"{data.pin} · Stimulus {data.stimulus}\n"
-            f"Time in recording: {x:.6g} s\n"
-            f"Peak amplitude: {y:.6g} V ({data.voltage_v:+.6g} V recorded)"
+            f"Stimulus {x:g}\n"
+            f"Time in recording: {data:.6g} s\n"
+            f"Peak voltage: {y:.6g} V"
         )

@@ -71,7 +71,7 @@ class Ui_PreviewWindow(object):
 
         self.leftLayout.addItem(self.verticalSpacer_2)
 
-        self.leftLayout.setStretch(6, 1)
+        self.leftLayout.setStretch(7, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
 

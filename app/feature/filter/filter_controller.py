@@ -2,9 +2,9 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 
 import pandas as pd
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
 
-from app.app_model import AppModel
+from app.app_model import AppModel, Change
 from app.feature.filter.filter_config import (
     DEFAULT_GAUSSIAN_SIGMA_MS,
     DEFAULT_LOW_PASS_CUTOFF_HZ,
@@ -47,7 +47,7 @@ class FilterController(QObject):
         self.app_model = app_model
         self.controls = controls
         self._has_channels = False
-        self._publishing = False
+        self._publishing: FilterConfig | None = None
         self._draft_revision = 0
 
         # Disabled smoothing stores zero in the protocol. Retain the last
@@ -64,18 +64,30 @@ class FilterController(QObject):
         self._live_update.setSingleShot(True)
         self._live_update.setInterval(30)
         self._live_update.timeout.connect(self._apply_pending_filters)
-        self._job_finished.connect(self._poll_result)
+        # A very short job may finish before add_done_callback returns.
+        self._job_finished.connect(
+            self._poll_result, Qt.ConnectionType.QueuedConnection
+        )
 
         controls.settings_changed.connect(self._editor_settings_changed)
         controls.apply_requested.connect(self._schedule_filter_update)
         controls.auto_apply_changed.connect(self._set_auto_apply)
         controls.set_auto_apply(controls.auto_apply.isChecked())
 
-        app_model.filter_config_changed.connect(self.update_ui_from_model)
-        app_model.recording_changed.connect(self.update_recording)
-        app_model.recording_layout_changed.connect(self.update_recording)
-        app_model.filtered_data_changed.connect(self._show_applied_settings)
+        app_model.state_changed.connect(self._model_changed)
         self.update_recording()
+
+    def _model_changed(self, changes: Change) -> None:
+        """Handle the most complete refresh once per operation."""
+        if changes & (Change.RECORDING | Change.LAYOUT):
+            self.update_recording()
+        elif (
+            changes & Change.FILTER
+            and self.app_model.filter_config is not self._publishing
+        ):
+            self.update_ui_from_model()
+        elif changes & Change.SAMPLES:
+            self._show_applied_settings()
 
     def _set_auto_apply(self, enabled: bool) -> None:
         if not enabled:
@@ -163,42 +175,36 @@ class FilterController(QObject):
             return
 
         self._running = None
-        # A preset change or new recording invalidates the old result. A new
-        # slider position can wait while this result updates the live preview.
-        if request.generation == self._generation:
+        # Skip superseded results and errors. A later manual draft alone is
+        # not a new request, so the last explicit Apply still takes effect.
+        if request.generation == self._generation and self._pending_request is None:
             try:
-                filtered = future.result()
+                self._publish(request, future.result())
             except (ValueError, TypeError) as error:
                 self.controls.show_status(f"Could not apply filters. {error}")
-            else:
-                self._publish(request, filtered, latest=self._pending_request is None)
         if not self._live_update.isActive():
             self._apply_pending_filters()
 
-    def _publish(
-        self, request: _FilterRequest, filtered: pd.DataFrame, *, latest: bool
-    ) -> None:
+    def _publish(self, request: _FilterRequest, filtered: pd.DataFrame) -> None:
         """Publish the computed samples without overwriting a newer editor draft."""
-        self._publishing = True
+        self._publishing = request.config
         try:
-            self.app_model.update_filtered_data(
-                filtered, applied_config=request.config, commit_settings=latest
-            )
+            self.app_model.update_filtered_data(filtered, applied_config=request.config)
         finally:
-            self._publishing = False
+            self._publishing = None
 
-        if latest:
-            self._smoothing_method = request.method
-            self._remember_settings(request.config)
-            if request.draft_revision == self._draft_revision:
-                self._restore_editor()
-            self.controls.show_status("")
+        # A subscriber may have requested a replacement recording or preset.
+        if request.generation != self._generation:
+            return
+
+        self._smoothing_method = request.method
+        self._remember_settings(request.config)
+        if request.draft_revision == self._draft_revision:
+            self._restore_editor()
+        self.controls.show_status("")
 
     def update_ui_from_model(self) -> None:
         """A loaded preset replaces the draft and invalidates outstanding work."""
-        if self._publishing:
-            return
-
         self._cancel_pending_update()
         self._remember_settings(self.app_model.filter_config)
         self._restore_editor()

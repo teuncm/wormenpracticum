@@ -9,7 +9,11 @@ from app.feature.analysis.display_selection import parse_display_selection
 
 
 def insert_selection_form(
-    layout: QVBoxLayout, pins: QWidget, stimuli: QWidget
+    layout: QVBoxLayout,
+    pins: QWidget,
+    stimuli: QWidget,
+    *,
+    form: QFormLayout | None = None,
 ) -> QFormLayout:
     """Give range editors and single-selection dropdowns the same two-column layout."""
     # Some selectors come from Designer, others are created by the analysis view.
@@ -23,13 +27,16 @@ def insert_selection_form(
                 editor.fontMetrics().horizontalAdvance("1,3,5-8") + 16
             )
 
-    form = QFormLayout()
+    # Analysis tabs already have detection rows. Preview only needs the selectors.
+    if form is None:
+        form = QFormLayout()
+        layout.insertLayout(1, form)
+
     form.setContentsMargins(0, 0, 0, 0)
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.DontWrapRows)
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-    form.addRow("Pins on display", pins)
-    form.addRow("Stimuli on display", stimuli)
-    layout.insertLayout(1, form)
+    form.insertRow(0, "Pins on display", pins)
+    form.insertRow(1, "Stimuli on display", stimuli)
     return form
 
 

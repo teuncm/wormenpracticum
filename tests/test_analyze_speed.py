@@ -10,7 +10,7 @@ from app.app_model import AppModel
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.recording_layout import StimulusResponse
-from app.feature.analysis.speed_recording import ordered_positive_peak
+from app.feature.analysis.stimulus_peaks import bounded_extrema
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -82,10 +82,11 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data.reindex(columns=["t_(s)", "ai7_(V)", "ai3_(V)", "ai0_(V)"])
-    for column, second_peak in (("ai0_(V)", 12), ("ai7_(V)", 16)):
+    for column, response_peak in (("ai0_(V)", 12), ("ai7_(V)", 16)):
         samples = np.zeros(len(data))
         samples[2] = 0.05
-        samples[second_peak] = 0.005
+        samples[response_peak - 3] = 0.001
+        samples[response_peak] = 0.005
         data[column] = samples
     data["ai3_(V)"] = np.nan
     metadata = payload["metadata"]
@@ -112,16 +113,16 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
 
     view.pins_selector.setText("1, 8")
     view.pins_selector.editingFinished.emit()
-    view.peak_order.setCurrentIndex(1)
+    view.ui.detectionStartLineEdit.setText("2")
+    view._apply_detection_region()
     assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 8"]
     assert view.pin_distance.text() == "Pins 1 and 8 are 21 mm apart."
     assert not view.pin_distance.isHidden()
     x, y = view.timing_points.getData()
     np.testing.assert_array_equal(x, [0, 21])
     np.testing.assert_allclose(y, times_ms[[12, 16]])
-    np.testing.assert_allclose(
-        view.timing_markers.getData()[0], times_ms[[12, 16]] / 1000
-    )
+    view.display_options.minimum.setChecked(False)
+    np.testing.assert_allclose(view.peak_markers.getData()[0], times_ms[[12, 16]] / 1000)
 
     view.timing_plot.setXRange(5, 15, padding=0)
     timing_range = view.timing_plot.viewRange()
@@ -130,10 +131,13 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     np.testing.assert_array_equal(view.timing_points.getData()[0], [0, 21])
     np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[12, 16]])
     np.testing.assert_allclose(
-        view.timing_markers.getData()[1],
+        view.peak_markers.getData()[1],
         [0.005, 0.005 + view.curves[1].pos().y()],
     )
 
+    # Hiding both markers must leave the timing calculation intact.
+    view.display_options.maximum.setChecked(False)
+    assert not view.peak_markers.points().size
     view.pins_selector.setText("4, 8")
     view.pins_selector.editingFinished.emit()
     assert view.pin_distance.text() == "Pins 4 and 8 are 12 mm apart."
@@ -144,12 +148,6 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     np.testing.assert_array_equal(view.timing_points.getData()[0], [26.25])
     np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]])
 
-    view.ui.detectionStartLineEdit.setText("2")
-    view._apply_detection_region()
-    assert not view.timing_points.points().size
-    view.peak_order.setCurrentIndex(0)
-    np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[16]])
-
     original_range = view.timing_plot.viewRange()
     filtered = data.copy()
     filtered["ai7_(V)"] = filtered["ai7_(V)"].shift(2, fill_value=0)
@@ -158,18 +156,18 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     assert view.timing_plot.viewRange() == original_range
 
 
-def test_ordered_positive_peak_counts_local_maxima_inside_bounds():
+def test_bounded_extrema_use_global_values_and_earliest_ties():
     response = StimulusResponse(
         1,
         np.arange(10) / 1000 + 1,
-        np.array([0, 0.5, 0, np.nan, 0, 0.2, 0.2, 0, -0.3, 0]),
+        np.array([0, 0.1, -0.2, np.nan, 0, 0.5, 0.5, 0, -0.3, 0]),
         None,
     )
-    assert ordered_positive_peak(response, (None, None), 2) == pytest.approx(
-        (1.005, 0.2)
-    )
-    assert ordered_positive_peak(response, (5, 5), 1) == pytest.approx((1.005, 0.2))
-    assert ordered_positive_peak(response, (5, 5), 2) is None
+    extrema = bounded_extrema(response, (None, None))
+    assert extrema["max"] == pytest.approx((1.005, 0.5))
+    assert extrema["min"] == pytest.approx((1.008, -0.3))
+    assert bounded_extrema(response, (5, 5))["max"] == pytest.approx((1.005, 0.5))
+    assert not bounded_extrema(response, (3, 3))
 
 
 def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):

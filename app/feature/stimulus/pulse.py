@@ -1,37 +1,28 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import numpy as np
 
 import app.feature.stimulus.signal as sgn
 
 
-@dataclass
+@dataclass(frozen=True)
 class Pulse(sgn.Signal):
     amp_v: float
     start_s: float
     dur_s: float
-    step_amp_v: float
-    step_start_s: float
-    step_dur_s: float
-    is_monophasic: bool
+    step_amp_v: float = 0.0
+    step_start_s: float = 0.0
+    step_dur_s: float = 0.0
+    is_monophasic: bool = False
 
-    def __init__(
-        self,
-        amp_v,
-        start_s,
-        dur_s,
-        step_amp_v=0.0,
-        step_start_s=0.0,
-        step_dur_s=0.0,
-        is_monophasic=False,
-    ):
-        self.amp_v = amp_v
-        self.start_s = start_s
-        self.dur_s = dur_s
-        self.step_amp_v = step_amp_v
-        self.step_start_s = step_start_s
-        self.step_dur_s = step_dur_s
-        self.is_monophasic = is_monophasic
+    def next_step(self) -> "Pulse":
+        """Advance the waveform without modifying an already published pulse."""
+        return replace(
+            self,
+            amp_v=self.amp_v + self.step_amp_v,
+            start_s=self.start_s + self.step_start_s,
+            dur_s=self.dur_s + self.step_dur_s,
+        )
 
     def v_bounds(self) -> tuple[float, float]:
         """Voltage bounds of the pulse."""
@@ -82,9 +73,3 @@ class Pulse(sgn.Signal):
             samples[split:] = -self.amp_v
 
         return samples
-
-    def _step(self) -> None:
-        """Advance the pulse state in-place."""
-        self.amp_v += self.step_amp_v
-        self.start_s += self.step_start_s
-        self.dur_s += self.step_dur_s

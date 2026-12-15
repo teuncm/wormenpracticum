@@ -102,7 +102,7 @@ def test_delete_all_pulses_and_add_again(monkeypatch):
         app.processEvents()
 
         assert view.findChildren(PulseTabView) == []
-        assert model.stim_config.stim.pulses == []
+        assert not model.stim_config.stim.pulses
         assert model.get_y_bounds() == (0.0, 0.0)
         controller.update_plot()
         curves = view.plotWidget.listDataItems()

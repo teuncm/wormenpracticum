@@ -9,7 +9,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from app.app_model import AppModel
-from app.feature.analysis import analyze_view_io as io_module
+from app.feature.analysis import single_pin_view as io_module
 from app.feature.analysis.analysis_controller import AnalysisController
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.recording_layout import (
@@ -46,10 +46,10 @@ def test_io_uses_filtered_sequence_and_switches_channels(io_analysis):
     x, y = view.curve.getData()
     np.testing.assert_array_equal(x, times)
     np.testing.assert_array_equal(y, filtered["ai0_(V)"])
-    assert view.ui.channelSlider.maximum() == 2
-    assert view.ui.channelSlider.isEnabled()
+    assert view.pin_selector.count() == 2
+    assert view.pin_selector.isEnabled()
 
-    view.ui.channelSlider.setValue(2)
+    view.pin_selector.setCurrentIndex(1)
     np.testing.assert_array_equal(view.curve.getData()[1], filtered["ai1_(V)"])
     assert view.pin_selector.currentText() == "Channel 02: ai1_(V)"
 
@@ -57,17 +57,17 @@ def test_io_uses_filtered_sequence_and_switches_channels(io_analysis):
     filtered = filtered.copy()
     filtered["ai1_(V)"] *= 2
     model.update_filtered_data(filtered)
-    assert view.ui.channelSlider.value() == 2
+    assert view.pin_selector.currentIndex() == 1
     np.testing.assert_array_equal(view.curve.getData()[1], filtered["ai1_(V)"])
 
 
 def test_io_handles_missing_data_and_replacement_channels(io_analysis):
-    """Clear stale traces and safely adjust the slider when recordings change."""
+    """Clear stale traces and safely adjust the pin selector when recordings change."""
     model, view, _ = io_analysis
-    assert not view.ui.channelSlider.isEnabled()
+    assert not view.pin_selector.isEnabled()
     assert view.curve.getData()[0] is None
 
-    model.update_filtered_data(
+    model.update_raw_data(
         pd.DataFrame(
             {
                 "t_(s)": [0.0, 0.1],
@@ -76,8 +76,8 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
             }
         )
     )
-    view.ui.channelSlider.setValue(2)
-    model.update_filtered_data(
+    view.pin_selector.setCurrentIndex(1)
+    model.update_raw_data(
         pd.DataFrame(
             {
                 "t_(s)": [0.0, 0.1],
@@ -85,12 +85,12 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
             }
         )
     )
-    assert view.ui.channelSlider.value() == 1
-    assert not view.ui.channelSlider.isEnabled()
+    assert view.pin_selector.currentIndex() == 0
+    assert not view.pin_selector.isEnabled()
     np.testing.assert_array_equal(view.curve.getData()[1], [5.0, 6.0])
 
     for data in (pd.DataFrame(), pd.DataFrame({"ai0_(V)": [1.0]})):
-        model.update_filtered_data(data)
+        model.update_raw_data(data)
         assert view.curve.getData()[0] is None
         assert view.pin_selector.count() == 0
 

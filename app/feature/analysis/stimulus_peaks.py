@@ -1,4 +1,4 @@
-"""Measurements used by both plots in IO analysis."""
+"""Bounded measurements for single-pin analysis."""
 
 from dataclasses import dataclass
 
@@ -9,13 +9,13 @@ def bounded_extrema(
     response: StimulusResponse,
     bounds_ms: tuple[float | None, float | None],
 ) -> dict[str, tuple[float, float]]:
-    """Find first finite extrema within inclusive local stimulus-time bounds."""
+    """Find the lowest and highest finite samples within inclusive local bounds."""
     return response.extrema(stimulus_window_mask(response.times_s, bounds_ms))
 
 
 @dataclass(frozen=True)
 class StimulusPeaks:
-    """The extrema measured once in a stimulus window for both IO plots."""
+    """The extrema measured once per stimulus for the trace and response plots."""
 
     response: StimulusResponse
     extrema: dict[str, tuple[float, float]]

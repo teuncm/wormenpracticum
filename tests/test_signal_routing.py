@@ -13,9 +13,11 @@ from PySide6.QtTest import QSignalSpy
 from PySide6.QtWidgets import QApplication, QFormLayout
 
 from app.app_controller import AppController
-from app.app_model import AppModel
+from app.app_model import AppModel, Change
+from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
+from app.feature.nidaq.nidaq_model import NidaqModel
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from tools.worm_recording_gen import gen_dummy_recording
 
@@ -87,7 +89,7 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
     ]
 
     model.update_recording_metadata({"sample_rate_hz": 1000}, {})
-    assert model.filtered_data_df is filtered
+    pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
     model.update_recording_metadata({"sample_rate_hz": 2000}, {})
     assert [spy.count() for spy in (recording, layout, samples, details)] == [
         1,
@@ -95,7 +97,9 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
         1,
         1,
     ]
-    assert model.filtered_data_df is (raw if depends_on_clock else filtered)
+    pd.testing.assert_frame_equal(
+        model.filtered_data_df, raw if depends_on_clock else filtered
+    )
     assert model.applied_filter_config == (None if depends_on_clock else settings)
     assert model.filter_config == settings
 
@@ -221,8 +225,27 @@ def test_data_tabs_keep_selection_labels_beside_their_fields(window):
     ):
         window.app_view.set_current_tab(view)
         QApplication.processEvents()
+        if view is preview:
+            editor = preview.ui.recordingMetadataTextEdit
+            assert editor.height() <= editor.sizeHint().height()
+
         form = view.ui.leftLayout.itemAt(1).layout()
         assert isinstance(form, QFormLayout)
+        if view is not preview:
+            for field in (view.ui.detectionStartLineEdit, view.ui.detectionEndLineEdit):
+                label = form.labelForField(field)
+                assert label is not None
+                assert label.geometry().right() < field.x()
+                assert (
+                    field.geometry().top()
+                    <= label.geometry().center().y()
+                    <= field.geometry().bottom()
+                )
+                assert (
+                    field.x()
+                    == form.itemAt(0, QFormLayout.ItemRole.FieldRole).widget().x()
+                )
+
         for row, text in enumerate(("Pins on display", "Stimuli on display")):
             label = form.itemAt(row, QFormLayout.ItemRole.LabelRole).widget()
             field = form.itemAt(row, QFormLayout.ItemRole.FieldRole).widget()
@@ -233,3 +256,246 @@ def test_data_tabs_keep_selection_labels_beside_their_fields(window):
                 <= label.geometry().center().y()
                 <= field.geometry().bottom()
             )
+
+
+def test_new_experiment_subscribers_never_observe_a_partial_reset(window):
+    model = window.app_model
+    model.set_stimulus_voltage_limit(1.25)
+    model.update_protocol_config(ProtocolConfig(1, 2, [4], 16))
+    model.update_recording(pd.DataFrame({"a": [1.0, 3.0]}), {"run": 5}, {})
+    model.update_filtered_data(
+        pd.DataFrame({"a": [-1.0, 1.0]}), applied_config=FilterConfig(0, False)
+    )
+    expected = AppModel()
+    expected.set_stimulus_voltage_limit(1.25)
+
+    events = []
+    observed = []
+
+    def observe():
+        observed.append(
+            (
+                model.export_state(),
+                model.experiment_metadata,
+                model.raw_data_df,
+                model.filtered_data_df,
+                model.applied_filter_config,
+            )
+        )
+
+    model.state_changed.connect(events.append)
+    for signal in (
+        model.stim_config_changed,
+        model.protocol_config_changed,
+        model.filter_config_changed,
+        model.recording_changed,
+    ):
+        signal.connect(observe)
+
+    model.new_experiment()
+    assert events == [
+        Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING
+    ]
+    assert observed == [(expected.export_state(), {}, None, None, None)] * 4
+
+
+def test_reentrant_slot_edits_follow_the_complete_current_notification():
+    model = AppModel()
+    observed = []
+    filters = FilterConfig(0, False, True)
+    protocol = ProtocolConfig(0, 1, [5], 8)
+
+    def follow_up(changes):
+        if changes == Change.STIMULUS:
+            model.update_filter_config(filters)
+            model.update_protocol_config(protocol)
+
+    model.state_changed.connect(follow_up)
+    model.state_changed.connect(
+        lambda change: observed.append(
+            (change, model.filter_config, model.protocol_config)
+        )
+    )
+    initial = model.filter_config, model.protocol_config
+    model.set_stimulus_voltage_limit(1.25)
+
+    assert observed == [
+        (Change.STIMULUS, *initial),
+        (Change.FILTER, filters, initial[1]),
+        (Change.PROTOCOL, filters, protocol),
+    ]
+
+
+def test_combined_import_draws_record_preview_once_using_the_new_clock(
+    window, monkeypatch
+):
+    model = window.app_model
+    window.app_view.set_current_tab(window.protocol_view)
+    draw = Mock(wraps=window.protocol_view.show_sampled_stimuli)
+    monkeypatch.setattr(window.protocol_view, "show_sampled_stimuli", draw)
+
+    state = model.export_state()
+    state["stim_config"]["n_steps"] = 2
+    state["protocol_config"]["sample_rate_divider"] = 4
+    model.import_state(state)
+
+    draw.assert_called_once()
+    assert draw.call_args.args[1] == model.protocol_config.sample_rate_hz
+
+
+def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
+    model = AppModel()
+    raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin": [1.0, 2.0]})
+    metadata = {"pin_channels": {"pin": 1}}
+    model.update_recording(raw, metadata, {"run": [1]})
+    samples = model.filtered_data_df
+    assert samples is not None
+    assert np.shares_memory(raw["pin"].to_numpy(), samples["pin"].to_numpy())
+
+    # Writes through either side of the model boundary must detach on write.
+    raw.loc[0, "pin"] = 9.0
+    samples.loc[1, "pin"] = 4.0
+    metadata["pin_channels"]["pin"] = 3
+    model.experiment_metadata["pin_channels"]["pin"] = 5
+    model.experiment_config["run"].clear()
+    model.protocol_config.selected_pins.clear()
+    assert model.raw_data_df is not None and model.filtered_data_df is not None
+    assert model.raw_data_df["pin"].tolist() == [1, 2]
+    pd.testing.assert_frame_equal(model.filtered_data_df, model.raw_data_df)
+    assert model.experiment_metadata["pin_channels"] == {"pin": 1}
+    assert model.experiment_config == {"run": [1]}
+    assert model.protocol_config.selected_pins
+
+
+def test_invalid_recording_or_filter_result_keeps_previous_snapshot():
+    model = AppModel()
+    raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin": [1.0, 2.0]})
+    model.update_recording(raw, {"sample_rate_hz": 1000}, {})
+    layout = model.recording_layout()
+    events = QSignalSpy(model.state_changed)
+    settings = model.export_state()
+
+    with pytest.raises(TypeError):
+        model.update_recording(raw.iloc[:1], {}, [])
+    with pytest.raises(ValueError):
+        model.update_filtered_data(raw.iloc[:1], applied_config=FilterConfig(0, False))
+    with pytest.raises(ValueError):
+        model.update_filtered_data(raw.assign(**{"t_(s)": [0.0, 0.02]}))
+    with pytest.raises(ValueError):
+        model.import_state({"stim_config": settings["stim_config"] | {"n_steps": 0}})
+    with pytest.raises(ValueError):
+        model.mark_recording_saved({"sample_rate_hz": 2000})
+
+    assert events.count() == 0
+    assert model.export_state() == settings
+    assert model.recording_layout() is layout
+    pd.testing.assert_frame_equal(model.filtered_data_df, raw)
+
+
+def test_filter_subscribers_observe_matching_samples_and_settings():
+    model = AppModel()
+    raw = pd.DataFrame({"pin": [1.0, 2.0]})
+    model.update_raw_data(raw)
+    config = FilterConfig(0, False, True)
+    filtered = filter_recording(raw, config, None)
+    observed = []
+    events = []
+    model.state_changed.connect(events.append)
+    for signal in (model.filter_config_changed, model.filtered_data_changed):
+        signal.connect(
+            lambda: observed.append(
+                (
+                    model.applied_filter_config,
+                    model.filter_config,
+                    model.filtered_data_df,
+                )
+            )
+        )
+
+    model.update_filtered_data(filtered, applied_config=config)
+    model.update_filtered_data(filtered.copy(), applied_config=config)
+    assert events == [Change.FILTER | Change.SAMPLES]
+    assert len(observed) == 2
+    for applied, preset, samples in observed:
+        assert applied == preset == config
+        pd.testing.assert_frame_equal(samples, filtered)
+
+
+def test_analysis_model_drives_hidden_tabs_and_prevents_feedback(window):
+    model = window.app_model
+    raw, saved = gen_dummy_recording(0.02, 3, 4)
+    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    analysis = model.analysis
+    changes = QSignalSpy(analysis.selection_changed)
+    toggles = QSignalSpy(analysis.option_changed)
+    analysis.select("pins", "3,5")
+    analysis.select("stimuli", "2")
+    analysis.set_option("clipping", True)
+    analysis.set_option("maximum", False)
+    analysis.set_pin_spacing(4.0)
+
+    for view in (
+        window.analyze_speed_view,
+        window.analyze_io_view,
+        window.analyze_tetanus_view,
+    ):
+        window.app_view.set_current_tab(view)
+        assert not view.display_options.maximum.isChecked()
+        assert view.trace_clipping.action.isChecked()
+    assert window.analyze_tetanus_view.pin_selector.currentText().startswith("Pin 3:")
+    assert (
+        window.analyze_speed_view.ui.pinSpacingLabel.text()
+        == "Adjacent pin spacing: 4 mm"
+    )
+    assert changes.count() == toggles.count() == 2
+
+    window.analyze_tetanus_view.pin_selector.setCurrentIndex(4)
+    assert analysis.selection["pins"] == "5"
+    assert changes.count() == 3
+
+
+def test_duplicate_device_discovery_is_silent():
+    device = NidaqModel()
+    observed = []
+    device.discovery_state_changed.connect(
+        lambda: observed.append((device.device_name, device.device_status))
+    )
+    device.set_discovery_state("Dev1", "Ready")
+    device.set_discovery_state("Dev1", "Ready")
+    device.set_discovery_state(None, "Disconnected")
+    assert observed == [("Dev1", "Ready"), (None, "Disconnected")]
+
+
+def test_save_and_filter_while_preview_hidden_refresh_metadata_once(
+    window, monkeypatch
+):
+    model = window.app_model
+    preview = window.preview_view
+    activate = window.app_view.set_current_tab
+    raw, saved = gen_dummy_recording(0.02, 2, 4)
+    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    activate(preview)
+    activate(window.analyze_io_view)
+    draw = Mock(wraps=preview.plot_recording)
+    monkeypatch.setattr(preview, "plot_recording", draw)
+    model.mark_recording_saved({"file": "updated.csv"})
+    model.update_filtered_data(raw.copy())
+    draw.assert_not_called()
+
+    activate(preview)
+    draw.assert_called_once()
+    assert "updated.csv" in preview.ui.recordingMetadataTextEdit.toPlainText()
+
+
+def test_model_rejects_worker_writes_without_publishing():
+    from concurrent.futures import ThreadPoolExecutor
+
+    model = AppModel()
+    observed = QSignalSpy(model.state_changed)
+    before = model.export_state()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(model.set_stimulus_voltage_limit, 1.25)
+        with pytest.raises(RuntimeError, match="owning Qt thread"):
+            future.result(timeout=3)
+    assert observed.count() == 0
+    assert model.export_state() == before

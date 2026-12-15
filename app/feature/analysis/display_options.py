@@ -12,10 +12,10 @@ class AnalysisDisplayOptions:
         self.maximum = QAction("Show maximum markers", view)
 
         self.minimum.setToolTip(
-            "Mark the first occurrence of the minimum voltage in each stimulus."
+            "Mark the deepest trough in each detection window."
         )
         self.maximum.setToolTip(
-            "Mark the first occurrence of the maximum voltage in each stimulus."
+            "Mark the tallest peak in each detection window."
         )
 
         self.actions = (

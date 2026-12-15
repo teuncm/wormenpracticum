@@ -15,7 +15,7 @@
   </property>
   <layout class="QHBoxLayout" name="flowLayout" stretch="3,5">
    <item>
-    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,1,0">
+    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,0,1">
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">

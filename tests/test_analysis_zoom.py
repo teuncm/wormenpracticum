@@ -54,7 +54,7 @@ def test_recording_trace_zoom_stops_at_twenty_sample_periods(view_type):
         lower, upper = box.viewRange()[0]
         assert upper - lower == pytest.approx(20 / metadata["sample_rate_hz"])
 
-        trace = view.curve if isinstance(view, AnalyzeIOView) else view.curves[0]
+        trace = view.curve if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else view.curves[0]
         times, _ = trace.getOriginalDataset()
         assert times is not None
         assert np.count_nonzero((lower <= times) & (times <= upper)) >= 20
@@ -121,13 +121,13 @@ def test_zoom_controls_share_the_same_width_and_slider_position():
     analysis.close()
 
 
-@pytest.mark.parametrize("window_type", [AnalyzeIOView, AnalyzeSpeedView])
-def test_io_and_speed_plot_navigation_is_horizontal_and_bounded(window_type):
+@pytest.mark.parametrize("window_type", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView])
+def test_analysis_plot_navigation_is_horizontal_and_bounded(window_type):
     app = QApplication.instance() or QApplication([])
     view = window_type()
     data, payload = gen_dummy_recording(0.02, 3, 4)
     view.set_data(data, payload["metadata"], payload["experiment_config"])
-    if isinstance(view, AnalyzeIOView):
+    if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
         view.ui.detectionStartLineEdit.setText("1")
         view.ui.detectionEndLineEdit.setText("15")
         view._apply_detection_region()
@@ -218,7 +218,7 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
         view.set_data(data, payload["metadata"], payload["experiment_config"])
         view.plot_widget.setXRange(0.002, 0.008, padding=0)
         time_range = view.plot_widget.viewRange()[0]
-        count = 1 if isinstance(view, AnalyzeIOView) else 16
+        count = 1 if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else 16
         base_span = 2.4 * data.drop(columns="t_(s)").abs().max().max() * count
         assert view.vertical_zoom.isEnabled()
 
@@ -230,7 +230,7 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
             span = base_span / factor
             assert upper - lower == pytest.approx(span)
             assert view.plot_widget.viewRange()[0] == pytest.approx(time_range)
-            if isinstance(view, AnalyzeIOView):
+            if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
                 assert (lower, upper) == pytest.approx((-span / 2, span / 2))
                 np.testing.assert_array_equal(
                     view.curve.getOriginalDataset()[1], data["ai0_(V)"]

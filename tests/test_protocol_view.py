@@ -432,7 +432,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         model.update_protocol_config(ProtocolConfig(1, 0, [], 1))
         app.processEvents()
         assert bars[0].opts["pen"].color() == pg.mkColor("#1971c2")
-        assert view.to_config() is controller.app_model.protocol_config
+        assert view.to_config() == controller.app_model.protocol_config
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
     finally:
         view.close()

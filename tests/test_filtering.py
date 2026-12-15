@@ -32,7 +32,7 @@ def test_filter_editor_offers_apply_without_resizing_the_form(apply_filter):
     try:
         model.update_filter_config(dc)
         model.update_recording(raw, {}, {})
-        assert model.filtered_data_df is raw
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw)
         assert model.applied_filter_config is None
         assert not controls.apply_button.isHidden()
         pending_size = controls.sizeHint()
@@ -62,7 +62,7 @@ def test_filter_editor_offers_apply_without_resizing_the_form(apply_filter):
 
         model.update_filter_config(identity)
         assert model.applied_filter_config == dc
-        assert model.filtered_data_df is filtered
+        pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
         assert controls.apply_button.isEnabled()
         apply_filter(controller)
         assert model.applied_filter_config == identity
@@ -98,7 +98,7 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
         assert controller._running is None
         assert model.filter_config == initial
         assert model.applied_filter_config is None
-        assert model.filtered_data_df is raw
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw)
 
         controls.apply_button.click()
         controller._apply_pending_filters()
@@ -109,7 +109,7 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
 
         assert model.filter_config == requested
         assert model.applied_filter_config == requested
-        assert model.filtered_data_df is not raw
+        pd.testing.assert_frame_equal(model.filtered_data_df, filter_recording(raw, requested, 1000))
         assert not controls.apply_button.isEnabled()
     finally:
         controls.deleteLater()
@@ -183,7 +183,7 @@ def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
         release.set()
         running[1].result(timeout=3)
         controller._poll_result()
-        assert model.filtered_data_df is replacement
+        pd.testing.assert_frame_equal(model.filtered_data_df, replacement)
         assert model.applied_filter_config is None
     finally:
         release.set()
@@ -444,10 +444,10 @@ def test_cutoff_drag_respects_auto_apply(auto_apply, apply_filter):
         if not auto_apply:
             # Neither dragging nor releasing should commit a manual edit.
             QTest.qWait(80)
-            assert model.filtered_data_df is raw
+            pd.testing.assert_frame_equal(model.filtered_data_df, raw)
             controls.cutoff_slider.setSliderDown(False)
             QTest.qWait(80)
-            assert model.filtered_data_df is raw
+            pd.testing.assert_frame_equal(model.filtered_data_df, raw)
             assert model.applied_filter_config is None
             assert controls.apply_button.isEnabled()
             controls.apply_button.click()
@@ -458,7 +458,7 @@ def test_cutoff_drag_respects_auto_apply(auto_apply, apply_filter):
 
         assert controls.cutoff_slider.isSliderDown() == auto_apply
         assert controls.status.isHidden()
-        assert model.filtered_data_df is not raw
+        assert model.applied_filter_config is not None
         filtered = model.filtered_data_df
         assert filtered is not None
         assert filtered["pin1"].to_numpy().std() < raw["pin1"].to_numpy().std() / 5
@@ -542,6 +542,8 @@ def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatc
     controller = FilterController(model, controls)
     started, release = Event(), Event()
     calls = []
+    published = []
+    model.filtered_data_changed.connect(lambda: published.append(model.applied_filter_config))
 
     def slow_first_call(raw, config, sample_rate):
         calls.append(config)
@@ -561,17 +563,18 @@ def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatc
         # Auto apply starts after a short debounce timer on the event loop.
         _wait_until(started.is_set)
         # Further edits while the worker is busy must wait, then the newest one runs.
+        controls.remove_dc.setChecked(False)
         controls.suppress_50hz.setChecked(True)
-        controls.suppress_50hz.setChecked(False)
         app.processEvents()
         release.set()
 
-        final = FilterConfig(0, False, True)
+        final = FilterConfig(0, True, False)
         _wait_until(lambda: controller._running is None and len(calls) >= 2)
         _wait_until(lambda: model.applied_filter_config == final)
         assert calls[-1] == final
         assert model.filter_config == final
-        np.testing.assert_array_equal(model.filtered_data_df["pin1"].to_numpy(), 0)
+        assert published == [final]
+        pd.testing.assert_frame_equal(model.filtered_data_df, filter_recording(raw, final, 1000))
     finally:
         release.set()
         controls.deleteLater()
