@@ -1,4 +1,4 @@
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QLayout, QVBoxLayout, QWidget
 
 from app.feature.filter.filter_controls import FilterControls
 from app.shared.view_helpers import style_title_labels
@@ -16,7 +16,7 @@ class FilterView(QWidget):
         self.filter_controls = FilterControls()
 
         layout = QVBoxLayout(self)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         layout.addWidget(settings_title)
         layout.addWidget(self.filter_controls)
-        layout.addStretch()
         style_title_labels(self)

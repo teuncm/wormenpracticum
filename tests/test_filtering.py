@@ -60,7 +60,6 @@ def test_gaussian_editor_disables_the_whole_parameter_row():
                 label,
                 controls.gaussian_sigma,
                 controls.gaussian_slider,
-                controls.samples_per_sigma,
             ):
                 assert widget.isVisible()
                 assert widget.isEnabled() == enabled
@@ -73,29 +72,34 @@ def test_gaussian_editor_disables_the_whole_parameter_row():
         app.processEvents()
 
 
-def test_samples_per_sigma_tracks_manual_edits_presets_and_recording_rate():
+def test_filter_window_fits_visible_controls_and_wrapped_messages():
     app = QApplication.instance() or QApplication([])
-    controls = FilterControls()
+    window = FilterView()
+    controls = window.filter_controls
     try:
-        controls.set_auto_apply(False)
-        controls.set_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.025))
-        assert controls.samples_per_sigma.text() == "—"
+        controls.set_recording_available(True, 10_000)
+        window.show()
+        app.processEvents()
+        compact = window.size()
+        button = controls.apply_button
+        bottom = button.mapTo(window, button.rect().bottomLeft())
+        margin = window.layout().contentsMargins().bottom()
+        assert compact.height() - bottom.y() - 1 == margin
+
+        controls.set_recording_available(False, None)
+        _wait_until(lambda: window.height() > compact.height())
+        assert window.width() == compact.width()
+
+        status = controls.status
+        controls.show_status("Could not apply filters. " * 6)
+        _wait_until(lambda: status.height() >= status.heightForWidth(status.width()))
+        assert window.width() == compact.width()
 
         controls.set_recording_available(True, 10_000)
-        assert controls.samples_per_sigma.text() == "0.25"
-        controls.gaussian_slider.setValue(200)
-        assert controls.samples_per_sigma.text() == "1"
-        controls.set_sample_rate(100_000)
-        assert controls.samples_per_sigma.text() == "10"
-        controls.gaussian_sigma.setValue(0.005)
-        assert controls.samples_per_sigma.text() == "0.5"
-
-        controls.set_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.025))
-        assert controls.samples_per_sigma.text() == "2.5"
-        controls.set_recording_available(False, None)
-        assert controls.samples_per_sigma.text() == "—"
+        _wait_until(lambda: window.size() == compact)
     finally:
-        controls.deleteLater()
+        window.close()
+        window.deleteLater()
         app.processEvents()
 
 
@@ -227,7 +231,8 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
 @pytest.mark.usefixtures("frequency_filters")
 def test_filter_controls_keep_slider_and_checkbox_positions():
     app = QApplication.instance() or QApplication([])
-    controls = FilterControls()
+    window = FilterView()
+    controls = window.filter_controls
     config = FilterConfig(100, False, False)
     controls.set_config(config)
     controls.set_recording_available(True, 1000)
@@ -242,12 +247,12 @@ def test_filter_controls_keep_slider_and_checkbox_positions():
     )
 
     try:
-        controls.show()
+        window.show()
         app.processEvents()
         original_positions = [
             widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
         ]
-        original_size = controls.size()
+        original_width = controls.width()
         for applied, error in (
             (config, ""),
             (None, "Could not apply filters. Try a lower cutoff."),
@@ -255,14 +260,14 @@ def test_filter_controls_keep_slider_and_checkbox_positions():
         ):
             controls.show_applied_config(applied)
             controls.show_status(error)
-            app.processEvents()
-            assert controls.size() == original_size
+            QTest.qWait(20)
+            assert controls.width() == original_width
             assert [
                 widget.mapToGlobal(widget.rect().topLeft()) for widget in widgets
             ] == original_positions
     finally:
-        controls.close()
-        controls.deleteLater()
+        window.close()
+        window.deleteLater()
         app.processEvents()
 
 

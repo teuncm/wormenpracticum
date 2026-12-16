@@ -98,7 +98,6 @@ class FilterControls(QWidget):
         super().__init__()
 
         self._recording_available = False
-        self._sample_rate_hz: float | None = None
 
         self.smoothing_enabled = QCheckBox("Enable smoothing")
         self.smoothing_type = QComboBox()
@@ -127,7 +126,6 @@ class FilterControls(QWidget):
         # Four equal spans cover 0.001, 0.01, 0.1, 1 and 10 ms at every sample rate.
         self.gaussian_slider.setRange(0, 4 * self._gaussian_steps_per_decade)
         self.gaussian_slider.setPageStep(10)
-        self.samples_per_sigma = QLabel()
         self._sync_gaussian_slider()
 
         self.suppress_50hz = QCheckBox("Suppress 50 Hz interference")
@@ -145,12 +143,10 @@ class FilterControls(QWidget):
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        status_policy = QSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
-        )
-        status_policy.setRetainSizeWhenHidden(True)
-        self.status.setSizePolicy(status_policy)
-        self.status.setFixedHeight(2 * self.status.fontMetrics().lineSpacing())
+        # Wrap messages at the form width without reserving space when hidden.
+        policy = self.status.sizePolicy()
+        policy.setHorizontalPolicy(QSizePolicy.Policy.Ignored)
+        self.status.setSizePolicy(policy)
         self.status.hide()
 
         self.apply_button = QPushButton("Apply")
@@ -170,7 +166,6 @@ class FilterControls(QWidget):
         parameters.setContentsMargins(0, 0, 0, 0)
         parameters.addRow("Standard deviation", self.gaussian_sigma)
         parameters.addRow(self.gaussian_slider)
-        parameters.addRow("Samples per σ", self.samples_per_sigma)
         self._smoothing_parameters.addWidget(gaussian_panel)
         settings.addRow(self._smoothing_parameters)
 
@@ -269,8 +264,6 @@ class FilterControls(QWidget):
         self._sync_gaussian_slider()
 
     def set_sample_rate(self, rate: float | None) -> None:
-        self._sample_rate_hz = rate
-        self._update_samples_per_sigma()
         self._low_pass.set_sample_rate(rate)
         self._high_pass.set_sample_rate(rate)
         self._update_filter_controls()
@@ -305,7 +298,6 @@ class FilterControls(QWidget):
         )
 
     def show_status(self, message: str) -> None:
-        self.status.setFixedHeight(2 * self.status.fontMetrics().lineSpacing())
         self.status.setText(message)
         self.status.setToolTip(message)
         self.status.setVisible(bool(message))
@@ -365,16 +357,6 @@ class FilterControls(QWidget):
         decades = log10(self.gaussian_sigma.value() / self.gaussian_sigma.minimum())
         with Blocker(self.gaussian_slider):
             self.gaussian_slider.setValue(round(decades * self._gaussian_steps_per_decade))
-        self._update_samples_per_sigma()
-
-    def _update_samples_per_sigma(self) -> None:
-        """Show the draft width in samples even when Auto is off."""
-        if not self._sample_rate_hz:
-            self.samples_per_sigma.setText("—")
-            return
-
-        samples = self.gaussian_sigma.value() * self._sample_rate_hz / 1000
-        self.samples_per_sigma.setText(f"{samples:.5g}")
 
     def to_config(self) -> FilterConfig:
         method = self.selected_method if self.smoothing_enabled.isChecked() else None
