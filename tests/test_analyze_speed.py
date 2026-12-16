@@ -290,6 +290,7 @@ def test_speed_amplitude_uses_total_span_and_preserves_time_zoom(speed_analysis)
 
     minimum, maximum = view.plot_widget.viewRange()[1]
     curves = view.curves.copy()
+    view.display_options.stimulus_onsets.setChecked(True)
     onsets = view.guide_lines["start"].copy()
     measurements = view._extrema
     view.vertical_zoom.slider.setValue(100)

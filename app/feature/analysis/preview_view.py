@@ -44,7 +44,6 @@ class PreviewView(QWidget):
         self.ui.setupUi(self)
         self.show_stimulus_onsets = QAction("Show stimulus onsets", self)
         self.show_stimulus_onsets.setCheckable(True)
-        self.show_stimulus_onsets.setChecked(True)
         self.show_all_metadata = QAction("Show all metadata", self)
         self.show_all_metadata.setCheckable(True)
 

@@ -9,9 +9,9 @@ class FilterView(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Filtering")
+        self.setWindowTitle("Filter options")
 
-        settings_title = QLabel("Filter settings")
+        settings_title = QLabel(self.windowTitle())
         settings_title.setObjectName("title_filter_settings")
         self.filter_controls = FilterControls()
 

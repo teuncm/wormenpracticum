@@ -21,6 +21,110 @@ from app.feature.filter.filter_view import FilterView
 from app.feature.filter.filters import filter_recording, gaussian_filter, lowpass_filter
 
 
+@pytest.fixture
+def frequency_filters(monkeypatch):
+    """Continue exercising the temporarily hidden frequency controls."""
+    monkeypatch.setattr(FilterControls, "show_frequency_filters", True)
+
+
+def test_gaussian_editor_disables_the_whole_parameter_row():
+    app = QApplication.instance() or QApplication([])
+    view = FilterView()
+    controls = view.filter_controls
+    try:
+        view.show()
+        app.processEvents()
+        assert view.windowTitle() == "Filter options"
+        assert controls.apply_button.text() == "Apply"
+        assert controls.smoothing_enabled.text() == "Enable Gaussian smoothing"
+        assert controls.auto_apply.text() == "Auto"
+        button = controls.apply_button.geometry()
+        checkbox = controls.auto_apply.geometry()
+        assert checkbox.left() > button.right()
+        assert abs(checkbox.center().y() - button.center().y()) <= 1
+        assert not controls.smoothing_type.isVisible()
+        assert not controls.cutoff.isVisible()
+        assert not controls.high_pass_enabled.isVisible()
+        assert not controls.high_pass_slider.isVisible()
+        assert not controls.suppress_50hz.isVisible()
+
+        controls.set_config(FilterConfig(100, True, False, high_pass_cutoff_hz=5))
+        controls.set_recording_available(True, 1000)
+        assert controls.to_config() == FilterConfig(0, False, False)
+        label = controls.gaussian_sigma.parentWidget().layout().labelForField(
+            controls.gaussian_sigma
+        )
+        for enabled in (False, True, False):
+            controls.smoothing_enabled.setChecked(enabled)
+            for widget in (
+                label,
+                controls.gaussian_sigma,
+                controls.gaussian_slider,
+                controls.samples_per_sigma,
+            ):
+                assert widget.isVisible()
+                assert widget.isEnabled() == enabled
+            if enabled:
+                controls.gaussian_slider.setValue(200)
+                assert controls.to_config() == FilterConfig(0, False, False, 0.1)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_samples_per_sigma_tracks_manual_edits_presets_and_recording_rate():
+    app = QApplication.instance() or QApplication([])
+    controls = FilterControls()
+    try:
+        controls.set_auto_apply(False)
+        controls.set_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.025))
+        assert controls.samples_per_sigma.text() == "—"
+
+        controls.set_recording_available(True, 10_000)
+        assert controls.samples_per_sigma.text() == "0.25"
+        controls.gaussian_slider.setValue(200)
+        assert controls.samples_per_sigma.text() == "1"
+        controls.set_sample_rate(100_000)
+        assert controls.samples_per_sigma.text() == "10"
+        controls.gaussian_sigma.setValue(0.005)
+        assert controls.samples_per_sigma.text() == "0.5"
+
+        controls.set_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.025))
+        assert controls.samples_per_sigma.text() == "2.5"
+        controls.set_recording_available(False, None)
+        assert controls.samples_per_sigma.text() == "—"
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_gaussian_slider_spans_four_decades_at_any_sample_rate():
+    app = QApplication.instance() or QApplication([])
+    controls = FilterControls()
+    slider = controls.gaussian_slider
+    try:
+        for rate in (20, 15600):
+            controls.set_recording_available(True, rate)
+            for fraction, sigma in (
+                (0, 0.001),
+                (0.25, 0.01),
+                (0.5, 0.1),
+                (0.75, 1),
+                (1, 10),
+            ):
+                position = round(slider.maximum() * fraction)
+                slider.setValue(position)
+                assert controls.gaussian_sigma.value() == sigma
+
+                controls.gaussian_sigma.setValue(0.025)
+                controls.gaussian_sigma.setValue(sigma)
+                assert slider.value() == position
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
 def test_filter_editor_offers_apply_without_resizing_the_form(apply_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -79,6 +183,7 @@ def test_filter_editor_offers_apply_without_resizing_the_form(apply_filter):
     "control_name",
     ["smoothing_enabled", "high_pass_enabled", "suppress_50hz", "remove_dc", "invert_polarity"],
 )
+@pytest.mark.usefixtures("frequency_filters")
 def test_filter_checkboxes_wait_for_manual_apply(control_name):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -90,7 +195,6 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
         raw = pd.DataFrame({"t_(s)": np.arange(100) / 1000, "pin1": np.arange(100) % 2})
         model.update_filter_config(initial)
         model.update_recording(raw, {}, {})
-        assert controls.auto_apply.text() == "Auto apply"
         controls.auto_apply.setChecked(False)
 
         getattr(controls, control_name).setChecked(True)
@@ -120,6 +224,7 @@ def test_filter_checkboxes_wait_for_manual_apply(control_name):
         app.processEvents()
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_filter_controls_keep_slider_and_checkbox_positions():
     app = QApplication.instance() or QApplication([])
     controls = FilterControls()
@@ -236,6 +341,7 @@ def test_high_pass_uses_one_fourth_order_forward_backward_pass(low_pass):
     np.testing.assert_array_equal(result["t_(s)"], times)
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_high_pass_and_inversion_apply_across_stimulus_boundaries(apply_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -351,6 +457,7 @@ def test_filtered_frame_is_independent_and_dc_preserves_gaps(remove_dc):
     assert filtered.loc[4, "t_(s)"] == original.loc[4, "t_(s)"]
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -378,7 +485,7 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_fil
         controls.gaussian_slider.setSliderDown(True)
         update = QEventLoop()
         model.filtered_data_changed.connect(update.quit)
-        controls.gaussian_slider.setSliderPosition(1000)
+        controls.gaussian_slider.setSliderPosition(300)
         QTimer.singleShot(3000, update.quit)
         update.exec()
         model.filtered_data_changed.disconnect(update.quit)
@@ -411,7 +518,7 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_fil
 
         controls.set_sample_rate(20)
         controls.gaussian_slider.setValue(controls.gaussian_slider.maximum())
-        assert controls.gaussian_sigma.value() == 50.0
+        assert controls.gaussian_sigma.value() == 10.0
     finally:
         peer.deleteLater()
         view.close()
@@ -419,6 +526,7 @@ def test_gaussian_slider_syncs_standard_deviation_and_bypasses_at_zero(apply_fil
         app.processEvents()
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_filter_tab_reprocesses_raw_recording_and_can_restore_it(apply_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -496,6 +604,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it(apply_filter):
         app.processEvents()
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_cutoff_slider_maps_linear_steps_to_frequency():
     app = QApplication.instance() or QApplication([])
     controls = FilterControls()
@@ -515,6 +624,7 @@ def test_cutoff_slider_maps_linear_steps_to_frequency():
 
 
 @pytest.mark.parametrize("auto_apply", [True, False])
+@pytest.mark.usefixtures("frequency_filters")
 def test_cutoff_drag_respects_auto_apply(auto_apply, apply_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -596,24 +706,24 @@ def test_manual_gaussian_apply_keeps_edits_made_after_clicking_apply():
 
         slider = controls.gaussian_slider
         slider.setSliderDown(True)
-        slider.setSliderPosition(500)
-        assert controls.gaussian_sigma.value() == 0.5
+        slider.setSliderPosition(100)
+        assert controls.gaussian_sigma.value() == 0.01
         assert peer.gaussian_sigma.value() == 0.25
         assert model.filter_config == initial
 
         slider.setSliderDown(False)
         controls.apply_button.click()
-        slider.setValue(750)
+        slider.setValue(200)
         controller._apply_pending_filters()
         running = controller._running
         assert running is not None
         running[1].result(timeout=3)
         controller._poll_result()
 
-        assert model.filter_config.gaussian_sigma_ms == 0.5
+        assert model.filter_config.gaussian_sigma_ms == 0.01
         assert model.applied_filter_config == model.filter_config
-        assert peer.gaussian_sigma.value() == 0.5
-        assert controls.gaussian_sigma.value() == 0.75
+        assert peer.gaussian_sigma.value() == 0.01
+        assert controls.gaussian_sigma.value() == 0.1
         assert controls.apply_button.isEnabled()
     finally:
         controls.deleteLater()
@@ -632,6 +742,7 @@ def _wait_until(condition, timeout_ms=5000):
     raise AssertionError("Timed out waiting for the condition.")
 
 
+@pytest.mark.usefixtures("frequency_filters")
 def test_background_result_arrives_without_polling_and_last_edit_wins(monkeypatch):
     """Each finished result is shown at once; the queued newest edit runs afterwards."""
     app = QApplication.instance() or QApplication([])
@@ -789,7 +900,7 @@ def test_live_filter_keeps_updating_while_the_slider_moves(monkeypatch):
         slider = controls.gaussian_slider
         slider.setSliderDown(True)
         # Move the slider every 10 ms, faster than one filter run, for 0.6 s.
-        for position in range(300, 360):
+        for position in range(230, 290):
             slider.setSliderPosition(position)
             QTest.qWait(10)
         during_drag = len(published)

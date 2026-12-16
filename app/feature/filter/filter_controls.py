@@ -1,4 +1,5 @@
-from math import floor
+from dataclasses import replace
+from math import floor, log10
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
@@ -6,6 +7,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QSizePolicy,
@@ -84,16 +86,19 @@ class _CutoffControl(QWidget):
 class FilterControls(QWidget):
     """Edit the shared recording filters."""
 
+    # Temporarily offer only Gaussian smoothing in the filter window.
+    show_frequency_filters = False
+
     settings_changed = Signal()
     apply_requested = Signal()
     auto_apply_changed = Signal(bool)
-    _gaussian_steps_per_ms = 1000
-    _gaussian_slider_max_ms = 2.0
+    _gaussian_steps_per_decade = 100
 
     def __init__(self):
         super().__init__()
 
         self._recording_available = False
+        self._sample_rate_hz: float | None = None
 
         self.smoothing_enabled = QCheckBox("Enable smoothing")
         self.smoothing_type = QComboBox()
@@ -110,7 +115,8 @@ class FilterControls(QWidget):
         self.high_pass_slider = self._high_pass.slider
 
         self.gaussian_sigma = QDoubleSpinBox()
-        self.gaussian_sigma.setDecimals(3)
+        # Keep adjacent slider positions distinct even near 0.001 ms.
+        self.gaussian_sigma.setDecimals(5)
         self.gaussian_sigma.setRange(0.001, 100.0)
         self.gaussian_sigma.setSingleStep(0.001)
         self.gaussian_sigma.setSuffix(" ms")
@@ -118,13 +124,11 @@ class FilterControls(QWidget):
 
         self.gaussian_slider = QSlider(Qt.Orientation.Horizontal)
         self.gaussian_slider.setAccessibleName("Gaussian standard deviation")
-        self.gaussian_slider.setRange(
-            1, round(self._gaussian_slider_max_ms * self._gaussian_steps_per_ms)
-        )
-        self.gaussian_slider.setPageStep(25)
-        self.gaussian_slider.setValue(
-            round(DEFAULT_GAUSSIAN_SIGMA_MS * self._gaussian_steps_per_ms)
-        )
+        # Four equal spans cover 0.001, 0.01, 0.1, 1 and 10 ms at every sample rate.
+        self.gaussian_slider.setRange(0, 4 * self._gaussian_steps_per_decade)
+        self.gaussian_slider.setPageStep(10)
+        self.samples_per_sigma = QLabel()
+        self._sync_gaussian_slider()
 
         self.suppress_50hz = QCheckBox("Suppress 50 Hz interference")
         self.invert_polarity = QCheckBox("Invert polarity")
@@ -134,7 +138,7 @@ class FilterControls(QWidget):
         self.remove_dc = QCheckBox("Median correction")
         self.remove_dc.setToolTip("Subtract the median voltage from each channel.")
 
-        self.auto_apply = QCheckBox("Auto apply")
+        self.auto_apply = QCheckBox("Auto")
         self.auto_apply.setChecked(True)
         self.auto_apply.setToolTip("Apply filter settings automatically while editing.")
 
@@ -149,7 +153,7 @@ class FilterControls(QWidget):
         self.status.setFixedHeight(2 * self.status.fontMetrics().lineSpacing())
         self.status.hide()
 
-        self.apply_button = QPushButton("Apply settings")
+        self.apply_button = QPushButton("Apply")
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self.apply_requested.emit)
 
@@ -166,22 +170,39 @@ class FilterControls(QWidget):
         parameters.setContentsMargins(0, 0, 0, 0)
         parameters.addRow("Standard deviation", self.gaussian_sigma)
         parameters.addRow(self.gaussian_slider)
+        parameters.addRow("Samples per σ", self.samples_per_sigma)
         self._smoothing_parameters.addWidget(gaussian_panel)
         settings.addRow(self._smoothing_parameters)
 
         settings.addRow(self.high_pass_enabled)
         settings.addRow(self._high_pass)
         settings.addRow(self.suppress_50hz)
+
+        if not self.show_frequency_filters:
+            self.smoothing_enabled.setText("Enable Gaussian smoothing")
+            self.smoothing_type.setCurrentIndex(SmoothingMethod.GAUSSIAN)
+            for control in (
+                self.smoothing_type,
+                self.high_pass_enabled,
+                self._high_pass,
+                self.suppress_50hz,
+            ):
+                settings.setRowVisible(control, False)
+
+        self._update_filter_controls()
         settings.addRow(self.remove_dc)
         settings.addRow(self.invert_polarity)
-        settings.addRow(self.auto_apply)
+
+        actions = QHBoxLayout()
+        actions.addWidget(self.apply_button, 1)
+        actions.addWidget(self.auto_apply)
 
         # QFormLayout redistributes its rows when a child is hidden. Keep one
         # visible footer row so its controls can change without moving the form.
         footer = QWidget()
         footer_layout = QVBoxLayout(footer)
         footer_layout.setContentsMargins(0, 0, 0, 0)
-        footer_layout.addWidget(self.apply_button)
+        footer_layout.addLayout(actions)
         footer_layout.addWidget(self.status)
         settings.addRow(footer)
 
@@ -205,6 +226,14 @@ class FilterControls(QWidget):
         inactive_gaussian_sigma: float = DEFAULT_GAUSSIAN_SIGMA_MS,
         inactive_method: SmoothingMethod = SmoothingMethod.BUTTERWORTH,
     ) -> None:
+        # Preserve legacy presets in the model, but never apply invisible stages
+        # when the user submits a new draft from the simplified editor.
+        if not self.show_frequency_filters:
+            inactive_method = SmoothingMethod.GAUSSIAN
+            config = replace(
+                config, low_pass_cutoff_hz=0, high_pass_cutoff_hz=0, suppress_50hz=False
+            )
+
         # Loading saved settings must not schedule a new filter pass.
         with Blocker(
             self.smoothing_enabled,
@@ -240,21 +269,14 @@ class FilterControls(QWidget):
         self._sync_gaussian_slider()
 
     def set_sample_rate(self, rate: float | None) -> None:
+        self._sample_rate_hz = rate
+        self._update_samples_per_sigma()
         self._low_pass.set_sample_rate(rate)
         self._high_pass.set_sample_rate(rate)
         self._update_filter_controls()
 
-        # At slow sample rates, let the slider reach a standard deviation of one sample.
-        gaussian_max_ms = max(self._gaussian_slider_max_ms, 1000 / rate if rate else 0)
-        gaussian_max_ms = min(gaussian_max_ms, self.gaussian_sigma.maximum())
-        with Blocker(self.gaussian_slider):
-            self.gaussian_slider.setMaximum(
-                round(gaussian_max_ms * self._gaussian_steps_per_ms)
-            )
-        self._sync_gaussian_slider()
-
     def set_auto_apply(self, enabled: bool) -> None:
-        """Set Auto apply while keeping sliders and spinboxes in sync."""
+        """Set automatic application while keeping sliders and spinboxes in sync."""
         with Blocker(self.auto_apply):
             self.auto_apply.setChecked(enabled)
 
@@ -289,7 +311,7 @@ class FilterControls(QWidget):
         self.status.setVisible(bool(message))
 
     def show_applied_config(self, applied: FilterConfig | None) -> None:
-        """Enable Apply for unapplied settings when Auto apply is off."""
+        """Enable Apply for unapplied settings when Auto is off."""
         identity = FilterConfig(0, False, False)
         pending = self._recording_available and self.to_config() != (
             applied or identity
@@ -306,15 +328,14 @@ class FilterControls(QWidget):
 
         enabled = self._recording_available and self.smoothing_enabled.isChecked()
         butterworth = enabled and method == SmoothingMethod.BUTTERWORTH
-        gaussian = enabled and method == SmoothingMethod.GAUSSIAN
 
         self.smoothing_type.setEnabled(enabled)
+        # Disable the entire panel so the form label follows its spinbox and slider.
+        self._smoothing_parameters.setEnabled(enabled)
         self._low_pass.setEnabled(butterworth)
         self._high_pass.setEnabled(
             self._recording_available and self.high_pass_enabled.isChecked()
         )
-        self.gaussian_sigma.setEnabled(gaussian)
-        self.gaussian_slider.setEnabled(gaussian)
 
     def _smoothing_changed(self, _value: bool | int) -> None:
         if (
@@ -332,17 +353,28 @@ class FilterControls(QWidget):
         self.settings_changed.emit()
 
     def _gaussian_dragged(self, position: int) -> None:
-        self.gaussian_sigma.setValue(position / self._gaussian_steps_per_ms)
+        decades = position / self._gaussian_steps_per_decade
+        self.gaussian_sigma.setValue(self.gaussian_sigma.minimum() * 10**decades)
 
     def _gaussian_sigma_changed(self, _value: float) -> None:
         self._sync_gaussian_slider()
         self.settings_changed.emit()
 
     def _sync_gaussian_slider(self) -> None:
+        # Larger typed or saved values remain valid. Qt caps the handle at 10 ms.
+        decades = log10(self.gaussian_sigma.value() / self.gaussian_sigma.minimum())
         with Blocker(self.gaussian_slider):
-            self.gaussian_slider.setValue(
-                round(self.gaussian_sigma.value() * self._gaussian_steps_per_ms)
-            )
+            self.gaussian_slider.setValue(round(decades * self._gaussian_steps_per_decade))
+        self._update_samples_per_sigma()
+
+    def _update_samples_per_sigma(self) -> None:
+        """Show the draft width in samples even when Auto is off."""
+        if not self._sample_rate_hz:
+            self.samples_per_sigma.setText("—")
+            return
+
+        samples = self.gaussian_sigma.value() * self._sample_rate_hz / 1000
+        self.samples_per_sigma.setText(f"{samples:.5g}")
 
     def to_config(self) -> FilterConfig:
         method = self.selected_method if self.smoothing_enabled.isChecked() else None

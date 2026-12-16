@@ -277,6 +277,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     selected_range = [times[size], times[-1]]
     assert view.plot_widget.viewRange()[0] == pytest.approx(selected_range)
     assert {point.data()["number"] for point in view.peak_markers.points()} == {2, 4, 5}
+    view.display_options.stimulus_onsets.setChecked(True)
     assert len(view.guide_lines["start"]) == 3
     graph = view.response_plot
     np.testing.assert_allclose(graph.response_points.getData()[0], [0.2, 0.4, 0.5])

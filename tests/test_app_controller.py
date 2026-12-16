@@ -335,12 +335,16 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             ]
             assert all(action.isCheckable() for action in options.actions)
             assert options.detection_bounds.isChecked()
+            assert not options.stimulus_onsets.isChecked()
 
         data, payload = gen_dummy_recording(0.02, 3, 4)
         controller.app_model.update_recording(
             data, payload["metadata"], payload["experiment_config"]
         )
         view.set_current_tab(preview)
+        assert not preview.show_stimulus_onsets.isChecked()
+        assert not preview.onset_lines
+        preview.show_stimulus_onsets.trigger()
         onsets = tuple(preview.onset_lines)
         assert onsets
 
@@ -416,18 +420,18 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         assert window.isVisible()
         assert tabs.currentWidget() is views[-1].parentWidget()
         editor.smoothing_enabled.setChecked(True)
-        assert editor.cutoff_slider.isEnabled()
+        assert editor.gaussian_slider.isEnabled()
 
         # Wait for an update while the filter slider is still held down.
-        editor.cutoff_slider.setSliderDown(True)
+        editor.gaussian_slider.setSliderDown(True)
         update = QEventLoop()
         model.filtered_data_changed.connect(update.quit)
-        editor.cutoff_slider.setSliderPosition(160)
+        editor.gaussian_slider.setSliderPosition(230)
         QTimer.singleShot(3000, update.quit)
         update.exec()
         model.filtered_data_changed.disconnect(update.quit)
 
-        assert editor.cutoff_slider.isSliderDown()
+        assert editor.gaussian_slider.isSliderDown()
         assert model.filtered_data_df is not None
         assert model.applied_filter_config is not None
         assert not model.filtered_data_df.equals(raw)
@@ -436,7 +440,7 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         assert editor.to_config() == model.filter_config
         assert [draw.call_count for draw in draws] == [0, 0, 0, 2]
         pd.testing.assert_frame_equal(draws[-1].call_args.args[0], model.filtered_data_df)
-        editor.cutoff_slider.setSliderDown(False)
+        editor.gaussian_slider.setSliderDown(False)
 
         window.close()
         model.update_filtered_data(original)
@@ -447,9 +451,13 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         action.trigger()
         assert window.isVisible()
         assert tabs.currentWidget() is views[0].parentWidget()
-        model.update_filter_config(FilterConfig(450, True, True))
+        model.update_filter_config(FilterConfig(0, False, True, gaussian_sigma_ms=0.25))
         assert editor.to_config() == model.filter_config
-        editor.cutoff.setValue(100_000)
+        monkeypatch.setattr(
+            "app.feature.filter.filter_controller.filter_recording",
+            MagicMock(side_effect=ValueError("Invalid sample rate")),
+        )
+        editor.gaussian_sigma.setValue(0.5)
         apply_filter(controller.filter_controller)
         assert "Could not apply filters" in editor.status.text()
 
@@ -1113,7 +1121,14 @@ def test_load_protocol_restores_settings(monkeypatch, file_kind):
         assert controller.app_model.protocol_config.sample_rate_divider == 8
         assert controller.protocol_view.ui.sampleRateDividerComboBox.currentData() == 8
         assert controller.app_model.filter_config == expected_filter
-        assert controller.filter_view.filter_controls.to_config() == expected_filter
+        # Legacy settings round-trip, while the editor offers only visible stages.
+        assert controller.filter_view.filter_controls.to_config() == FilterConfig(
+            low_pass_cutoff_hz=0,
+            suppress_50hz=False,
+            remove_dc_offset=expected_filter.remove_dc_offset,
+            gaussian_sigma_ms=expected_filter.gaussian_sigma_ms,
+            invert_polarity=expected_filter.invert_polarity,
+        )
         assert (
             controller.app_model.export_state()["protocol_config"]
             == state["protocol_config"]

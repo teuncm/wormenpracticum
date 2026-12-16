@@ -127,6 +127,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         assert all(
             point.data().get("voltage_v", point.pos().y()) != 100.0 for point in points
         )
+        view.display_options.stimulus_onsets.setChecked(True)
         assert len(view.guide_lines["start"]) == (
             1 if isinstance(view, AnalyzeSpeedView) else 2
         )

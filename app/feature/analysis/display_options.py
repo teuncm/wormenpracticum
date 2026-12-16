@@ -26,4 +26,4 @@ class AnalysisDisplayOptions:
         )
         for action in self.actions:
             action.setCheckable(True)
-            action.setChecked(True)
+            action.setChecked(action is not self.stimulus_onsets)

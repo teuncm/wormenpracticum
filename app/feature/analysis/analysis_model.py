@@ -31,7 +31,7 @@ class AnalysisModel(Model):
         self._selection = {"pins": "", "stimuli": ""}
         self._options = {
             "detection_bounds": True,
-            "stimulus_onsets": True,
+            "stimulus_onsets": False,
             "minimum": True,
             "maximum": True,
             "clipping": False,

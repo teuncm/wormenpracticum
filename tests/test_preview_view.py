@@ -100,6 +100,7 @@ def test_preview_zoom_preserves_pin_layout_and_uses_filtered_traces(
     ] == pytest.approx([(rank + 0.5) / 16 for rank in range(16)])
 
     curves = view.curves.copy()
+    view.show_stimulus_onsets.setChecked(True)
     onsets = view.onset_lines.copy()
     times, samples = view.curves[1].getOriginalDataset()
     assert np.shares_memory(times, data["t_(s)"].to_numpy())
@@ -243,6 +244,7 @@ def test_preview_selector_errors_keep_last_view_and_refresh_intersects(preview_r
     assert view.curves[0] is previous_curve
     assert view.ui.selectionErrorLabel.text()
 
+    view.show_stimulus_onsets.setChecked(True)
     shorter, shorter_payload = gen_dummy_recording(0.02, 1, 4)
     shorter = shorter[["t_(s)", "ai0_(V)"]]
     model.update_recording(
@@ -271,6 +273,7 @@ def test_preview_onsets_use_saved_boundaries_and_toggle_without_rescaling(
     data["t_(s)"] += 5.0
     model.update_recording(data, payload["metadata"], {})
     size = payload["metadata"]["stimulus_size_samples"]
+    view.show_stimulus_onsets.setChecked(True)
     starts = data["t_(s)"].iloc[::size].to_numpy()
     assert [line.value() for line in view.onset_lines] == pytest.approx(starts)
     assert all(line.pen.style() == Qt.PenStyle.DotLine for line in view.onset_lines)

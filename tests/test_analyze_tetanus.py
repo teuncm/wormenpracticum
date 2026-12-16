@@ -212,6 +212,7 @@ def test_tetanus_amplitude_uses_total_span_and_preserves_time_zoom(tetanus_analy
 
     minimum, maximum = view.plot_widget.viewRange()[1]
     curve = view.curve
+    view.display_options.stimulus_onsets.setChecked(True)
     guides = view.guide_lines["start"].copy()
     measurements = view._response_peaks
     view.vertical_zoom.slider.setValue(100)

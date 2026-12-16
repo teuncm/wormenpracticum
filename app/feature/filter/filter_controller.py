@@ -56,7 +56,7 @@ class FilterController(QObject):
         self._last_low_pass_cutoff = DEFAULT_LOW_PASS_CUTOFF_HZ
         self._last_high_pass_cutoff = DEFAULT_HIGH_PASS_CUTOFF_HZ
         self._last_gaussian_sigma = DEFAULT_GAUSSIAN_SIGMA_MS
-        self._smoothing_method = SmoothingMethod.BUTTERWORTH
+        self._smoothing_method = controls.selected_method
 
         self._pending_request: _FilterRequest | None = None
         self._generation = 0
@@ -217,7 +217,7 @@ class FilterController(QObject):
         self._show_applied_settings()
 
     def _remember_settings(self, config: FilterConfig) -> None:
-        if config.smoothing_method is not None:
+        if self.controls.show_frequency_filters and config.smoothing_method is not None:
             self._smoothing_method = config.smoothing_method
         if config.low_pass_cutoff_hz:
             self._last_low_pass_cutoff = config.low_pass_cutoff_hz
