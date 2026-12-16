@@ -70,7 +70,7 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
             for curve in curves:
                 edges, _ = curve.getOriginalDataset()
                 assert edges is not None and edges[-1] == count / rate < duration
-            assert plot.viewRange()[0] == [0, duration]
+            assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
 
         combo.setCurrentIndex(combo.findData(1024))
         assert not plot.listDataItems()
@@ -79,7 +79,7 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
         assert view.sampled_stimulus_selector.value() == 0
         title = active_plot_item(plot).titleLabel
         assert title.text == "All sampled stimuli · no samples at this rate"
-        assert plot.viewRange()[0] == [0, duration]
+        assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
     finally:
         view.close()
         view.deleteLater()
@@ -99,7 +99,7 @@ def test_record_preview_zooms_and_pans_within_stimulus_duration():
         box = plot.getViewBox()
         full_time, voltage = plot.viewRange()
         duration = model.stim_config.stim.dur_s
-        assert full_time == [0, duration]
+        assert full_time == pytest.approx([-0.02 * duration, 1.02 * duration])
         assert box.mouseEnabled() == [True, False]
 
         viewport = plot.viewport()
@@ -133,9 +133,9 @@ def test_record_preview_zooms_and_pans_within_stimulus_duration():
         assert plot.viewRange()[0] == pytest.approx(panned)
 
         box.translateBy(x=-duration)
-        assert plot.viewRange()[0][0] == pytest.approx(0)
+        assert plot.viewRange()[0][0] == pytest.approx(full_time[0])
         box.translateBy(x=duration)
-        assert plot.viewRange()[0][1] == pytest.approx(duration)
+        assert plot.viewRange()[0][1] == pytest.approx(full_time[1])
         box.scaleBy(x=100)
         assert plot.viewRange()[0] == pytest.approx(full_time)
     finally:

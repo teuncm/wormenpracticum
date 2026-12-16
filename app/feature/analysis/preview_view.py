@@ -264,7 +264,7 @@ class PreviewView(QWidget):
             else [slice(None)]
         )
         plot_times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
-        pins = tuple(f"Pin {self._physical_pins[column]}" for column in displayed_channels)
+        pins = tuple(self._physical_pins[column] for column in displayed_channels)
         self.trace_panel.stack.prepare(pins, first_time)
         for column, trace in zip(displayed_channels, self.curves, strict=True):
             samples = slice_stimulus_trace(data[column].to_numpy(), slices)

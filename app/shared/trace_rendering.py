@@ -96,6 +96,25 @@ class RecordingTrace(pg.PlotDataItem):
         self._block_size = 0
         self._update_resolution()
 
+    def nearest_sample(self, time_s: float) -> tuple[float, float] | None:
+        """Search the original samples without allocating or crossing a selection gap."""
+        if self._recorded is None or not self._ordered_times:
+            return None
+        times, samples = self._recorded
+        if not times.size or time_s < times[0] or time_s > times[-1]:
+            return None
+
+        index = int(times.searchsorted(time_s))
+        if index and times[index] != time_s:
+            # Disjoint runs are separated by a repeated time and a NaN voltage.
+            if not np.isfinite(samples[index - 1]):
+                return None
+            if time_s - times[index - 1] <= times[index] - time_s:
+                index -= 1
+        if not np.isfinite(samples[index]):
+            return None
+        return float(times[index]), float(samples[index])
+
     def update_clipping(self, *, refresh_connected: bool = False) -> None:
         if self._render_samples is not None:
             self._sample_window = None

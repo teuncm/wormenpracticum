@@ -1,11 +1,14 @@
 from PySide6.QtCore import QPointF
 
 from app.app_model import AppModel
+from app.feature.stimulus.design_history import DesignHistory
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.pulse_tab_view import PulseTabView
+from app.feature.stimulus.stimulus_cards import ALL_STEPS
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.constants import (
+    PLOT_HORIZONTAL_PADDING,
     TARGET_N_SAMPLES_PULSE_PLOT,
 )
 from app.shared.view_helpers import Blocker
@@ -15,6 +18,9 @@ class StimulusController:
     def __init__(self, app_model: AppModel, stimulus_view: StimulusView):
         self.app_model = app_model
         self.stimulus_view = stimulus_view
+        self.history = DesignHistory(app_model, stimulus_view)
+        stimulus_view.ui.nSpinBox.installEventFilter(self.history)
+        stimulus_view.ui.durSpinBox.installEventFilter(self.history)
         self._preview_time_bounds: tuple[float, float] | None = None
         self._timing_drag_offset_s = 0.0
 
@@ -23,6 +29,12 @@ class StimulusController:
 
     def connect_data_signals(self):
         """Data signals are owned by feature controllers."""
+        ui = self.stimulus_view.ui
+        ui.undo_button.clicked.connect(self.history.undo)
+        ui.redo_button.clicked.connect(self.history.redo)
+        self.history.canUndoChanged.connect(ui.undo_button.setEnabled)
+        self.history.canRedoChanged.connect(ui.redo_button.setEnabled)
+
         self.stimulus_view.stimulus_edited.connect(self._on_view_stim_config_changed)
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
         self.stimulus_view.stimulus_selection_changed.connect(self.update_plot)
@@ -42,20 +54,28 @@ class StimulusController:
 
     def _finish_pulse_drag(self, *_):
         """Refresh handle visibility without changing the user's view on release."""
+        self.history.finish_drag()
         self._timing_drag_offset_s = 0.0
         self.update_plot()
 
+    def _editable_tab(self) -> PulseTabView | None:
+        """Only the first stimulus directly represents the editable pulse fields."""
+        if self.stimulus_view.stimulus_cards.current_step != 0:
+            return None
+        tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
+        return tab if isinstance(tab, PulseTabView) else None
+
     def _begin_pulse_drag(self, *, duration_handle: bool = False) -> None:
         """Anchor horizontal movement to the pulse timing before clipping or sampling."""
-        tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
-        if not isinstance(tab, PulseTabView):
+        tab = self._editable_tab()
+        if tab is None:
             return
-        step = self.stimulus_view.stimulus_cards.current_step
+        self.history.begin_drag()
         pulse = tab.to_pulse()
-        pulse_time = pulse.start_s + step * pulse.step_start_s
+        pulse_time = pulse.start_s
         handle = self.stimulus_view.start_handle
         if duration_handle:
-            pulse_time += max(0.0, pulse.dur_s + step * pulse.step_dur_s)
+            pulse_time += pulse.dur_s
             handle = self.stimulus_view.end_handle
         self._timing_drag_offset_s = pulse_time - handle.pos().x()
 
@@ -75,41 +95,29 @@ class StimulusController:
 
         time_bounds = self.app_model.get_x_bounds()
         if not dragging and time_bounds != self._preview_time_bounds:
-            self.stimulus_view.preview_view_box.fit_x(*time_bounds)
+            self.stimulus_view.preview_view_box.fit_x(
+                *time_bounds, padding=PLOT_HORIZONTAL_PADDING
+            )
             self._preview_time_bounds = time_bounds
 
     def _drag_pulse_start(self, position: QPointF) -> None:
-        tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
-        if not isinstance(tab, PulseTabView):
+        tab = self._editable_tab()
+        if tab is None:
             return
-        step = self.stimulus_view.stimulus_cards.current_step
-        pulse = tab.to_pulse()
+
+        # The signed voltage sets the first phase, so crossing zero flips polarity.
         limit = self.app_model.stim_generator.config.limit_v
-        height = max(-limit, min(position.y(), limit))
-        if not pulse.is_monophasic:
-            # A biphasic pulse has a positive top even if its first phase is negative.
-            first_phase = pulse.amp_v + step * pulse.step_amp_v
-            height = max(0.0, height) * (-1 if first_phase < 0 else 1)
         tab.update_fields(
-            start_s=position.x()
-            + self._timing_drag_offset_s
-            - step * pulse.step_start_s,
-            amp_v=height - step * pulse.step_amp_v,
+            start_s=position.x() + self._timing_drag_offset_s,
+            amp_v=max(-limit, min(position.y(), limit)),
         )
 
     def _drag_pulse_end(self, position: QPointF) -> None:
-        tab = self.stimulus_view.ui.segmentTabWidget.currentWidget()
-        if not isinstance(tab, PulseTabView):
+        tab = self._editable_tab()
+        if tab is None:
             return
-        step = self.stimulus_view.stimulus_cards.current_step
-        pulse = tab.to_pulse()
-        # Convert the dragged endpoint at this step back to the base duration.
-        start_s = pulse.start_s + step * pulse.step_start_s
         tab.update_fields(
-            dur_s=position.x()
-            + self._timing_drag_offset_s
-            - start_s
-            - step * pulse.step_dur_s,
+            dur_s=position.x() + self._timing_drag_offset_s - tab.to_pulse().start_s,
         )
 
     def _on_view_stim_config_changed(self):
@@ -128,7 +136,7 @@ class StimulusController:
             limit_v=self.app_model.stim_config.limit_v,
         )
 
-        self.app_model.update_stim_config(stim_config)
+        self.history.edit(stim_config)
 
     def update_ui_from_model(self):
         """Update stimulus view parameter fields from the stimulus model."""
@@ -153,6 +161,8 @@ class StimulusController:
                     continue
 
                 widget.set_pulse(pulse)
+                for field in widget.spinboxes.values():
+                    field.installEventFilter(self.history)
 
             if tab_widget.count() > 0:
                 restore_index = min(max(prev_index, 0), tab_widget.count() - 1)
@@ -171,11 +181,21 @@ class StimulusController:
         train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
 
         cur_step = self.stimulus_view.stimulus_cards.current_step
-        self.stimulus_view.plotWidget.setTitle(
+        plot = self.stimulus_view.plotWidget
+        color = plot.getAxis("left").textPen().color()
+        if cur_step == ALL_STEPS:
+            # Overlapping pulses have no unique hit target in the overview.
+            self.stimulus_view.preview_view_box.pulse_intervals = []
+            plot.setTitle("All stimuli")
+            for step in range(config.n_steps):
+                y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, step)
+                self.stimulus_view.update_train_plot((t, y), color=color, width=1)
+            return
+
+        plot.setTitle(
             f"Stimulus {cur_step + 1}/{config.n_steps}"
         )
         y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
-        color = self.stimulus_view.plotWidget.getAxis("left").textPen().color()
         self.stimulus_view.update_train_plot((t, y), color=color, width=1)
         stimulus = self.app_model.stim_generator.stims[cur_step]
         intervals = []
@@ -189,7 +209,7 @@ class StimulusController:
         if 0 <= cur_tab < len(pulses):
             pulse = pulses[cur_tab]
             if pulse.dur_s <= 0:
-                if 0 <= pulse.start_s <= target_dur:
+                if cur_step == 0 and 0 <= pulse.start_s <= target_dur:
                     # A collapsed pulse has only an endpoint at its configured start.
                     self.stimulus_view.start_handle.hide()
                     self.stimulus_view.show_duration_handle(pulse.start_s)
@@ -209,7 +229,9 @@ class StimulusController:
         # The end boundary is one sample interval beyond the last visible sample.
         end_s = t[-1] + 1 / sample_rate
         self.stimulus_view.draw_segment_bounds(t[0], end_s)
+        if step != 0:
+            return
+
         limit = generator.config.limit_v
         level = max(-limit, min(pulse.amp_v, limit))
-        top_v = level if pulse.is_monophasic else abs(level)
-        self.stimulus_view.position_pulse_handles(t[0], end_s, top_v)
+        self.stimulus_view.position_pulse_handles(t[0], end_s, level)

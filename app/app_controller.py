@@ -98,6 +98,7 @@ class AppController:
         self.stimulus_controller = StimulusController(
             self.app_model, self.stimulus_view
         )
+        self.stimulus_controller.history.install_actions(self.app_view.ui.menuEdit, tabs)
         self.protocol_controller = ProtocolController(
             self.app_model, self.protocol_view, tabs=tabs
         )
@@ -512,6 +513,7 @@ class AppController:
         with Blocker(self.stimulus_view.stimulus_cards):
             self.stimulus_view.stimulus_cards.select_step(0)
         self.app_model.new_experiment()
+        self.stimulus_controller.history.clear()
         self.app_view.set_current_tab(self.stimulus_view)
 
     def reset_stimulus_state(self):
@@ -526,7 +528,7 @@ class AppController:
         ):
             return
         self.stimulus_view.stimulus_cards.select_step(0)
-        self.app_model.import_state({"stim_config": DEFAULT_STIMULUS_CONFIG.to_dict()})
+        self.stimulus_controller.history.edit(DEFAULT_STIMULUS_CONFIG)
 
     def reset_protocol_state(self):
         """Restore the default protocol and filter settings."""
@@ -592,6 +594,8 @@ class AppController:
 
         try:
             self.app_model.import_state(state)
+            if "stim_config" in state:
+                self.stimulus_controller.history.clear()
         except (KeyError, TypeError, ValueError) as error:
             self._show_file_error(operation, f"Invalid settings. {error}", filename)
 

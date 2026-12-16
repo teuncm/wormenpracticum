@@ -28,6 +28,7 @@ class DrawUpdate(Flag):
     CLIPPING = auto()
     SAVE_DETAILS = auto()
     ZOOM = auto()
+    DISPLAY = auto()
 
 
 class AnalysisSession:
@@ -127,11 +128,14 @@ class AnalysisController:
             options = view.display_options
             self.options.update(
                 detection_bounds=(options.detection_bounds, DrawUpdate.GUIDES),
+                detection_lines=(options.detection_lines, DrawUpdate.GUIDES),
                 stimulus_onsets=(options.stimulus_onsets, DrawUpdate.GUIDES),
                 minimum=(options.minimum, DrawUpdate.MARKERS),
                 maximum=(options.maximum, DrawUpdate.MARKERS),
             )
         self.options["clipping"] = (view.trace_clipping.action, DrawUpdate.CLIPPING)
+        self.options["hover_cursor"] = (view.trace_panel.show_cursor, DrawUpdate.DISPLAY)
+        self.options["grid"] = (view.trace_panel.show_grid, DrawUpdate.DISPLAY)
 
         # Each page has one activation callback, regardless of its number of options.
         page = view.parentWidget() if tabs is not None else None
@@ -161,9 +165,14 @@ class AnalysisController:
         view = self.view
 
         options = self.session.model.analysis.options
-        # Synchronize actions silently before measuring or drawing the new samples.
+        # Synchronize display choices before measuring or drawing the new samples.
         for name, (action, update) in self.options.items():
-            if update != DrawUpdate.CLIPPING and action.isChecked() != options[name]:
+            if action.isChecked() == options[name]:
+                continue
+            if update == DrawUpdate.DISPLAY:
+                # The overlay slots only update the plot, without rebuilding traces.
+                action.setChecked(options[name])
+            elif update != DrawUpdate.CLIPPING:
                 with Blocker(action):
                     action.setChecked(options[name])
 

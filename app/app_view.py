@@ -218,7 +218,9 @@ class AppView(QMainWindow):
         self.ui.actionExit.triggered.connect(self.close)
 
         self.recent_menu = QMenu("Recent recordings", self.ui.menuFile)
-        self.ui.menuFile.insertMenu(self.ui.actionSave_data, self.recent_menu)
+        file_actions = self.ui.menuFile.actions()
+        after_new = file_actions.index(self.ui.actionNew) + 1
+        self.ui.menuFile.insertMenu(file_actions[after_new], self.recent_menu)
         self.set_recent_recordings([])
 
     def closeEvent(self, event):

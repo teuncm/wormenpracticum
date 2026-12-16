@@ -29,7 +29,11 @@ from app.feature.acquisition.protocol_mapping import (
     encode_stim_channel_pair,
 )
 from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
-from app.shared.constants import DEFAULT_PROTOCOL_CONFIG, PLOT_PIN_HIGHLIGHT_WIDTH
+from app.shared.constants import (
+    DEFAULT_PROTOCOL_CONFIG,
+    PLOT_HORIZONTAL_PADDING,
+    PLOT_PIN_HIGHLIGHT_WIDTH,
+)
 from app.shared.plot_axis import PlotAxis
 from app.shared.plot_navigation import HorizontalViewBox, limit_sample_zoom
 from app.shared.plot_zoom_control import LogarithmicZoomControl
@@ -182,8 +186,11 @@ class ProtocolView(QWidget):
         self.ui.rightLayout.addWidget(frame, 1)
         self.plotWidget = plot
         # Leave room for the hover outline at the top while pins meet the baseline.
+        margin = LOGICAL_CHANNEL_COUNT * PLOT_HORIZONTAL_PADDING
         plot.getViewBox().setRange(
-            xRange=(0.5, LOGICAL_CHANNEL_COUNT + 0.5), yRange=(0, 1.2), padding=0
+            xRange=(0.5 - margin, LOGICAL_CHANNEL_COUNT + 0.5 + margin),
+            yRange=(0, 1.2),
+            padding=0,
         )
         self._pin_bars = [plot.plot([pin, pin], [0, 1]) for pin in pin_numbers]
 
@@ -321,7 +328,7 @@ class ProtocolView(QWidget):
         limit_sample_zoom(box, rate, duration_s=duration_s)
         if duration_s != self._sampled_stimulus_duration_s:
             if duration_s > 0:
-                box.fit_x(0, duration_s)
+                box.fit_x(0, duration_s, padding=PLOT_HORIZONTAL_PADDING)
             else:
                 box.clear_navigation()
             self._sampled_stimulus_duration_s = duration_s

@@ -43,7 +43,7 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
         np.testing.assert_allclose(x, segment["t_(s)"] - segment["t_(s)"].iloc[0])
         np.testing.assert_array_equal(y, segment[f"ai{pin}_(V)"])
         assert curve.pos().y() == pytest.approx(pin * pin_spacing)
-        assert view.pin_labels[pin].toPlainText() == f"Pin {pin + 1}"
+        assert view.pin_labels[pin].toPlainText() == str(pin + 1)
     assert view.ui.recordingStatusLabel.isHidden()
     assert np.array_equal(data.to_numpy(), original.to_numpy())
 
@@ -66,9 +66,9 @@ def test_speed_uses_physical_pin_order_and_saved_sample_boundaries(speed_analysi
     data["t_(s)"] += 5
     model.update_recording(data, payload["metadata"], {})
     assert [label.toPlainText() for label in view.pin_labels] == [
-        "Pin 1",
-        "Pin 3",
-        "Pin 16",
+        "1",
+        "3",
+        "16",
     ]
     view.ui.stimulusComboBox.setCurrentIndex(1)
     size = payload["metadata"]["stimulus_size_samples"]
@@ -97,9 +97,9 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     times_ms = data["t_(s)"].to_numpy() * 1000
 
     assert [label.toPlainText() for label in view.pin_labels] == [
-        "Pin 1",
-        "Pin 4",
-        "Pin 8",
+        "1",
+        "4",
+        "8",
     ]
     x, y = view.timing_points.getData()
     np.testing.assert_allclose(x, [0, 0.021])
@@ -115,7 +115,7 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     view.pins_selector.editingFinished.emit()
     view.ui.detectionStartLineEdit.setText("2")
     view._apply_detection_region()
-    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 8"]
+    assert [label.toPlainText() for label in view.pin_labels] == ["1", "8"]
     assert view.pin_distance.text() == "Pins 1 and 8 are 21 mm apart."
     assert not view.pin_distance.isHidden()
     x, y = view.timing_points.getData()
@@ -153,7 +153,9 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     filtered["ai7_(V)"] = filtered["ai7_(V)"].shift(2, fill_value=0)
     model.update_filtered_data(filtered)
     np.testing.assert_allclose(view.timing_points.getData()[1], times_ms[[18]] / 1000)
-    assert view.timing_plot.viewRange() == original_range
+    x_range, y_range = view.timing_plot.viewRange()
+    assert x_range == pytest.approx(original_range[0])
+    assert np.mean(y_range) == pytest.approx(times_ms[18] / 1000)
 
 
 def test_bounded_extrema_use_global_values_and_earliest_ties():

@@ -162,8 +162,21 @@ def sync_vertical_guides(
     *,
     color: str,
     z_value: int,
+    style: Qt.PenStyle = Qt.PenStyle.DotLine,
+    edge_marker: str | None = None,
 ) -> None:
-    """Keep guide graphics in place across redraws and only apply position changes."""
+    """Reuse guide graphics when positions or the validation color change."""
+    # Marker size affects the cached bounding rectangle of an InfiniteLine.
+    if lines and bool(lines[0].markers) != bool(edge_marker):
+        for line in lines:
+            plot.removeItem(line)
+        lines.clear()
+
+    if lines and (lines[0].pen.style() != style or lines[0].pen.color() != pg.mkColor(color)):
+        pen = pg.mkPen(color, style=style)
+        for line in lines:
+            line.setPen(pen)
+
     for line, position in zip(lines, positions):
         if line.value() != position:
             line.setValue(position)
@@ -176,7 +189,18 @@ def sync_vertical_guides(
     elif len(lines) < count:
         plot_item = active_plot_item(plot)
         for position in positions[len(lines) :]:
-            line = create_guide_line(position, 90, color=color, zValue=z_value)
+            if edge_marker:
+                # Both markers share one time coordinate and track the viewport edges.
+                inset = 0.044
+                line = pg.InfiniteLine(
+                    pos=position,
+                    angle=90,
+                    pen=pg.mkPen(color, style=style),
+                    markers=[(edge_marker, inset, 14), (edge_marker, 1 - inset, 14)],
+                )
+                line.setZValue(z_value)
+            else:
+                line = create_guide_line(position, 90, color=color, style=style, zValue=z_value)
             plot_item.addItem(line, ignoreBounds=True)
             lines.append(line)
 

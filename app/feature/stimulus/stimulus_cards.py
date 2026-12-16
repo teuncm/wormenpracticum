@@ -18,6 +18,9 @@ from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import TARGET_N_SAMPLES_PULSE_PLOT
 from app.shared.view_helpers import Blocker
 
+# Row zero is the overview. Numbered cards retain zero-based generator indices.
+ALL_STEPS = -1
+
 
 class _StimulusCardModel(QAbstractListModel):
     """Expose the sequence as numbered items with on-demand waveform icons."""
@@ -28,18 +31,20 @@ class _StimulusCardModel(QAbstractListModel):
         super().__init__(parent)
         self._generator: StimulusGenerator | None = None
         self._thumbnails: dict[int, QIcon] = {}
+        self._peak_v: float | None = None
 
     def set_sequence(self, generator: StimulusGenerator) -> None:
         if generator is self._generator:
             return
 
         # Keep list indexes and scroll position when only the waveforms change.
-        count_changed = generator.config.n_steps != self.rowCount()
+        count_changed = generator.config.n_steps + 1 != self.rowCount()
         if count_changed:
             self.beginResetModel()
 
         self._generator = generator
         self._thumbnails.clear()
+        self._peak_v = None
 
         if count_changed:
             self.endResetModel()
@@ -55,7 +60,7 @@ class _StimulusCardModel(QAbstractListModel):
     ) -> int:
         if self._generator is None or (parent is not None and parent.isValid()):
             return 0
-        return self._generator.config.n_steps
+        return self._generator.config.n_steps + 1
 
     def data(
         self,
@@ -65,12 +70,14 @@ class _StimulusCardModel(QAbstractListModel):
         if not index.isValid():
             return None
 
-        step = index.row()
+        step = index.row() - 1
         if role == Qt.ItemDataRole.DisplayRole.value:
-            return f"Stim {step + 1}/{self.rowCount()}"
+            if step == ALL_STEPS:
+                return "All"
+            return f"Stim {step + 1}/{self.rowCount() - 1}"
 
         if role == Qt.ItemDataRole.DecorationRole.value and self._generator is not None:
-            # Render thumbnails as the list requests them, so editing does not sample every card.
+            # Render icons only as the list requests them.
             if step not in self._thumbnails:
                 self._thumbnails[step] = self._render_thumbnail(self._generator, step)
             return self._thumbnails[step]
@@ -79,7 +86,14 @@ class _StimulusCardModel(QAbstractListModel):
 
     def _render_thumbnail(self, generator: StimulusGenerator, step: int) -> QIcon:
         rate = TARGET_N_SAMPLES_PULSE_PLOT / generator.config.stim.dur_s
-        samples, _ = generator.sample_at_idx(rate, step)
+
+        # Fit once per sequence, including negative peaks and steps outside the strip.
+        if self._peak_v is None:
+            self._peak_v = generator.sampled_peak_v(rate)
+
+        # Sample only representative steps for the small overview icon.
+        last = generator.config.n_steps - 1
+        steps = sorted({0, last // 2, last}) if step == ALL_STEPS else [step]
 
         pixmap = QPixmap(self.thumbnail_size)
         palette = QApplication.palette()
@@ -89,8 +103,7 @@ class _StimulusCardModel(QAbstractListModel):
         x_margin, y_margin = 3, 4
         width = pixmap.width() - 2 * x_margin - 1
         center_y = pixmap.height() / 2
-        # Use the same voltage scale for every card, even when the sequence changes.
-        y_scale = (center_y - y_margin) / generator.config.limit_v
+        y_scale = (center_y - y_margin) / self._peak_v if self._peak_v else 0.0
 
         with QPainter(pixmap) as painter:
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -102,29 +115,33 @@ class _StimulusCardModel(QAbstractListModel):
                 QPointF(x_margin, center_y), QPointF(x_margin + width, center_y)
             )
 
-            if samples.size > 1:
-                # Keep both sides of each transition so short pulses survive thumbnail scaling.
-                changes = np.flatnonzero(samples[:-1] != samples[1:])
-                vertices = np.unique(np.r_[0, changes, changes + 1, samples.size - 1])
-                x_scale = width / (samples.size - 1)
+            for preview_step in steps:
+                samples, _ = generator.sample_at_idx(rate, preview_step)
+                if samples.size > 1:
+                    # Keep both sides of each transition so short pulses survive thumbnail scaling.
+                    changes = np.flatnonzero(samples[:-1] != samples[1:])
+                    vertices = np.unique(
+                        np.r_[0, changes, changes + 1, samples.size - 1]
+                    )
+                    x_scale = width / (samples.size - 1)
 
-                points = QPolygonF(
-                    [
-                        QPointF(
-                            x_margin + index * x_scale,
-                            center_y - float(samples[index]) * y_scale,
-                        )
-                        for index in vertices
-                    ]
-                )
-                painter.setPen(ink)
-                painter.drawPolyline(points)
-            elif samples.size == 1:
-                height = center_y - samples[0] * y_scale
-                painter.setPen(ink)
-                painter.drawLine(
-                    QPointF(x_margin, height), QPointF(x_margin + width, height)
-                )
+                    points = QPolygonF(
+                        [
+                            QPointF(
+                                x_margin + index * x_scale,
+                                center_y - float(samples[index]) * y_scale,
+                            )
+                            for index in vertices
+                        ]
+                    )
+                    painter.setPen(ink)
+                    painter.drawPolyline(points)
+                elif samples.size == 1:
+                    height = center_y - samples[0] * y_scale
+                    painter.setPen(ink)
+                    painter.drawLine(
+                        QPointF(x_margin, height), QPointF(x_margin + width, height)
+                    )
 
         return QIcon(pixmap)
 
@@ -163,7 +180,7 @@ class StimulusCards(QListView):
 
     def _update_card_size(self) -> None:
         font = self.fontMetrics()
-        digits = "0" * len(str(self._cards.rowCount()))
+        digits = "0" * len(str(max(1, self._cards.rowCount() - 1)))
         label_width = font.horizontalAdvance(f"Stim {digits}/{digits}")
         width = max(self.iconSize().width(), label_width) + 14
         height = self.iconSize().height() + font.height() + 8
@@ -186,19 +203,20 @@ class StimulusCards(QListView):
         # The controller redraws once after rebuilding the cards and restoring the selection.
         with Blocker(self):
             self._cards.set_sequence(generator)
-            self.select_step(min(step, self._cards.rowCount() - 1))
+            self.select_step(min(step, generator.config.n_steps - 1))
 
     @property
     def current_step(self) -> int:
-        """Return the zero-based step, defaulting to the first card."""
-        return max(0, self.currentIndex().row())
+        """Default to the first editable stimulus until a card is selected."""
+        index = self.currentIndex()
+        return index.row() - 1 if index.isValid() else 0
 
     def select_step(self, step: int) -> None:
-        index = self._cards.index(step)
+        index = self._cards.index(step + 1)
         if index.isValid() and index != self.currentIndex():
             self.setCurrentIndex(index)
             self.scrollTo(index)
 
     def _step_changed(self, current, _previous) -> None:
         if current.isValid():
-            self.step_selected.emit(current.row())
+            self.step_selected.emit(self.current_step)

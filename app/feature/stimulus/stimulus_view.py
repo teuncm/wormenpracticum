@@ -290,10 +290,10 @@ class StimulusView(QDialog):
                 self.plotWidget.removeItem(item)
 
     def position_pulse_handles(
-        self, start_s: float, end_s: float, top_v: float
+        self, start_s: float, end_s: float, first_phase_v: float
     ) -> None:
         """Place the amplitude handle at the pulse level and the duration handle at zero."""
-        self.start_handle.setPos(start_s, top_v)
+        self.start_handle.setPos(start_s, first_phase_v)
         self.start_handle.show()
         self.show_duration_handle(end_s)
 

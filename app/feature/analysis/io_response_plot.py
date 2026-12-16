@@ -77,11 +77,13 @@ class IOResponsePlot(QWidget):
         else:
             message = "No finite responses in the detection window."
 
-        had_points = bool(self.response_points.points().size)
+        had_points = bool(self.response_points.getData()[0].size)
         self.response_points.setData(points)
         if not points:
             self._view_box.clear_navigation()
-        elif not preserve_range or not had_points:
+        elif preserve_range and had_points:
+            self._view_box.fit_y()
+        else:
             self._view_box.fit_data()
 
         set_optional_text(self.status, message)

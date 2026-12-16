@@ -3,9 +3,15 @@
 from collections.abc import Sequence
 
 import pandas as pd
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QPointF, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
+from app.feature.analysis.hover_cursor import (
+    CursorPoint,
+    HoverCursor,
+    format_cursor_value,
+)
 from app.feature.analysis.trace_clipping import TraceClipping
 from app.feature.analysis.trace_rendering import RecordingTraceStack
 from app.feature.analysis.vertical_scale import (
@@ -15,6 +21,7 @@ from app.feature.analysis.vertical_scale import (
     set_sample_zoom_limit,
     vertical_pin_layout,
 )
+from app.shared.constants import PLOT_GRID_ALPHA_DEFAULT, PLOT_HORIZONTAL_PADDING
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.trace_rendering import RecordingTrace
 
@@ -44,6 +51,41 @@ class AnalysisTracePanel(QObject):
         self.clipping.changed.connect(self._refresh_trace_clipping)
         self.zoom.zoomChanged.connect(self.update_vertical_scale)
 
+        self.pin_label = ""
+        self.show_cursor = QAction(
+            "Show hover cursor", self, checkable=True, checked=True
+        )
+        self.show_grid = QAction("Show grid", self, checkable=True)
+        self.cursor = HoverCursor(self.plot, self._nearest_sample)
+        self.show_cursor.toggled.connect(self.cursor.set_enabled)
+        self.scale_changed.connect(self.cursor.hide)
+        self.clipping_changed.connect(self.cursor.hide)
+
+        # Only the time traces follow the View menu. Result plots keep their grid.
+        self.show_grid.toggled.connect(self._set_grid)
+        self._set_grid(self.show_grid.isChecked())
+
+    def _set_grid(self, enabled: bool) -> None:
+        self.plot.showGrid(x=enabled, y=enabled, alpha=PLOT_GRID_ALPHA_DEFAULT)
+
+    def _nearest_sample(self, position: QPointF) -> CursorPoint | None:
+        """Snap to a pin's baseline first, then to its nearest recorded sample."""
+        if not self.stack.curves or not self.offsets:
+            return None
+        # Pin rows are equally spaced even when the selection skips physical pins.
+        rank = max(0, min(len(self.offsets) - 1, round(position.y() / self.spacing)))
+        sample = self.stack.curves[rank].nearest_sample(position.x())
+        if sample is None:
+            return None
+
+        time_s, voltage = sample
+        pin = f"Pin {self.stack.pins[rank]}" if self._stacked else self.pin_label
+        # Clip only the marker. The readout always reports the filtered voltage.
+        height = self.offsets[rank] + self.clipping.clip_voltage(voltage)
+        time_text = format_cursor_value(time_s, "s")
+        voltage_text = format_cursor_value(voltage, "V")
+        return CursorPoint(time_s, height, f"{pin}\n{time_text} · {voltage_text}")
+
     def configure_recording(
         self,
         data: pd.DataFrame | None,
@@ -54,6 +96,7 @@ class AnalysisTracePanel(QObject):
         preserve_range: bool,
     ) -> None:
         """Fit display scales for a new recording and keep them on filter refreshes."""
+        self.cursor.hide()
         if refit_amplitude:
             set_sample_zoom_limit(self.plot, data, metadata)
             if not preserve_range and data is not None and channels:
@@ -63,11 +106,14 @@ class AnalysisTracePanel(QObject):
     def fit_timeline(
         self, first_time: float, last_time: float, *, preserve_x: bool = False
     ) -> None:
-        """Fit a stacked timeline and keep some space for the pin labels."""
+        """Leave space after the last sample and reserve the left margin for pin numbers."""
         if preserve_x and self.view_box.mouseEnabled()[0]:
             return
         duration = max(last_time - first_time, 1e-6)
-        self.view_box.fit_x(first_time - duration * 0.1, last_time, padding=0.02)
+        label_margin = duration * 0.08 if self._stacked else 0
+        self.view_box.fit_x(
+            first_time - label_margin, last_time + duration * PLOT_HORIZONTAL_PADDING
+        )
 
     def update_vertical_scale(self, *_args, fit_axis: bool = True) -> None:
         """Move pin baselines and resize the voltage range without remeasuring data."""

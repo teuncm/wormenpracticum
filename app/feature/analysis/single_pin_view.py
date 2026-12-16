@@ -115,8 +115,10 @@ class SinglePinAnalysisView(QWidget):
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
         self.trace_clipping.changed.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
+        self._region_editor.changed.connect(self.update_guide_lines)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
+        self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
@@ -222,6 +224,7 @@ class SinglePinAnalysisView(QWidget):
         self.responses = []
         self._displayed_responses = []
         self._response_peaks = []
+        self.trace_panel.cursor.hide()
         self.display_options.minimum.setEnabled(False)
         self.display_options.maximum.setEnabled(False)
         self.vertical_zoom.setEnabled(bool(self._channels))
@@ -239,6 +242,7 @@ class SinglePinAnalysisView(QWidget):
 
         column = self._channels[self.pin_selector.currentIndex()]
         pin = self._pin_channels.get(column)
+        self.trace_panel.pin_label = f"Pin {pin}" if pin else column
         self.trace_clipping.set_plot_title(
             f"Complete recording — Pin {pin}"
             if pin
@@ -293,7 +297,7 @@ class SinglePinAnalysisView(QWidget):
                 # Contiguous selections include the final sample's full interval.
                 end_s += 1 / self._metadata["sample_rate_hz"]
             if isfinite(start_s) and isfinite(end_s) and start_s < end_s:
-                self.trace_panel.view_box.fit_x(start_s, end_s)
+                self.trace_panel.fit_timeline(start_s, end_s)
                 return
 
         if self.responses and not self._displayed_responses:
@@ -308,15 +312,15 @@ class SinglePinAnalysisView(QWidget):
     def _detection_region_changed(self) -> None:
         """Refresh extrema and guides without changing trace data or zoom."""
         self._detection_region_ms = self._region_editor.bounds_ms
-        self.update_guide_lines()
         self._refresh_response_peaks()
 
     def _refresh_response_peaks(self, *, preserve_range: bool = False) -> None:
+        responses = self._displayed_responses if self._region_editor.is_valid else ()
         self._response_peaks = [
             StimulusPeaks(
                 response, bounded_extrema(response, self._detection_region_ms)
             )
-            for response in self._displayed_responses
+            for response in responses
         ]
         self.update_peak_markers()
         self._update_response_plot(preserve_range=preserve_range)
@@ -351,9 +355,10 @@ class SinglePinAnalysisView(QWidget):
             self.plot_widget,
             self.guide_lines,
             self._displayed_responses,
-            self._detection_region_ms,
+            self._region_editor.guide_bounds_ms,
             show_onsets=self.display_options.stimulus_onsets.isChecked(),
-            show_bounds=self.display_options.detection_bounds.isChecked(),
+            show_markers=self.display_options.detection_bounds.isChecked(),
+            show_lines=self.display_options.detection_lines.isChecked(),
             sample_rate_hz=rate,
         )
 

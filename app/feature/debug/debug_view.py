@@ -3,7 +3,7 @@ from dataclasses import asdict
 from datetime import datetime
 from functools import cache
 
-from PySide6.QtCore import QRegularExpression, Qt
+from PySide6.QtCore import QRegularExpression
 from PySide6.QtGui import (
     QColor,
     QFont,
@@ -59,7 +59,6 @@ class DebugView(QWidget):
         setup_ui_custom(self)
 
         self.resize(800, 660)
-        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
         self.setup_widgets()
 

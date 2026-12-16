@@ -137,8 +137,10 @@ class AnalyzeSpeedView(QWidget):
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self._region_editor.changed.connect(self._detection_region_changed)
+        self._region_editor.changed.connect(self.update_guide_lines)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
+        self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
             self._set_region_from_click
         )
@@ -269,7 +271,7 @@ class AnalyzeSpeedView(QWidget):
         times = segment["t_(s)"].to_numpy()
         times = times - times[0]
 
-        pins = tuple(f"Pin {self._pin_numbers[column]}" for column in channels)
+        pins = tuple(self._pin_numbers[column] for column in channels)
         self.trace_panel.stack.prepare(pins, 0)
         for rank, (column, trace) in enumerate(zip(channels, self.curves, strict=True)):
             pin = self._pin_numbers[column]
@@ -305,6 +307,10 @@ class AnalyzeSpeedView(QWidget):
         )
 
     def _measure_extrema(self) -> None:
+        if not self._region_editor.is_valid:
+            self._extrema.clear()
+            return
+
         responses = (
             (response, f"Pin {pin}", rank)
             for response, pin, rank in self._pin_responses
@@ -334,7 +340,6 @@ class AnalyzeSpeedView(QWidget):
         for peak in self._extrema:
             extrema.setdefault(peak.rank, {})[peak.kind] = (peak.time_s, peak.voltage_v)
         mode = self.measurement_selector.measurement
-        had_points = bool(self.timing_points.points().size)
         timing = []
         distances = {}
         for _, pin, rank in self._pin_responses:
@@ -344,7 +349,8 @@ class AnalyzeSpeedView(QWidget):
             distances[pin] = distance_mm
             measured = mode.measure(extrema.get(rank, {}))
             if measured is not None:
-                timing.append({"pos": (distance_mm / 1000, measured[0]), "data": pin})
+                x, y = distance_mm / 1000, measured[0]
+                timing.append({"pos": (x, y), "data": pin})
 
         self.timing_points.setData(timing)
         count = len(self._pin_responses)
@@ -362,9 +368,12 @@ class AnalyzeSpeedView(QWidget):
 
         if not distances:
             self._timing_view_box.clear_navigation()
-        elif not preserve_range or (timing and not had_points):
-            if timing:
-                self._timing_view_box.fit_data()
+            return
+
+        # Filtering can move arrivals in time, but the selected pins stay in place.
+        if timing:
+            self._timing_view_box.fit_y()
+        if not preserve_range:
             first_mm = float(min(distances.values()))
             last_mm = float(max(distances.values()))
             if first_mm == last_mm:
@@ -381,7 +390,6 @@ class AnalyzeSpeedView(QWidget):
         self._detection_region_ms = self._region_editor.bounds_ms
         self._measure_extrema()
         self.update_peak_markers()
-        self.update_guide_lines()
         self._update_peak_timing()
 
     def _local_stimulus_time(self, timestamp: float) -> float | None:
@@ -416,9 +424,10 @@ class AnalyzeSpeedView(QWidget):
             self.plot_widget,
             self.guide_lines,
             [self._responses[index]],
-            self._detection_region_ms,
+            self._region_editor.guide_bounds_ms,
             show_onsets=self.display_options.stimulus_onsets.isChecked(),
-            show_bounds=self.display_options.detection_bounds.isChecked(),
+            show_markers=self.display_options.detection_bounds.isChecked(),
+            show_lines=self.display_options.detection_lines.isChecked(),
             sample_rate_hz=rate,
             local_timeline=True,
         )

@@ -273,8 +273,14 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     selector.editingFinished.emit()
     expected_times = np.r_[times[size : 2 * size], times[2 * size - 1], times[3 * size :]]
     np.testing.assert_array_equal(view.curve.getOriginalDataset()[0], expected_times)
+    assert view.curve.nearest_sample(times[2 * size]) is None
+    assert view.curve.nearest_sample(times[2 * size - 1]) is not None
+    assert view.curve.nearest_sample(times[3 * size]) is not None
     sample_period = 1 / metadata["sample_rate_hz"]
-    selected_range = [times[size], times[-1]]
+    def padded_range(start, end):
+        return [start, end + (end - start) * 0.02]
+
+    selected_range = padded_range(times[size], times[-1])
     assert view.plot_widget.viewRange()[0] == pytest.approx(selected_range)
     assert {point.data()["number"] for point in view.peak_markers.points()} == {2, 4, 5}
     view.display_options.stimulus_onsets.setChecked(True)
@@ -300,7 +306,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     selector.setText("3")
     selector.editingFinished.emit()
     assert view.plot_widget.viewRange()[0] == pytest.approx(
-        [times[2 * size], times[3 * size]]
+        padded_range(times[2 * size], times[3 * size])
     )
 
     selector.clear()
@@ -308,7 +314,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     assert view.stimuli_error.isHidden()
     np.testing.assert_array_equal(view.curve.getOriginalDataset()[0], times)
     assert view.plot_widget.viewRange()[0] == pytest.approx(
-        [times[0], times[-1] + sample_period]
+        padded_range(times[0], times[-1] + sample_period)
     )
     assert len(graph.response_points.points()) == 5
 
@@ -347,13 +353,17 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
     view.pin_selector.setCurrentIndex(1)
     np.testing.assert_allclose(graph.response_points.getData()[1], [0.4, 0.05, 0.01])
     view.pin_selector.setCurrentIndex(0)
+    graph.plot_widget.setXRange(0.15, 0.25, padding=0)
     previous_range = graph.plot_widget.viewRange()
 
     filtered = data.copy()
     filtered["ai0_(V)"] /= 10
     model.update_filtered_data(filtered)
     np.testing.assert_allclose(graph.response_points.getData()[1], [0.01, 0.05, 0.02])
-    assert graph.plot_widget.viewRange() == previous_range
+    x_range, y_range = graph.plot_widget.viewRange()
+    assert x_range == pytest.approx(previous_range[0])
+    assert y_range[0] < 0.01 and y_range[1] > 0.05
+    assert np.ptp(y_range) == pytest.approx(np.ptp(previous_range[1]) / 10)
     assert graph.status.isHidden()
 
     view.ui.detectionEndLineEdit.setText("1")

@@ -1,4 +1,5 @@
 import os
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -101,6 +102,54 @@ def test_shared_region_editor_retains_last_valid_bounds_and_extrema_are_finite(q
 @pytest.mark.parametrize(
     "window_type", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
 )
+def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
+    data, payload = make_artifact_recording()
+    view = window_type()
+    try:
+        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        apply_bounds(view)
+        if isinstance(view, AnalyzeSpeedView):
+            results = view.timing_points
+        elif isinstance(view, AnalyzeIOView):
+            results = view.response_plot.response_points
+        else:
+            results = view.response_plot.points
+        assert view.peak_markers.points().size and results.points().size
+        starts = [0] if isinstance(view, AnalyzeSpeedView) else [0, 0.02]
+
+        apply_bounds(view, "9", "8")
+        assert not view.peak_markers.points().size
+        assert not results.points().size
+        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        assert not view.peak_markers.points().size
+        assert not results.points().size
+        for kind, offset in (("lower", 0.009), ("upper", 0.008)):
+            guides = view.guide_lines[kind]
+            assert [guide.value() for guide in guides] == pytest.approx(
+                [start + offset for start in starts]
+            )
+            assert all(guide.currentPen.color().name() == "#ff0000" for guide in guides)
+
+        assert view._region_editor.set_bound_ms("end", 12)
+        assert view._detection_region_ms == (9, 12)
+        assert view.peak_markers.points().size and results.points().size
+        for kind in ("lower", "upper"):
+            assert all(
+                guide.currentPen.color().name() == "#000000"
+                for guide in view.guide_lines[kind]
+            )
+        apply_bounds(view, "invalid", "12")
+        assert not view.peak_markers.points().size
+        assert not results.points().size
+    finally:
+        view.close()
+        view.deleteLater()
+        qt_app.processEvents()
+
+
+@pytest.mark.parametrize(
+    "window_type", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
+)
 def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
     qt_app, window_type
 ):
@@ -131,6 +180,40 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         assert len(view.guide_lines["start"]) == (
             1 if isinstance(view, AnalyzeSpeedView) else 2
         )
+        starts = [line.value() for line in view.guide_lines["start"]]
+        for kind, offset in (("lower", 0.005), ("upper", 0.008)):
+            guides = view.guide_lines[kind]
+            assert [guide.value() for guide in guides] == pytest.approx(
+                [start + offset for start in starts]
+            )
+            for guide in guides:
+                assert guide.pen.style() == Qt.PenStyle.NoPen
+                assert guide.pen.color().name() == "#000000"
+                bottom, top = guide.markers
+                assert 0 < bottom[1] < 0.1
+                assert top[1] == pytest.approx(1 - bottom[1])
+                for path, _, _ in guide.markers:
+                    # In marker coordinates, y is the distance from the guide.
+                    base = -0.5 if kind == "lower" else 0.5
+                    assert [path.elementAt(i).y for i in range(3)] == [base, 0, base]
+        view.display_options.detection_lines.setChecked(True)
+        for kind in ("lower", "upper"):
+            assert view.guide_lines[kind]
+            for guide in view.guide_lines[kind]:
+                assert guide.pen.style() == Qt.PenStyle.DashLine
+                assert len(guide.markers) == 2
+
+        view.display_options.detection_bounds.setChecked(False)
+        for kind in ("lower", "upper"):
+            assert view.guide_lines[kind]
+            for guide in view.guide_lines[kind]:
+                assert guide.pen.style() == Qt.PenStyle.DashLine
+                assert not guide.markers
+
+        view.display_options.detection_lines.setChecked(False)
+        assert not view.guide_lines["lower"] and not view.guide_lines["upper"]
+        assert view.guide_lines["start"]
+        view.display_options.detection_bounds.setChecked(True)
         if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
             view.pin_selector.setCurrentIndex(0)
             assert view._detection_region_ms == (5.0, 8.0)
@@ -166,7 +249,9 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         qt_app.processEvents()
 
 
-def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, apply_filter):
+def test_filtering_refits_only_visible_results_and_preserves_traces(
+    qt_app, apply_filter, monkeypatch
+):
     controller = AppController()
     window = controller.app_view
     model = controller.app_model
@@ -181,6 +266,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, ap
     ranges = []
     markers = []
     plot_items = []
+    result_fits = []
 
     def peak_positions(view):
         return [
@@ -191,6 +277,16 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, ap
         model.update_recording(data, metadata, config)
         for view in views:
             window.set_current_tab(view)
+            apply_bounds(view)
+            plot = (
+                view.timing_plot
+                if isinstance(view, AnalyzeSpeedView)
+                else view.response_plot.plot_widget
+            )
+            box = plot.getViewBox()
+            fit = Mock(wraps=box.fit_y)
+            monkeypatch.setattr(box, "fit_y", fit)
+            result_fits.append(fit)
             view.plot_widget.getViewBox().setRange(
                 xRange=(0.001, 0.012), yRange=(-5, 5), padding=0
             )
@@ -205,6 +301,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, ap
         controls.gaussian_sigma.setValue(0.6)
         apply_filter(controller.filter_controller)
         assert model.filtered_data_df is not data
+        assert [fit.call_count for fit in result_fits] == [0, 0, 1]
         for view, expected_range, old_markers, old_plot_items in zip(
             views, ranges, markers, plot_items, strict=True
         ):
@@ -212,6 +309,7 @@ def test_filtering_moves_peak_markers_without_rescaling_analysis_tabs(qt_app, ap
             assert old_markers and peak_positions(view) != old_markers
             np.testing.assert_array_equal(view.plot_widget.viewRange(), expected_range)
             assert tuple(view.plot_widget.listDataItems()) == old_plot_items
+        assert [fit.call_count for fit in result_fits] == [1, 1, 1]
 
         # A newly loaded recording still gets fitted even if it is filtered before drawing.
         window.set_current_tab(controller.protocol_view)

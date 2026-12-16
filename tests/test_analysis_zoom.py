@@ -17,10 +17,71 @@ from PySide6.QtWidgets import QApplication, QFrame
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
+from app.feature.analysis.hover_cursor import format_cursor_value
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.analysis.vertical_scale import create_analysis_trace_plot
 from app.shared.plot_zoom_control import LogarithmicZoomControl
 from tools.worm_recording_gen import gen_dummy_recording
+
+
+@pytest.mark.parametrize(
+    "value, unit, expected",
+    [
+        (0.0, "s", "0.000 s"),
+        (0.00234567, "s", "2.346 ms"),
+        (1.25, "s", "1.250 s"),
+        (-0.0042, "V", "-4.200 mV"),
+        (0.0000123456, "V", "12.346 µV"),
+    ],
+)
+def test_hover_cursor_formats_si_units(value, unit, expected):
+    assert format_cursor_value(value, unit) == expected
+
+
+@pytest.mark.parametrize(
+    "view_type", [PreviewView, AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
+)
+def test_hover_cursor_tracks_recorded_samples_and_visible_pins(view_type):
+    app = QApplication.instance() or QApplication([])
+    view = view_type()
+    data, payload = gen_dummy_recording(0.02, 3, 4)
+    try:
+        view.resize(1050, 720)
+        view.show()
+        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        app.processEvents()
+        panel = view.trace_panel
+        cursor = panel.cursor
+        assert not panel.plot.getAxis("left").grid
+        rank = len(panel.stack.curves) - 1
+        trace = panel.stack.curves[rank]
+        times, samples = trace.getOriginalDataset()
+        index = 32
+        time = times[index]
+        voltage = samples[index]
+        position = QPointF(time + 0.1 * (times[index + 1] - time), panel.offsets[rank])
+        point = cursor.lookup(position)
+        assert point.x == pytest.approx(time)
+        assert point.y == pytest.approx(voltage + panel.offsets[rank])
+        assert format_cursor_value(time, "s") in point.text
+        assert format_cursor_value(voltage, "V") in point.text
+        assert f"Pin {rank + 1}" in point.text
+        panel.plot.scene().sigMouseMoved.emit(panel.view_box.mapViewToScene(position))
+        assert cursor.marker.isVisible()
+        assert cursor.label.toPlainText() == point.text
+        for line, coordinate in ((cursor.vertical, point.x), (cursor.horizontal, point.y)):
+            assert line.isVisible()
+            assert line.pen.style() == Qt.PenStyle.DashLine
+            assert line.value() == pytest.approx(coordinate)
+        panel.show_cursor.trigger()
+        assert not cursor.vertical.isVisible()
+        assert not cursor.horizontal.isVisible()
+        assert not cursor.marker.isVisible()
+        assert not cursor.label.isVisible()
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
 
 
 def drag(viewport, button, start, end) -> None:

@@ -31,10 +31,13 @@ class AnalysisModel(Model):
         self._selection = {"pins": "", "stimuli": ""}
         self._options = {
             "detection_bounds": True,
+            "detection_lines": False,
             "stimulus_onsets": False,
             "minimum": True,
             "maximum": True,
             "clipping": False,
+            "hover_cursor": True,
+            "grid": False,
         }
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
         self._zoom_position = 0

@@ -141,7 +141,7 @@ def test_preview_uses_physical_pin_order_and_trace_offsets(preview_recording):
     data = data[["t_(s)", "ai15_(V)", "ai0_(V)"]]
     metadata = payload["metadata"] | {"pin_channels": {"ai15_(V)": 16, "ai0_(V)": 1}}
     model.update_recording(data, metadata, payload["experiment_config"])
-    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 16"]
+    assert [label.toPlainText() for label in view.pin_labels] == ["1", "16"]
     assert view.curves[1].pos().y() == view.pin_labels[1].pos().y() > 0
     np.testing.assert_allclose(
         view.curves[1].getOriginalDataset()[1], data["ai15_(V)"]
@@ -183,7 +183,7 @@ def test_preview_selects_pins_and_stimuli_without_bridging_gaps(preview_recordin
     view.ui.stimuliLineEdit.setText("3, 1")
     view.ui.stimuliLineEdit.editingFinished.emit()
 
-    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 2"]
+    assert [label.toPlainText() for label in view.pin_labels] == ["1", "2"]
     assert len(view.curves) == 2
     trace = view.curves[0]
     xs, ys = trace.getOriginalDataset()
@@ -306,7 +306,7 @@ def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recor
     view.ui.pinsLineEdit.setText("3-4")
     view.ui.pinsLineEdit.editingFinished.emit()
 
-    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 3", "Pin 4"]
+    assert [label.toPlainText() for label in view.pin_labels] == ["3", "4"]
     assert view.curves[0].getOriginalDataset()[1].tolist() == data["ai2_(V)"].tolist()
     assert view.ui.recordingStatusLabel.isHidden()
     assert view.curves[0].pos().y() == pytest.approx(0)
@@ -331,4 +331,4 @@ def test_stimulus_selection_reuses_trace_items_and_shows_new_samples(preview_rec
     view.ui.pinsLineEdit.setText("1-2")
     view.ui.pinsLineEdit.editingFinished.emit()
     assert len(view.curves) == 2
-    assert [label.toPlainText() for label in view.pin_labels] == ["Pin 1", "Pin 2"]
+    assert [label.toPlainText() for label in view.pin_labels] == ["1", "2"]

@@ -127,6 +127,8 @@ class DetectionRegionEditor(QObject):
         self.end_edit = end_edit
         self.error_label = error_label
         self._bounds_ms: tuple[float | None, float | None] = (None, None)
+        self.guide_bounds_ms = self._bounds_ms
+        self.is_valid = True
         start_edit.editingFinished.connect(self.apply)
         end_edit.editingFinished.connect(self.apply)
 
@@ -143,17 +145,24 @@ class DetectionRegionEditor(QObject):
         return parse_region_bound(edit.text())
 
     def apply(self) -> bool:
-        """Validate both fields, retaining the last valid bounds on errors."""
+        """Publish validation changes so invalid edits also clear measured peaks."""
+        self.guide_bounds_ms = (None, None)
         try:
             lower = self._read_bound(self.start_edit, self._bounds_ms[0])
             upper = self._read_bound(self.end_edit, self._bounds_ms[1])
+            # Reversed times still locate the arrows, but cannot define a measurement.
+            self.guide_bounds_ms = (lower, upper)
             if lower is not None and upper is not None and lower > upper:
                 raise ValueError("Detection start must not exceed detection end.")
         except ValueError as exc:
             self.error_label.setText(str(exc))
             self.start_edit.setStyleSheet("color: #b00020")
             self.end_edit.setStyleSheet("color: #b00020")
+            self.is_valid = False
+            self.changed.emit()
             return False
+
+        self.is_valid = True
         self._bounds_ms = (lower, upper)
         self.error_label.clear()
         for edit, value in ((self.start_edit, lower), (self.end_edit, upper)):
@@ -216,18 +225,24 @@ def draw_region_guides(
     bounds_ms: tuple[float | None, float | None],
     *,
     show_onsets: bool,
-    show_bounds: bool,
+    show_markers: bool,
+    show_lines: bool,
     sample_rate_hz: float,
     local_timeline: bool = False,
 ) -> None:
-    """Draw stimulus starts and region bounds on the supplied stimulus set."""
+    """Draw onset lines and mark detection bounds at both edges of the trace plot."""
     lower_ms, upper_ms = bounds_ms
+    reversed_bounds = lower_ms is not None and upper_ms is not None and lower_ms > upper_ms
+    marker_color = "red" if reversed_bounds else "black"
+    show_bounds = show_markers or show_lines
+    boundary_style = Qt.PenStyle.DashLine if show_lines else Qt.PenStyle.NoPen
     settings = (
-        ("start", 0.0, show_onsets, "#888888"),
-        ("lower", lower_ms, show_bounds, "#1971c2"),
-        ("upper", upper_ms, show_bounds, "#e67700"),
+        ("start", 0.0, show_onsets, None),
+        # The bar marks the boundary, so each triangle meets it at the tip.
+        ("lower", lower_ms, show_bounds, ">|"),
+        ("upper", upper_ms, show_bounds, "|<"),
     )
-    for kind, bound_ms, visible, color in settings:
+    for kind, bound_ms, visible, marker in settings:
         positions = []
         if visible and bound_ms is not None:
             for response in responses:
@@ -241,6 +256,8 @@ def draw_region_guides(
             plot_widget,
             guides[kind],
             positions,
-            color=color,
-            z_value=-10 if kind == "start" else -5,
+            color="#888888" if kind == "start" else marker_color,
+            z_value=-10 if kind == "start" else 5,
+            style=Qt.PenStyle.DotLine if kind == "start" else boundary_style,
+            edge_marker=marker if show_markers else None,
         )

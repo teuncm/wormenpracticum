@@ -13,7 +13,9 @@ class StimulusNumberAxis(PlotAxis):
 
     def tickSpacing(self, minVal, maxVal, size):
         levels = super().tickSpacing(minVal, maxVal, size)
-        return [(step, offset) for step, offset in levels if float(step).is_integer()] or [(1, 0)]
+        return [
+            (step, offset) for step, offset in levels if float(step).is_integer()
+        ] or [(1, 0)]
 
 
 class TetanusResponsePlot(QWidget):
@@ -72,9 +74,9 @@ class TetanusResponsePlot(QWidget):
 
         had_points = bool(self.points.getData()[0].size)
         self.points.setData(x=numbers, y=voltages, data=times)
+        self._view_box.fit_y()
 
         if not preserve_range or not had_points:
-            self._view_box.fit_data()
             first = measurements[0].response.number
             last = measurements[-1].response.number
             self._view_box.fit_x(first - 0.5, last + 0.5)

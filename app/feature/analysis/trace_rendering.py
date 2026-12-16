@@ -13,23 +13,23 @@ class RecordingTraceStack:
     def __init__(self, plot: pg.PlotWidget, clipping: TraceClipping):
         self._plot = plot
         self._clipping = clipping
-        self._pin_labels: tuple[str, ...] = ()
+        self.pins: tuple[int, ...] = ()
         self.curves: list[RecordingTrace] = []
         self.labels: list[pg.TextItem] = []
 
-    def prepare(self, pin_labels: tuple[str, ...], start_s: float) -> None:
+    def prepare(self, pins: tuple[int, ...], start_s: float) -> None:
         """Allocate items once per pin layout and reuse them for new samples."""
-        if self._pin_labels != pin_labels:
+        if self.pins != pins:
             self.clear()
-            self._pin_labels = pin_labels
+            self.pins = pins
             plot_item = active_plot_item(self._plot)
-            for pin in pin_labels:
+            for pin in pins:
                 trace = RecordingTrace(self._clipping.clip_samples)
                 self._plot.addItem(trace)
                 self.curves.append(trace)
-                label = pg.TextItem(
-                    pin, color=pg.getConfigOption("foreground"), anchor=(1, 0.5)
-                )
+                label = pg.TextItem(str(pin), color=pg.getConfigOption("foreground"))
+                # Anchor six pixels left of the trace, regardless of digit count or zoom.
+                label.setAnchor((1 + 6 / label.boundingRect().width(), 0.5))
                 plot_item.addItem(label, ignoreBounds=True)
                 self.labels.append(label)
 
@@ -43,4 +43,4 @@ class RecordingTraceStack:
             self._plot.removeItem(item)
         self.curves.clear()
         self.labels.clear()
-        self._pin_labels = ()
+        self.pins = ()

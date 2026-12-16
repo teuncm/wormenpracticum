@@ -70,6 +70,7 @@
     <addaction name="separator"/>
     <addaction name="actionLoad_data"/>
     <addaction name="actionSave_data"/>
+    <addaction name="separator"/>
     <addaction name="actionLoad_metadata"/>
     <addaction name="actionSave_metadata"/>
     <addaction name="separator"/>

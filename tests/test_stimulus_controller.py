@@ -126,6 +126,7 @@ def test_delete_all_pulses_and_add_again(monkeypatch):
         assert len(model.stim_config.stim.pulses) == 1
         controller.update_plot()
         assert len(view.plotWidget.listDataItems()) == 2
+        view.stimulus_cards.select_step(0)
         assert view.start_handle.isVisible()
         assert view.end_handle.isVisible()
         assert errors == []
@@ -174,23 +175,23 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         start_range = view.plotWidget.viewRange()[1]
         assert start_range == pytest.approx([-1.575, 1.575])
         assert not cards.isHidden()
-        assert cards.model().rowCount() == 3
-        assert cards.currentIndex().row() == 0
+        assert cards.model().rowCount() == 4
+        assert cards.currentIndex().row() == 1
         assert title.text == "Stimulus 1/3"
 
-        cards.setCurrentIndex(cards.model().index(1, 0))
+        cards.setCurrentIndex(cards.model().index(2, 0))
         assert cards.current_step == 1
 
         view.stimulus_cards.select_step(2)
-        assert cards.currentIndex().row() == 2
+        assert cards.currentIndex().row() == 3
         assert title.text == "Stimulus 3/3"
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
 
         configure_steps(1)
         assert cards.current_step == 0
-        assert cards.model().rowCount() == 1
+        assert cards.model().rowCount() == 2
         assert title.text == "Stimulus 1/1"
-        assert cards.currentIndex().row() == 0
+        assert cards.currentIndex().row() == 1
         assert view.plotWidget.viewRange()[1] == pytest.approx(start_range)
         app.processEvents()
         assert not scrollbar.isVisible()
@@ -215,7 +216,8 @@ def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
         control = view.amplitude_slider
         slider = control.slider
         full_time = plot.viewRange()[0]
-        assert full_time == pytest.approx(model.get_x_bounds())
+        duration = model.stim_config.stim.dur_s
+        assert full_time == pytest.approx([-0.02 * duration, 1.02 * duration])
         assert slider.value() == slider.maximum()
         assert plot.viewRange()[1] == pytest.approx([-1.575, 1.575])
         assert box.mouseEnabled() == [True, False]
@@ -259,7 +261,7 @@ def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
         assert plot.viewRange()[1] == pytest.approx(min_voltage)
         assert plot.viewRange()[0] == pytest.approx(panned_time)
         view.ui.durSpinBox.setValue(0.03)
-        assert plot.viewRange()[0] == pytest.approx([0, 0.03])
+        assert plot.viewRange()[0] == pytest.approx([-0.0006, 0.0306])
         assert plot.viewRange()[1] == pytest.approx(min_voltage)
     finally:
         view.close()
@@ -267,7 +269,7 @@ def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
         app.processEvents()
 
 
-def test_stimulus_card_scale_stays_fixed_when_voltage_increment_changes():
+def test_stimulus_cards_share_the_sequence_peak_without_rescaling_the_plot():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = StimulusView()
@@ -275,7 +277,7 @@ def test_stimulus_card_scale_stays_fixed_when_voltage_increment_changes():
     cards = view.stimulus_cards
 
     def card_image(step: int):
-        icon = cards.model().index(step, 0).data(Qt.ItemDataRole.DecorationRole)
+        icon = cards.model().index(step + 1, 0).data(Qt.ItemDataRole.DecorationRole)
         assert isinstance(icon, QIcon)
         return icon.pixmap(cards.iconSize()).toImage()
 
@@ -287,20 +289,69 @@ def test_stimulus_card_scale_stays_fixed_when_voltage_increment_changes():
 
     try:
         set_increment(0.1)
+        plot_range = view.plotWidget.viewRange()
         first_card = card_image(0)
         third_card = card_image(2)
         assert first_card != third_card
 
+        # The largest waveform still fills its card. The first now looks smaller.
         set_increment(0.4)
-        assert card_image(0) == first_card
-        assert card_image(2) != third_card
+        smaller = card_image(0)
+        assert smaller != first_card
+        assert card_image(2) == third_card
+
+        # A negative peak of the same magnitude gives the same scale.
+        set_increment(-0.7)
+        assert card_image(0) == smaller
+        assert view.plotWidget.viewRange() == plot_range
     finally:
         view.close()
         view.deleteLater()
         app.processEvents()
 
 
-def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
+def test_design_history_groups_live_drags_and_restores_pulse_list():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    controller = StimulusController(model, view)
+    history = controller.history
+    try:
+        original = model.stim_config
+        view.ui.add_pulse_button.click()
+        added = model.stim_config
+        handle = view.start_handle
+        handle.moving = True
+        handle.drag_started.emit()
+        for value in (0.3, 0.1, -0.5):
+            handle.dragged.emit(QPointF(handle.pos().x(), value))
+            assert model.stim_config.stim.pulses[-1].amp_v == value
+        handle.moving = False
+        handle.sigPositionChangeFinished.emit(handle)
+        dragged = model.stim_config
+        assert history.count() == 2
+        history.undo()
+        assert model.stim_config == added
+        history.undo()
+        assert model.stim_config == original
+        assert view.ui.segmentTabWidget.count() == len(original.stim.pulses)
+        history.redo()
+        history.redo()
+        assert model.stim_config == dragged
+        view.handle_close_tab(0)
+        history.undo()
+        assert model.stim_config == dragged
+        view.ui.nSpinBox.setValue(7)
+        assert not history.canRedo()
+        history.undo()
+        assert model.stim_config == dragged
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+def test_pulse_handles_only_edit_the_first_stimulus():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = StimulusView()
@@ -323,10 +374,37 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
                 ],
             )
         )
-        view.stimulus_cards.select_step(2)
+        original = model.stim_config
+        cards = view.stimulus_cards
+        overview = cards.model().index(0, 0)
+        assert overview.data() == "All"
+        cards.setCurrentIndex(overview)
+        assert active_plot_item(view.plotWidget).titleLabel.text == "All stimuli"
+        curves = view.plotWidget.listDataItems()
+        assert len(curves) == 3
+        for step, curve in enumerate(curves):
+            samples = curve.getOriginalDataset()[1]
+            assert min(samples) == pytest.approx(-0.4 - step * 0.1)
+        assert not view.preview_view_box.pulse_intervals
+        assert not view.start_handle.isVisible() and not view.end_handle.isVisible()
+        view.start_handle.dragged.emit(QPointF(0.007, 0.8))
+        view.end_handle.dragged.emit(QPointF(0.015, 0.4))
+        assert model.stim_config == original
+
+        for step in (1, 2):
+            view.stimulus_cards.select_step(step)
+            assert not view.start_handle.isVisible()
+            assert not view.end_handle.isVisible()
+            assert len(view.plotWidget.listDataItems()) == 2
+            view.start_handle.dragged.emit(QPointF(0.007, 0.8))
+            view.end_handle.dragged.emit(QPointF(0.015, 0.4))
+            assert model.stim_config == original
+
+        view.stimulus_cards.select_step(0)
         assert view.start_handle.isVisible() and view.end_handle.isVisible()
-        assert view.start_handle.pos().y() == pytest.approx(0.6)
+        assert view.start_handle.pos().y() == pytest.approx(-0.4)
         assert view.end_handle.pos().y() == pytest.approx(0.0)
+
         # A manual zoom must survive both the drag update and its release.
         view.preview_view_box.setYRange(-0.9, 0.9, padding=0)
         original_range = view.plotWidget.viewRange()
@@ -334,7 +412,13 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
         assert isinstance(tab, PulseTabView)
 
         view.start_handle.moving = True
-        view.start_handle.dragged.emit(QPointF(0.007, 0.8))
+        for voltage in (0.8, 0.0, -0.8):
+            view.start_handle.dragged.emit(QPointF(0.007, voltage))
+            assert view.start_handle.pos().y() == pytest.approx(voltage)
+            waveform, _ = model.stim_generator.sample_at_idx(10000, 0, 0)
+            assert waveform[0] == pytest.approx(voltage)
+            assert waveform[-1] == pytest.approx(-voltage)
+
         assert view.ui.segmentTabWidget.currentWidget() is tab
         assert view.plotWidget.viewRange() == original_range
         view.start_handle.moving = False
@@ -344,22 +428,25 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
         view.end_handle.dragged.emit(QPointF(0.015, 0.4))
         pulse = model.stim_config.stim.pulses[0]
         assert (pulse.start_s, pulse.amp_v, pulse.dur_s) == pytest.approx(
-            (0.005, -0.6, 0.006)
+            (0.007, -0.8, 0.008)
         )
         assert (pulse.step_start_s, pulse.step_amp_v, pulse.step_dur_s) == (
             0.001,
             -0.1,
             0.001,
         )
-        assert tab.spinboxes["dur_s"].value() == 0.006
+        assert tab.spinboxes["dur_s"].value() == 0.008
 
-        # A later step can collapse even when the base duration is positive.
-        tab.spinboxes["step_dur_s"].setValue(-0.003)
+        tab.spinboxes["dur_s"].setValue(0)
         assert not view.start_handle.isVisible()
         assert view.end_handle.isVisible()
         assert view.end_handle.pos() == QPointF(0.007, 0.0)
+        tab.spinboxes["step_dur_s"].setValue(0)
+        view.stimulus_cards.select_step(1)
+        assert not view.end_handle.isVisible()
+        view.stimulus_cards.select_step(0)
         view.end_handle.dragged.emit(QPointF(0.009, 0.0))
-        assert model.stim_config.stim.pulses[0].dur_s == pytest.approx(0.008)
+        assert model.stim_config.stim.pulses[0].dur_s == pytest.approx(0.002)
         assert view.start_handle.isVisible()
 
         tab.monophasic_checkbox.setChecked(True)
@@ -372,7 +459,7 @@ def test_pulse_handles_edit_base_fields_from_a_stepped_preview():
         app.processEvents()
 
 
-def test_vertical_drag_keeps_the_time_of_a_clipped_pulse():
+def test_vertical_drag_keeps_the_time_of_a_quantized_pulse():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = StimulusView()
@@ -380,15 +467,14 @@ def test_vertical_drag_keeps_the_time_of_a_clipped_pulse():
     try:
         model.update_stim_config(
             StimulusConfig(
-                0.02,
+                1.0,
                 1.5,
-                [Pulse(0.1, 0.001, 0.004, step_start_s=-0.002, is_monophasic=True)],
+                [Pulse(0.1, 0.0005, 0.004, is_monophasic=True)],
                 n_steps=2,
             )
         )
-        view.stimulus_cards.select_step(1)
         handle = view.start_handle
-        assert handle.pos().x() == 0
+        assert handle.pos().x() != 0.0005
         end_before = view.end_handle.pos().x()
 
         handle.moving = True
@@ -397,8 +483,8 @@ def test_vertical_drag_keeps_the_time_of_a_clipped_pulse():
         handle.moving = False
         handle.sigPositionChangeFinished.emit(handle)
 
-        pulse = model.stim_generator.stims[1].pulses[0]
-        assert pulse.start_s == pytest.approx(-0.001)
+        pulse = model.stim_generator.stims[0].pulses[0]
+        assert pulse.start_s == pytest.approx(0.0005)
         assert pulse.amp_v == pytest.approx(0.3)
         assert view.end_handle.pos().x() == pytest.approx(end_before)
     finally:

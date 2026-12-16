@@ -184,7 +184,10 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
     filtered = data.copy()
     filtered["ai0_(V)"] *= 0.5
     model.update_filtered_data(filtered)
-    assert trend.plot_widget.viewRange() == previous_range
+    x_range, y_range = trend.plot_widget.viewRange()
+    assert x_range == pytest.approx(previous_range[0])
+    assert y_range[0] < 0.05 and y_range[1] > 0.4
+    assert np.ptp(y_range) == pytest.approx(np.ptp(previous_range[1]) / 2)
     np.testing.assert_array_equal(
         trend.points.getData()[1], [0.4, 0.3, 0.15, 0.05]
     )

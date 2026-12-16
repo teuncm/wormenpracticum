@@ -8,8 +8,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pandas as pd
 import pytest
-from PySide6.QtCore import QEvent, QEventLoop, QTimer
-from PySide6.QtTest import QSignalSpy
+from PySide6.QtCore import QEvent, QEventLoop, Qt, QTimer
+from PySide6.QtGui import QKeySequence
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
     QMessageBox,
@@ -19,6 +20,7 @@ from PySide6.QtWidgets import (
 from app.app_controller import AppController
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.acquisition.protocol_view import PinStateButton
+from app.feature.analysis.hover_cursor import HoverCursor
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.stimulus.pulse import Pulse
@@ -31,6 +33,42 @@ from app.shared.constants import (
     TITLE_LABEL_POINT_SIZE_INCREASE,
 )
 from tools.worm_recording_gen import gen_dummy_recording
+
+
+def test_design_shortcuts_work_in_spinboxes_and_are_scoped_to_design():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    window = controller.app_view
+    try:
+        window.show()
+        field = controller.stimulus_view.ui.nSpinBox
+        field.setFocus()
+        app.processEvents()
+        undo, redo = window.ui.menuEdit.actions()[:2]
+        ui = controller.stimulus_view.ui
+        assert not ui.undo_button.isEnabled() and not ui.redo_button.isEnabled()
+        assert not undo.isEnabled() and not redo.isEnabled()
+        original = field.value()
+        field.setValue(original + 1)
+        assert undo.isEnabled()
+        assert undo.text() == "Undo"
+        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.Undo))
+        assert field.value() == original
+        assert redo.isEnabled()
+        assert redo.text() == "Redo"
+        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.Redo))
+        assert field.value() == original + 1
+        ui.undo_button.click()
+        assert field.value() == original
+        assert not undo.isEnabled() and ui.redo_button.isEnabled()
+        ui.redo_button.click()
+        assert field.value() == original + 1
+        assert undo.isEnabled() and not ui.redo_button.isEnabled()
+        window.set_current_tab(controller.preview_view)
+        assert not undo.isVisible() and not redo.isVisible()
+    finally:
+        window.close()
+        app.processEvents()
 
 
 def test_closing_main_window_destroys_owned_windows():
@@ -50,6 +88,11 @@ def test_closing_main_window_destroys_owned_windows():
     controller.debug_view.close()
     controller.show_debug_view()
     assert controller.debug_view.isVisible()
+
+    # Ownership keeps these windows above the main window without pinning them globally.
+    for window in (controller.debug_view, controller.filter_view):
+        assert window.isWindow() and window.parentWidget() is controller.app_view
+        assert not window.windowFlags() & Qt.WindowType.WindowStaysOnTopHint
 
     controller.app_view.close()
     # Tests outside app.exec() need to deliver the close-triggered deletion explicitly.
@@ -266,7 +309,7 @@ def test_analysis_tabs_share_pin_and_stimulus_selections():
         assert [response.number for response in io._displayed_responses] == [2, 4]
         window.set_current_tab(speed)
         assert speed.ui.stimulusComboBox.currentIndex() == 1
-        assert [label.toPlainText() for label in speed.pin_labels] == ["Pin 6", "Pin 8"]
+        assert [label.toPlainText() for label in speed.pin_labels] == ["6", "8"]
 
         window.set_current_tab(io)
         io.pin_selector.setCurrentIndex(7)
@@ -306,6 +349,15 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         controller.analyze_tetanus_view,
     )
 
+    def assert_result_display(analysis_view):
+        plot = (
+            analysis_view.timing_plot
+            if analysis_view is controller.analyze_speed_view
+            else analysis_view.response_plot.plot_widget
+        )
+        assert plot.findChild(HoverCursor) is None
+        assert plot.getAxis("left").grid and plot.getAxis("bottom").grid
+
     def visible_actions():
         return [
             action
@@ -325,17 +377,22 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             view.ui.actionDebug,
             preview.show_stimulus_onsets,
             preview.trace_clipping.action,
+            preview.trace_panel.show_cursor,
+            preview.trace_panel.show_grid,
             preview.show_all_metadata,
         ]
         for analysis_view in views:
             view.set_current_tab(analysis_view)
             options = analysis_view.display_options
             assert visible_actions() == [
-                view.ui.actionDebug, *options.actions, analysis_view.trace_clipping.action
+                view.ui.actionDebug, *options.actions, analysis_view.trace_clipping.action,
+                analysis_view.trace_panel.show_cursor, analysis_view.trace_panel.show_grid,
             ]
             assert all(action.isCheckable() for action in options.actions)
             assert options.detection_bounds.isChecked()
+            assert not options.detection_lines.isChecked()
             assert not options.stimulus_onsets.isChecked()
+            assert_result_display(analysis_view)
 
         data, payload = gen_dummy_recording(0.02, 3, 4)
         controller.app_model.update_recording(
@@ -344,6 +401,10 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         view.set_current_tab(preview)
         assert not preview.show_stimulus_onsets.isChecked()
         assert not preview.onset_lines
+        assert preview.trace_panel.show_cursor.isChecked()
+        assert not preview.trace_panel.show_grid.isChecked()
+        preview.trace_panel.show_cursor.trigger()
+        preview.trace_panel.show_grid.trigger()
         preview.show_stimulus_onsets.trigger()
         onsets = tuple(preview.onset_lines)
         assert onsets
@@ -352,7 +413,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         view.set_current_tab(tetanus)
         for action in tetanus.display_options.actions:
             action.trigger()
-            assert not action.isChecked()
+            assert action.isChecked() == (action is tetanus.display_options.detection_lines)
         tetanus.trace_clipping.action.trigger()
         assert tetanus.trace_clipping.action.isChecked()
         assert tuple(preview.onset_lines) == onsets
@@ -365,6 +426,8 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             view.ui.actionDebug,
             preview.show_stimulus_onsets,
             preview.trace_clipping.action,
+            preview.trace_panel.show_cursor,
+            preview.trace_panel.show_grid,
             preview.show_all_metadata,
         ]
 
@@ -373,7 +436,11 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             view.set_current_tab(analysis_view)
             options = analysis_view.display_options
             assert options.stimulus_onsets.isChecked()
+            assert not analysis_view.trace_panel.cursor.enabled
+            assert analysis_view.plot_widget.getAxis("left").grid
+            assert_result_display(analysis_view)
             assert not options.detection_bounds.isChecked()
+            assert options.detection_lines.isChecked()
             assert not options.minimum.isChecked()
             assert not options.maximum.isChecked()
             assert analysis_view.trace_clipping.action.isChecked()

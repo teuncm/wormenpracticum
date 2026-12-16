@@ -36,7 +36,15 @@ def test_loading_recordings_lists_them_most_recent_first(tmp_path, messages):
     second = _write_recording(tmp_path / "second.csv")
     controller = AppController()
     try:
-        assert not controller.app_view.recent_menu.isEnabled()
+        view = controller.app_view
+        actions = view.ui.menuFile.actions()
+        assert actions[:2] == [view.ui.actionNew, view.recent_menu.menuAction()]
+        assert actions[2].isSeparator()
+        load_metadata = actions.index(view.ui.actionLoad_metadata)
+        assert actions[load_metadata - 1].isSeparator()
+        assert actions[load_metadata + 1] == view.ui.actionSave_metadata
+        assert actions[load_metadata + 2].isSeparator()
+        assert not view.recent_menu.isEnabled()
         controller.load_experiment_data(str(first))
         controller.load_experiment_data(str(second))
         controller.load_experiment_data(str(first))

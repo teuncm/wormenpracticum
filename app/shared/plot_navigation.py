@@ -39,6 +39,12 @@ class HorizontalViewBox(pg.ViewBox):
         left, right = self.viewRange()[0]
         self.fit_x(left, right)
 
+    def fit_y(self) -> None:
+        """Fit updated measurements without disturbing horizontal zoom or pan limits."""
+        bounds = self.childrenBounds()[1]
+        if bounds is not None:
+            self.setYRange(*bounds)
+
     def clear_navigation(self) -> None:
         """Disable navigation while no data can be displayed."""
         self._full_x_range = None

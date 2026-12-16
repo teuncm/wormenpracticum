@@ -111,6 +111,7 @@ class Ui_AppWindow(object):
         self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionLoad_data)
         self.menuFile.addAction(self.actionSave_data)
+        self.menuFile.addSeparator()
         self.menuFile.addAction(self.actionLoad_metadata)
         self.menuFile.addAction(self.actionSave_metadata)
         self.menuFile.addSeparator()
