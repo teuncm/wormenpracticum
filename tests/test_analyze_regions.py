@@ -130,13 +130,23 @@ def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
     view = window_type()
     try:
         view.set_data(data, payload["metadata"], payload["experiment_config"])
-        apply_bounds(view)
         if isinstance(view, AnalyzeSpeedView):
             results = view.timing_points
         elif isinstance(view, AnalyzeIOView):
             results = view.response_plot.response_points
         else:
             results = view.response_plot.points
+        assert not view.peak_markers.points().size
+        assert not results.points().size
+        for lower, upper, guide in (("5", "", "lower"), ("", "8", "upper")):
+            apply_bounds(view)
+            assert view.peak_markers.points().size and results.points().size
+            apply_bounds(view, lower, upper)
+            assert view.guide_lines[guide]
+            assert not view.peak_markers.points().size
+            assert not results.points().size
+
+        apply_bounds(view)
         assert view.peak_markers.points().size and results.points().size
         starts = [0] if isinstance(view, AnalyzeSpeedView) else [0, 0.02]
 

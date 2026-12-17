@@ -97,6 +97,7 @@ class PreviewView(QWidget):
         config: dict | None = None,
         *,
         preserve_range: bool = False,
+        preserve_x: bool = False,
         refit_amplitude: bool = True,
         layout: RecordingLayout | None = None,
     ) -> None:
@@ -123,7 +124,7 @@ class PreviewView(QWidget):
 
         self._pin_selection.set_available(self._physical_pins.values())
         self._stimulus_selection.set_available(self._stimulus_ids)
-        self.plot_recording(preserve_range=preserve_range)
+        self.plot_recording(preserve_x=preserve_x, preserve_range=preserve_range)
 
     def set_sample_rate_si(self, enabled: bool) -> None:
         """Use the app's sample-rate display preference in the metadata summary."""

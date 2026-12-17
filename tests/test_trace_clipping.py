@@ -32,7 +32,7 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
 
     try:
         view.set_data(data, payload["metadata"], payload["experiment_config"])
-        if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
+        if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView, AnalyzeSpeedView)):
             view.ui.detectionStartLineEdit.setText("0")
             view.ui.detectionEndLineEdit.setText("6")
             view._apply_detection_region()

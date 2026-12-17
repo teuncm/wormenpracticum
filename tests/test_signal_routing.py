@@ -454,6 +454,43 @@ def test_analysis_model_drives_hidden_tabs_and_prevents_feedback(window):
     assert changes.count() == 3
 
 
+def test_pin_changes_keep_zoom_but_stimulus_ranges_refit(window):
+    data, saved = gen_dummy_recording(0.02, 4, 4)
+    window.app_model.update_recording(data, saved["metadata"], saved["experiment_config"])
+    activate = window.app_view.set_current_tab
+    preview = window.preview_view
+    speed = window.analyze_speed_view
+    io = window.analyze_io_view
+    tetanus = window.analyze_tetanus_view
+    zoom = (0.004, 0.012)
+    for view in (preview, speed, io, tetanus):
+        activate(view)
+        view.plot_widget.setXRange(*zoom, padding=0)
+
+    tetanus.pin_selector.setCurrentIndex(1)
+    for view in (tetanus, io, preview, speed):
+        activate(view)
+        assert view.plot_widget.viewRange()[0] == pytest.approx(zoom)
+
+    speed.pins_selector.setText("2-8")
+    speed.pins_selector.editingFinished.emit()
+    speed.timing_plot.setXRange(0.008, 0.018, padding=0)
+    speed.ui.stimulusComboBox.setCurrentIndex(1)
+    assert speed.plot_widget.viewRange()[0] == pytest.approx(zoom)
+    assert speed.timing_plot.viewRange()[0] == pytest.approx((0.008, 0.018))
+
+    activate(preview)
+    preview.plot_widget.setXRange(0.024, 0.032, padding=0)
+    preview.ui.stimuliLineEdit.setText("1, 4")
+    preview.ui.stimuliLineEdit.editingFinished.emit()
+    preview.ui.pinsLineEdit.setText("3-6")
+    preview.ui.pinsLineEdit.editingFinished.emit()
+    for view in (preview, io, tetanus):
+        activate(view)
+        left, right = view.plot_widget.viewRange()[0]
+        assert left <= 0 and right >= 0.08
+
+
 def test_vertical_zoom_tracks_all_data_tabs_without_changing_time_ranges(window):
     model = window.app_model
     data, saved = gen_dummy_recording(0.02, 3, 4)

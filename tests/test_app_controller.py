@@ -102,7 +102,7 @@ def test_closing_main_window_destroys_owned_windows():
 
 
 def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
-    monkeypatch, tmp_path
+    monkeypatch, tmp_path, set_detection_bounds
 ):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
@@ -147,6 +147,7 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
         controller.app_view.set_current_tab(controller.analyze_speed_view)
         assert controller.analyze_speed_view.ui.stimulusComboBox.count() == 3
         controller.app_view.set_current_tab(controller.analyze_tetanus_view)
+        set_detection_bounds(controller.analyze_tetanus_view, end_ms=10)
         assert len(controller.analyze_tetanus_view.peak_markers.points()) == 6
     finally:
         controller.app_view.close()
@@ -254,21 +255,21 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
         draws[-1].assert_called_with(
             None, {}, {}, layout=controller.analysis_session.recording_layout(),
-            preserve_range=False, refit_amplitude=True
+            preserve_range=False, preserve_x=False, refit_amplitude=True
         )
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
         draws[0].assert_called_with(
             None, {}, {}, layout=controller.analysis_session.recording_layout(),
-            preserve_range=False, refit_amplitude=True
+            preserve_range=False, preserve_x=False, refit_amplitude=True
         )
     finally:
         controller.app_view.close()
         app.processEvents()
 
 
-def test_analysis_tabs_share_pin_and_stimulus_selections():
+def test_analysis_tabs_share_pin_and_stimulus_selections(set_detection_bounds):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     window = controller.app_view
@@ -323,6 +324,7 @@ def test_analysis_tabs_share_pin_and_stimulus_selections():
         assert preview_changes.count() == 2
 
         window.set_current_tab(tetanus)
+        set_detection_bounds(tetanus)
         assert tetanus.pin_selector.currentText().startswith("Pin 8:")
         tetanus.pin_selector.setCurrentIndex(1)
         tetanus.stimuli_selector.setText("1, 3")

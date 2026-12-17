@@ -155,6 +155,7 @@ class AnalyzeSpeedView(QWidget):
         config: dict | None = None,
         *,
         preserve_range: bool = False,
+        preserve_x: bool = False,
         refit_amplitude: bool = True,
         layout: RecordingLayout | None = None,
     ) -> None:
@@ -207,7 +208,7 @@ class AnalyzeSpeedView(QWidget):
         )
 
         self._pin_selection.set_available(self._pin_numbers.values() if self._responses else ())
-        self.plot_stimulus(preserve_range=preserve_range)
+        self.plot_stimulus(preserve_range=preserve_range, preserve_x=preserve_x)
 
     def _pin_selection_changed(self, text: str) -> None:
         self.display_selection_changed.emit("pins", text)
@@ -225,11 +226,9 @@ class AnalyzeSpeedView(QWidget):
         if index >= 0:
             self._shared_stimuli = str(index + 1)
             self.display_selection_changed.emit("stimuli", self._shared_stimuli)
-            self.plot_stimulus()
+            self.plot_stimulus(preserve_x=True)
 
-    def plot_stimulus(
-        self, preserve_x: bool = False, *, preserve_range: bool = False
-    ) -> None:
+    def plot_stimulus(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
         """Slice the selected stimulus from the visible pins and stack their traces."""
         self._pin_responses = []
 
@@ -280,7 +279,7 @@ class AnalyzeSpeedView(QWidget):
         self._measure_extrema()
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
         self.update_guide_lines()
-        self._update_peak_timing(preserve_range=preserve_range)
+        self._update_peak_timing(preserve_range=preserve_range, preserve_x=preserve_x)
         set_optional_text(self.ui.recordingStatusLabel, "")
         self.trace_clipping.set_plot_title(f"Stimulus {index + 1} — {len(channels)} pins")
         if preserve_range:
@@ -299,7 +298,7 @@ class AnalyzeSpeedView(QWidget):
         )
 
     def _measure_extrema(self) -> None:
-        if not self._region_editor.is_valid:
+        if not self._region_editor.can_detect:
             self._extrema.clear()
             return
 
@@ -328,7 +327,7 @@ class AnalyzeSpeedView(QWidget):
         """Show the pin number, distance in millimetres, and peak time."""
         return f"Pin {data}\nDistance: {x * 1000:g} mm\nPeak time: {y * 1000:.6g} ms"
 
-    def _update_peak_timing(self, *, preserve_range: bool = False) -> None:
+    def _update_peak_timing(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
         """Show one timing point per usable pin at its physical distance."""
         # Use the same bounded extrema as the trace markers, even when hidden.
         extrema: dict[int, dict[str, tuple[float, float]]] = {}
@@ -374,7 +373,10 @@ class AnalyzeSpeedView(QWidget):
             if first_mm == last_mm:
                 first_mm -= self._pin_spacing_mm / 2
                 last_mm += self._pin_spacing_mm / 2
-            self._timing_view_box.fit_x(first_mm / 1000, last_mm / 1000, padding=0.05)
+            self._timing_view_box.fit_x(
+                first_mm / 1000, last_mm / 1000, padding=0.05,
+                viewport=self._timing_view_box.zoomed_range() if preserve_x else None,
+            )
 
     def _apply_detection_region(self) -> None:
         """Validate region edits through the shared editor."""

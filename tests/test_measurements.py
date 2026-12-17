@@ -146,7 +146,7 @@ def test_tetanus_plots_the_selected_measurement(analysis_view):
 
 
 @pytest.mark.parametrize("analysis_view", [AnalyzeSpeedView], indirect=True)
-def test_speed_times_the_selected_measurement(analysis_view):
+def test_speed_times_the_selected_measurement(analysis_view, set_detection_bounds):
     model, view, _ = analysis_view
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data.reindex(columns=["t_(s)", "ai0_(V)", "ai7_(V)"])
@@ -161,6 +161,7 @@ def test_speed_times_the_selected_measurement(analysis_view):
         data[column] = samples
     metadata = payload["metadata"]
     del metadata["pin_channels"]
+    set_detection_bounds(view)
     model.update_recording(data, metadata, payload["experiment_config"])
     times_ms = data["t_(s)"].to_numpy() * 1000
 

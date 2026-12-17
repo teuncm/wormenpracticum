@@ -73,6 +73,11 @@ def test_preview_mouse_navigates_only_within_the_visible_time_span(preview_recor
         QTest.keyClick(plot, key)
         assert plot.viewRange()[0] == pytest.approx(panned)
 
+    for pins in ("2", "3-6", "1, 8", ""):
+        view.ui.pinsLineEdit.setText(pins)
+        view.ui.pinsLineEdit.editingFinished.emit()
+        assert plot.viewRange()[0] == pytest.approx(panned)
+
     duration = np.ptp(full_time)
     view_box.translateBy(x=-duration)
     assert plot.viewRange()[0][0] == pytest.approx(full_time[0])

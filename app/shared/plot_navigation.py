@@ -23,12 +23,29 @@ class HorizontalViewBox(pg.ViewBox):
         self._full_x_range: tuple[float, float] | None = None
         self.clear_navigation()
 
-    def fit_x(self, left: float, right: float, *, padding: float = 0) -> None:
-        """Fit and lock navigation to the same horizontal limits."""
+    def zoomed_range(self) -> tuple[float, float] | None:
+        """Only carry a manual zoom forward. A fitted view follows the full selection."""
+        if self._full_x_range is None:
+            return None
+        start, end = self._full_x_range
+        left, right = self.viewRange()[0]
+        if right - left >= (end - start) * (1 - 1e-9):
+            return None
+        return left, right
+
+    def fit_x(
+        self, left: float, right: float, *, padding: float = 0,
+        viewport: tuple[float, float] | None = None,
+    ) -> None:
+        """Update navigation limits and keep a zoomed viewport inside them."""
         margin = (right - left) * padding
         left, right = left - margin, right + margin
         self._full_x_range = (left, right)
         self.setLimits(xMin=left, xMax=right)
+        if viewport is not None:
+            width = min(viewport[1] - viewport[0], right - left)
+            left = max(left, min(viewport[0], right - width))
+            right = left + width
         self.setXRange(left, right, padding=0)
         self.setMouseEnabled(x=True, y=False)
 

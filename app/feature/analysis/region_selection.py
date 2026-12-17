@@ -128,7 +128,7 @@ class DetectionRegionEditor(QObject):
         self.error_label = error_label
         self._bounds_ms: tuple[float | None, float | None] = (None, None)
         self.guide_bounds_ms = self._bounds_ms
-        self.is_valid = True
+        self.can_detect = False
         start_edit.editingFinished.connect(self.apply)
         end_edit.editingFinished.connect(self.apply)
 
@@ -158,11 +158,12 @@ class DetectionRegionEditor(QObject):
             self.error_label.setText(str(exc))
             self.start_edit.setStyleSheet("color: #b00020")
             self.end_edit.setStyleSheet("color: #b00020")
-            self.is_valid = False
+            self.can_detect = False
             self.changed.emit()
             return False
 
-        self.is_valid = True
+        # A single bound can be displayed while the user sets the other one.
+        self.can_detect = lower is not None and upper is not None
         self._bounds_ms = (lower, upper)
         self.error_label.clear()
         for edit, value in ((self.start_edit, lower), (self.end_edit, upper)):

@@ -13,6 +13,17 @@ def isolated_app_settings(monkeypatch, tmp_path):
 
 
 @pytest.fixture
+def set_detection_bounds():
+    """Select a complete detection window for tests that exercise measurements."""
+    def apply(view, start_ms=0, end_ms=20):
+        view.ui.detectionStartLineEdit.setText(str(start_ms))
+        view.ui.detectionEndLineEdit.setText(str(end_ms))
+        view._apply_detection_region()
+
+    return apply
+
+
+@pytest.fixture
 def apply_filter():
     """Submit through the real editor and let Qt deliver success or failure."""
     from PySide6.QtTest import QTest

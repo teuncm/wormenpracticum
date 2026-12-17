@@ -20,12 +20,13 @@ from tools.worm_recording_gen import gen_dummy_recording
 
 
 @pytest.fixture
-def io_analysis():
+def io_analysis(set_detection_bounds):
     """Create the IO model, view, and controller without requiring a display."""
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = AnalyzeIOView()
     controller = AnalysisController(model, view)
+    set_detection_bounds(view)
     yield model, view, controller
     view.close()
     view.deleteLater()

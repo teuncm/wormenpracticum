@@ -23,7 +23,9 @@ RecordingView = PreviewView | AnalyzeIOView | AnalyzeSpeedView | AnalyzeTetanusV
 class DrawUpdate(Flag):
     RECORDING = auto()
     SAMPLES = auto()
-    SELECTION = auto()
+    PINS = auto()
+    STIMULI = auto()
+    SELECTION = PINS | STIMULI
     MARKERS = auto()
     GUIDES = auto()
     CLIPPING = auto()
@@ -109,7 +111,7 @@ class AnalysisSession:
         for controller in self._controllers:
             if controller is not origin:
                 controller.view.set_shared_selection(dimension, text)
-                controller.request(DrawUpdate.SELECTION)
+                controller.request(DrawUpdate.PINS if dimension == "pins" else DrawUpdate.STIMULI)
 
     def _option_changed(self, name: str, enabled: bool) -> None:
         for controller in self._controllers:
@@ -227,6 +229,8 @@ class AnalysisController:
                 model.experiment_config,
                 layout=self.session.recording_layout(),
                 preserve_range=not refit,
+                preserve_x=bool(pending & DrawUpdate.PINS)
+                and not (pending & (DrawUpdate.STIMULI | DrawUpdate.RECORDING)),
                 refit_amplitude=bool(pending & DrawUpdate.RECORDING),
             )
             return

@@ -13,11 +13,12 @@ from tools.worm_recording_gen import gen_dummy_recording
 
 
 @pytest.fixture
-def tetanus_analysis():
+def tetanus_analysis(set_detection_bounds):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = AnalyzeTetanusView()
     controller = AnalysisController(model, view)
+    set_detection_bounds(view)
     yield model, view, controller
     view.close()
     view.deleteLater()

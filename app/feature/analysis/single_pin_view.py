@@ -149,6 +149,7 @@ class SinglePinAnalysisView(QWidget):
         config: dict | None = None,
         *,
         preserve_range: bool = False,
+        preserve_x: bool = False,
         refit_amplitude: bool = True,
         layout: RecordingLayout | None = None,
     ) -> None:
@@ -191,7 +192,7 @@ class SinglePinAnalysisView(QWidget):
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
         )
 
-        self.plot_channel(preserve_range=preserve_range)
+        self.plot_channel(preserve_range=preserve_range, preserve_x=preserve_x)
 
     def _select_pin(self, index: int) -> None:
         """Publish only explicit pin changes, never a synchronized selection."""
@@ -200,7 +201,7 @@ class SinglePinAnalysisView(QWidget):
 
         self._shared_pins = str(self._pin_ids[index])
         self.display_selection_changed.emit("pins", self._shared_pins)
-        self.plot_channel()
+        self.plot_channel(preserve_x=True)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
@@ -213,7 +214,7 @@ class SinglePinAnalysisView(QWidget):
         self.display_selection_changed.emit("stimuli", text)
         self.plot_channel()
 
-    def plot_channel(self, *, preserve_range: bool = False) -> None:
+    def plot_channel(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
         """Update the same line with all samples and refresh its peak markers."""
         self.responses = []
         self._displayed_responses = []
@@ -269,9 +270,10 @@ class SinglePinAnalysisView(QWidget):
         set_optional_text(self.recording_status, message)
 
         self.update_guide_lines()
-        self._refresh_response_peaks(preserve_range=preserve_range)
+        self._refresh_response_peaks(preserve_range=preserve_range or preserve_x)
         if not preserve_range:
-            self._fit_timeframe()
+            if not preserve_x or not self.trace_panel.view_box.mouseEnabled()[0]:
+                self._fit_timeframe()
             self.trace_panel.update_vertical_scale()
 
     def _fit_timeframe(self) -> None:
@@ -303,7 +305,7 @@ class SinglePinAnalysisView(QWidget):
         self._refresh_response_peaks()
 
     def _refresh_response_peaks(self, *, preserve_range: bool = False) -> None:
-        responses = self._displayed_responses if self._region_editor.is_valid else ()
+        responses = self._displayed_responses if self._region_editor.can_detect else ()
         self._response_peaks = [
             StimulusPeaks(
                 response, bounded_extrema(response, self._detection_region_ms)
