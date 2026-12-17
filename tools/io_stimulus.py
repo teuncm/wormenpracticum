@@ -12,9 +12,9 @@ import pandas as pd
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS
 from app.feature.stimulus.signal import quantize_time_point
-from app.shared import data_io
 from app.shared.constants import DEFAULT_LIMIT_V
 from tools.propagation_data_gen import gen_propagation_recording
+from tools.worm_recording_gen import write_simulation
 
 
 def gen_io_recording(
@@ -67,7 +67,7 @@ def gen_io_recording(
             "The artifact and response delay must fit before the first wave onset"
         )
 
-    pulse = payload["stim_config"]["pulses"][0]
+    pulse = payload["experiment_config"]["stim_config"]["pulses"][0]
     step_voltage_v = (end_voltage_v - start_voltage_v) / (stimulus_count - 1)
     # Round up one float step so floor-based sampling recovers the intended indices.
     pulse.update(
@@ -80,8 +80,8 @@ def gen_io_recording(
 
     # The stimulus is simultaneous across pins. Only the neural wave propagates.
     silent_count = stimulus_count // 2
-    size = metadata["stimulus_size_samples"]
-    for column in metadata["pin_channels"]:
+    size = metadata["samples_per_stimulus"]
+    for column in metadata["column_to_pin"]:
         trials = data[column].to_numpy(copy=True).reshape(stimulus_count, size)
         trials[:silent_count] = 0.0
         trials[:, artifact_start:artifact_end] += artifact
@@ -112,13 +112,7 @@ def write_io_recording(
         raise ValueError("output_path must end in .csv")
 
     data, payload = gen_io_recording(**options)
-    json_path = csv_path.with_suffix(".json")
-    payload["metadata"]["file"] = csv_path.name
-    payload["metadata"]["metadata_file"] = json_path.name
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    if error := data_io.write_recording(csv_path, data, payload):
-        raise OSError(error)
-    return csv_path, json_path
+    return write_simulation(csv_path, data, payload, "io_stimulus")
 
 
 def main() -> None:

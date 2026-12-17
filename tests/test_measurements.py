@@ -64,7 +64,7 @@ def _biphasic_recording(positive, negative):
     """Each stimulus has an artifact at sample 0, then a peak and a trough."""
     data, payload = gen_dummy_recording(0.02, len(positive), 4)
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     samples = np.zeros((len(positive), size))
     samples[:, 0] = 8.0
     samples[:, 2] = positive
@@ -121,7 +121,7 @@ def test_tetanus_plots_the_selected_measurement(analysis_view):
     _select_window_after_artifact(view, metadata)
     plot = view.response_plot
     times = data["t_(s)"].to_numpy()
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
 
     # The default keeps the previous Tetanus behaviour.
     assert view.measurement_selector.measurement is Measurement.MAXIMUM
@@ -160,7 +160,7 @@ def test_speed_times_the_selected_measurement(analysis_view, set_detection_bound
         samples[trough] = trough_v
         data[column] = samples
     metadata = payload["metadata"]
-    del metadata["pin_channels"]
+    del metadata["column_to_pin"]
     set_detection_bounds(view)
     model.update_recording(data, metadata, payload["experiment_config"])
     times_ms = data["t_(s)"].to_numpy() * 1000

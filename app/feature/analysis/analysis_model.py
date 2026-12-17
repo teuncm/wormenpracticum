@@ -5,16 +5,16 @@ from types import MappingProxyType
 
 from PySide6.QtCore import QObject, Signal
 
+from app.feature.analysis.analysis_settings import (
+    DEFAULT_MEASUREMENTS,
+    AnalysisSettings,
+    DetectionSettings,
+)
 from app.feature.analysis.display_selection import parse_display_selection
 from app.feature.analysis.stimulus_peaks import Measurement
+from app.feature.filter.filter_config import FilterConfig
 from app.shared.constants import ANALYSIS_ZOOM_STEPS, DEFAULT_PIN_SPACING_MM
 from app.shared.model_updates import Model, model_update
-
-DEFAULT_MEASUREMENTS = {
-    "io": Measurement.ABSOLUTE,
-    "speed": Measurement.MAXIMUM,
-    "tetanus": Measurement.MAXIMUM,
-}
 
 
 class AnalysisModel(Model):
@@ -44,6 +44,36 @@ class AnalysisModel(Model):
         self._zoom_position = 0
         self._manual_scale_v: float | None = None
         self._measurements = DEFAULT_MEASUREMENTS.copy()
+        self._bounds: dict[str, tuple[float | None, float | None]] = {
+            name: (None, None) for name in DEFAULT_MEASUREMENTS
+        }
+
+    @model_update
+    def set_bounds(
+        self, analysis: str, bounds: tuple[float | None, float | None]
+    ) -> None:
+        self._bounds[analysis] = bounds
+
+    def snapshot(self, filters: FilterConfig) -> AnalysisSettings:
+        return AnalysisSettings(
+            filters,
+            self._selection["pins"],
+            self._selection["stimuli"],
+            {
+                name: DetectionSettings(mode, *self._bounds[name])
+                for name, mode in self._measurements.items()
+            },
+        )
+
+    def restore(self, settings: AnalysisSettings) -> None:
+        """Stage analysis choices for the parent model's single recording notification."""
+        self._selection = {"pins": settings.pins, "stimuli": settings.stimuli}
+        for name, item in settings.detection.items():
+            self._measurements[name] = item.measurement
+            self._bounds[name] = (item.start_ms, item.end_ms)
+
+    def bounds(self, analysis: str) -> tuple[float | None, float | None]:
+        return self._bounds[analysis]
 
     def measurement(self, analysis: str) -> Measurement:
         return self._measurements[analysis]

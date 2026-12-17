@@ -52,7 +52,7 @@ def test_tetanus_shows_one_pin_and_preserves_selection_after_filtering(tetanus_a
 def test_tetanus_extrema_per_stimulus_and_pin(tetanus_analysis, show_min, show_max):
     model, view, _ = tetanus_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     for pin in range(16):
         data[f"ai{pin}_(V)"] = np.tile(np.resize([-0.8, -0.8, 0.4, 0.4], size), 3) * (
             pin + 1
@@ -114,7 +114,7 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     assert view.display_options.maximum.isEnabled()
 
 
-@pytest.mark.parametrize("metadata", [{}, {"stimulus_size_samples": 0}])
+@pytest.mark.parametrize("metadata", [{}, {"samples_per_stimulus": 0}])
 def test_tetanus_keeps_full_traces_when_boundaries_are_missing(
     tetanus_analysis, metadata
 ):
@@ -135,7 +135,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
     model, view, _ = tetanus_analysis
     data, payload = gen_dummy_recording(0.02, 4, 4)
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     sample_ms = 1000 / metadata["sample_rate_hz"]
     data = data[["t_(s)", "ai0_(V)", "ai1_(V)"]].copy()
     data["t_(s)"] += 5

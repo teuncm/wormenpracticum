@@ -13,8 +13,8 @@ import pandas as pd
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS
 from app.feature.stimulus.signal import quantize_time_point
-from app.shared import data_io
 from tools.propagation_data_gen import gen_propagation_recording
+from tools.worm_recording_gen import write_simulation
 
 
 def gen_artifact_recording(
@@ -56,8 +56,8 @@ def gen_artifact_recording(
 
     offsets = np.arange(-radius, radius + 1)
     spike = artifact_amplitude_v * np.exp(-0.5 * (offsets / (radius / 3)) ** 2)
-    size = metadata["stimulus_size_samples"]
-    for wire, column in enumerate(metadata["pin_channels"]):
+    size = metadata["samples_per_stimulus"]
+    for wire, column in enumerate(metadata["column_to_pin"]):
         center = first_center + wire * propagation["wire_delay_samples"]
         samples = data[column].to_numpy(copy=True)
         for stimulus in range(metadata["stimulus_count"]):
@@ -85,18 +85,7 @@ def write_artifact_recording(
     if csv_path.suffix.lower() != ".csv":
         raise ValueError("output_path must end in .csv")
     data, payload = gen_artifact_recording(**options)
-    json_path = csv_path.with_suffix(".json")
-    payload["metadata"]["file"] = csv_path.name
-    payload["metadata"]["metadata_file"] = json_path.name
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    for path, content, writer in (
-        (csv_path, data, data_io.write_data),
-        (json_path, payload, data_io.write_metadata),
-    ):
-        error = writer(path, content)
-        if error:
-            raise OSError(f"Error saving {path}: {error}")
-    return csv_path, json_path
+    return write_simulation(csv_path, data, payload, "stimulation_artifact")
 
 
 def main() -> None:

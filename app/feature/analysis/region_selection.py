@@ -174,6 +174,14 @@ class DetectionRegionEditor(QObject):
         self.changed.emit()
         return True
 
+    def restore(self, bounds: tuple[float | None, float | None]) -> None:
+        """Restore both fields before the recording is drawn, retaining full precision."""
+        with Blocker(self, self.start_edit, self.end_edit):
+            for edit, value in zip((self.start_edit, self.end_edit), bounds, strict=True):
+                edit.setText("" if value is None else str(value))
+                edit.setModified(True)
+            self.apply()
+
     def set_bound_ms(self, side: str, value_ms: float) -> bool:
         """Set one bound from a plot click using round-trip sample precision."""
         if side == "start":

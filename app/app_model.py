@@ -8,8 +8,10 @@ from PySide6.QtCore import Signal
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.analysis.analysis_model import AnalysisModel
+from app.feature.analysis.analysis_settings import AnalysisSettings
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.filter.filter_config import FilterConfig
+from app.feature.filter.filters import filter_recording
 from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
@@ -20,6 +22,7 @@ from app.shared.constants import (
 )
 from app.shared.model_updates import Model, model_update
 from app.shared.recording_metadata import recording_sample_rate
+from app.shared.recording_schema import RecordingDocument
 
 
 class Change(Flag):
@@ -32,6 +35,7 @@ class Change(Flag):
     LAYOUT = auto()
     SAMPLES = auto()
     SAVE_DETAILS = auto()
+    ANALYSIS = auto()
 
 
 @dataclass(frozen=True, eq=False)
@@ -76,6 +80,59 @@ class AppModel(Model):
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
             copy.deepcopy(DEFAULT_FILTER_CONFIG),
         )
+        self._reset_save_points(self._state)
+
+    def _reset_save_points(self, state: _Experiment) -> None:
+        """A new experiment starts clean without keeping any old sample buffers."""
+        self._raw_unsaved = False
+        self._saved_design = state.generator.config
+        self._saved_protocol = state.protocol
+        self._saved_filters = state.filters
+        self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
+
+    def recording_settings(self) -> AnalysisSettings:
+        """Only the filters that produced the plotted samples belong in the sidecar."""
+        return self.analysis.snapshot(self.applied_filter_config or DEFAULT_FILTER_CONFIG)
+
+    @property
+    def has_unsaved_recording(self) -> bool:
+        """Only writing the samples to CSV protects a newly acquired recording."""
+        return self._raw_unsaved
+
+    def unsaved_changes(self) -> Change:
+        """Compare small settings snapshots so reverting an edit clears its warning."""
+        changes = Change(0)
+        if self._raw_unsaved:
+            changes |= Change.RECORDING
+
+        # The voltage limit is a separately persisted hardware preference.
+        design = self.stim_config
+        if (
+            design.stim != self._saved_design.stim
+            or design.n_steps != self._saved_design.n_steps
+        ):
+            changes |= Change.STIMULUS
+        if self._state.protocol != self._saved_protocol:
+            changes |= Change.PROTOCOL
+        if self.filter_config != self._saved_filters:
+            changes |= Change.FILTER
+
+        if self._state.raw is not None:
+            current = self.recording_settings()
+            saved = self._saved_analysis
+            if current.filters != saved.filters:
+                changes |= Change.FILTER
+            if current != replace(saved, filters=current.filters):
+                changes |= Change.ANALYSIS
+        return changes
+
+    def mark_design_saved(self) -> None:
+        self._saved_design = self.stim_config
+
+    def mark_protocol_saved(self) -> None:
+        """Protocol presets include the committed filter configuration."""
+        self._saved_protocol = self._state.protocol
+        self._saved_filters = self.filter_config
 
     @property
     def stim_generator(self) -> StimulusGenerator:
@@ -168,6 +225,7 @@ class AppModel(Model):
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
             copy.deepcopy(DEFAULT_FILTER_CONFIG),
         )
+        self._reset_save_points(state)
         self._commit(
             state, Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING
         )
@@ -216,12 +274,45 @@ class AppModel(Model):
 
     @model_update
     def update_recording(
-        self, df: pd.DataFrame | None, metadata: dict, config: dict
+        self,
+        df: pd.DataFrame | None,
+        metadata: dict,
+        config: dict,
+        *,
+        from_file: bool = False,
     ) -> None:
         """Replace both frames, the recorded settings and the clock in one operation."""
         raw = _frame_snapshot(df)
         state = replace(self._state, raw=raw, filtered=raw, applied=None)
-        self._commit(self._with_layout(state, metadata, config), Change.RECORDING)
+        state = self._with_layout(state, metadata, config)
+        self._raw_unsaved = raw is not None and not from_file
+        self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
+        self._commit(state, Change.RECORDING)
+
+    @model_update
+    def restore_recording(
+        self, raw: pd.DataFrame, document: RecordingDocument, *, metadata_only: bool = False
+    ) -> None:
+        """Compute from raw samples before publishing any loaded settings or plots."""
+        mapping = document.recording.column_to_pin or {}
+        if len(raw) != document.recording.total_samples:
+            raise ValueError("Sample count does not match the loaded recording.")
+        if not set(mapping).issubset(raw.columns):
+            raise ValueError("The pin mapping refers to missing CSV columns.")
+        settings = document.analysis
+        filters = settings.filters
+        # Resolve the incoming clock before applying filters. A clock change
+        # invalidates results belonging to the previous recording only.
+        state = replace(self._state, raw=_frame_snapshot(raw), filtered=raw, applied=None)
+        state = self._with_layout(state, document.metadata, document.config)
+        filtered = filter_recording(raw, filters, state.rate_hz)
+        state = replace(state, filtered=filtered, filters=filters, applied=filters)
+        self.analysis.restore(settings)
+        if not metadata_only:
+            self._raw_unsaved = False
+        self._saved_analysis = settings
+        self._saved_filters = filters
+        self._commit(state, Change.RECORDING | Change.FILTER | Change.ANALYSIS)
 
     @staticmethod
     def _with_layout(state: _Experiment, metadata: dict, config: dict) -> _Experiment:
@@ -258,18 +349,15 @@ class AppModel(Model):
         self._commit(self._with_layout(self._state, metadata, config), Change.LAYOUT)
 
     @model_update
-    def mark_recording_saved(self, metadata: dict) -> None:
+    def mark_recording_saved(self, metadata: dict, *, metadata_only: bool = False) -> None:
         """A save can add file details, but cannot silently change the recording layout."""
         details = self._state.metadata | copy.deepcopy(metadata)
-        if details == self._state.metadata:
-            return
 
         # A standalone save may add the sample rate inferred from the CSV.
         layout_keys = (
             "stimulus_count",
-            "stimulus_size_samples",
-            "sample_count",
-            "pin_channels",
+            "samples_per_stimulus",
+            "column_to_pin",
         )
         if any(
             details.get(key) != self._state.metadata.get(key) for key in layout_keys
@@ -279,7 +367,20 @@ class AppModel(Model):
         ):
             raise ValueError("Saving cannot change the recording layout.")
 
-        self._commit(replace(self._state, metadata=details), Change.SAVE_DETAILS)
+        # A JSON-only save cannot protect new samples. The sidecar contains
+        # the recorded setup, which may differ from the current editors.
+        if not metadata_only:
+            self._raw_unsaved = False
+        self._saved_analysis = self.recording_settings()
+        if self.filter_config == self._saved_analysis.filters:
+            self._saved_filters = self.filter_config
+        if self._state.config.get("stim_config") == self.stim_config.to_dict():
+            self.mark_design_saved()
+        if self._state.config.get("protocol_config") == asdict(self._state.protocol):
+            self._saved_protocol = self._state.protocol
+
+        if details != self._state.metadata:
+            self._commit(replace(self._state, metadata=details), Change.SAVE_DETAILS)
 
     @model_update
     def update_filtered_data(

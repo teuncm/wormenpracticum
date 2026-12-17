@@ -144,7 +144,7 @@ def test_preview_uses_physical_pin_order_and_trace_offsets(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data[["t_(s)", "ai15_(V)", "ai0_(V)"]]
-    metadata = payload["metadata"] | {"pin_channels": {"ai15_(V)": 16, "ai0_(V)": 1}}
+    metadata = payload["metadata"] | {"column_to_pin": {"ai15_(V)": 16, "ai0_(V)": 1}}
     model.update_recording(data, metadata, payload["experiment_config"])
     assert [label.toPlainText() for label in view.pin_labels] == ["1", "16"]
     assert view.curves[1].pos().y() == view.pin_labels[1].pos().y() > 0
@@ -158,7 +158,7 @@ def test_preview_keeps_traces_without_stimulus_metadata_and_clears(preview_recor
     data, _ = gen_dummy_recording(0.02, 1, 4)
     data = data[["t_(s)", "ai0_(V)"]]
     data["ai0_(V)"] = np.nan
-    model.update_recording(data, {"pin_channels": []}, {})
+    model.update_recording(data, {"column_to_pin": []}, {})
 
     assert len(view.curves) == 1
     assert not view.onset_lines
@@ -192,7 +192,7 @@ def test_preview_selects_pins_and_stimuli_without_bridging_gaps(preview_recordin
     assert len(view.curves) == 2
     trace = view.curves[0]
     xs, ys = trace.getOriginalDataset()
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     assert xs[:size].tolist() == data["t_(s)"].iloc[:size].tolist()
     assert xs[size] == xs[size - 1]
     assert np.isnan(ys[size])
@@ -218,7 +218,7 @@ def test_preview_stimulus_selection_fits_selected_timespan(
     data["t_(s)"] += 5.0
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
     metadata = payload["metadata"]
-    duration = metadata["stimulus_size_samples"] / metadata["sample_rate_hz"]
+    duration = metadata["samples_per_stimulus"] / metadata["sample_rate_hz"]
     start = 5.0 + (first - 1) * duration
     end = 5.0 + last * duration
     view.ui.stimuliLineEdit.setText(selection)
@@ -254,7 +254,7 @@ def test_preview_selector_errors_keep_last_view_and_refresh_intersects(preview_r
     shorter = shorter[["t_(s)", "ai0_(V)"]]
     model.update_recording(
         shorter,
-        {**shorter_payload["metadata"], "pin_channels": {"ai0_(V)": 1}},
+        {**shorter_payload["metadata"], "column_to_pin": {"ai0_(V)": 1}},
         shorter_payload["experiment_config"],
     )
     assert len(view.curves) == 1
@@ -277,7 +277,7 @@ def test_preview_onsets_use_saved_boundaries_and_toggle_without_rescaling(
     data, payload = gen_dummy_recording(0.02, 3, 4)
     data["t_(s)"] += 5.0
     model.update_recording(data, payload["metadata"], {})
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     view.show_stimulus_onsets.setChecked(True)
     starts = data["t_(s)"].iloc[::size].to_numpy()
     assert [line.value() for line in view.onset_lines] == pytest.approx(starts)
@@ -321,7 +321,7 @@ def test_stimulus_selection_reuses_trace_items_and_shows_new_samples(preview_rec
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     curves = list(view.curves)
     labels = list(view.pin_labels)
 

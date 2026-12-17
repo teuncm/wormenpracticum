@@ -1,15 +1,14 @@
 import dataclasses
-import getpass
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
 from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter
 
-from app.app_model import AppModel
+from app.app_model import AppModel, Change
 from app.app_view import AppView
 from app.feature.about.about_view import AboutView
 from app.feature.acquisition.protocol_controller import ProtocolController
@@ -41,11 +40,19 @@ from app.shared.constants import (
     MAX_RECENT_RECORDINGS,
 )
 from app.shared.plot_theme import set_plot_theme
-from app.shared.recording_metadata import (
-    recording_csv_filename,
-    recording_duration_s,
-)
+from app.shared.recording_metadata import recording_csv_filename
+from app.shared.recording_schema import FileDetails, RecordingDocument
 from app.shared.settings import create_app_settings
+from app.shared.settings_schema import (
+    SCHEMA_VERSION,
+    check_version,
+    decode_design,
+    decode_filters,
+    decode_protocol,
+    encode_design,
+    encode_filters,
+    encode_protocol,
+)
 from app.shared.view_helpers import Blocker, confirmation_box, info_box, set_font_size
 
 
@@ -261,13 +268,11 @@ class AppController:
         self.app_view.set_recording_name(name)
 
     def _update_recording_title(self) -> None:
-        """Clear the name with the data, and mark a new recording as unsaved.
-
-        Loading and saving name the file right after this runs. Filtering does
-        not replace the recording, so it leaves the title alone.
-        """
-        unsaved = self.app_model.raw_data_df is not None
-        self.app_view.set_recording_name("Unsaved recording" if unsaved else None)
+        """Keep the CSV name when only its metadata is replaced."""
+        if self.app_model.has_unsaved_recording:
+            self.app_view.set_recording_name("Unsaved recording")
+        elif self.app_model.raw_data_df is None:
+            self.app_view.set_recording_name(None)
 
     def _dark_plots_preference(self) -> bool:
         return bool(self.settings.value("ui/dark_plots", False, bool))
@@ -317,6 +322,7 @@ class AppController:
         self.app_view.recent_recordings_clear_requested.connect(
             self.clear_recent_recordings
         )
+        self.app_view.close_requested.connect(self._confirm_close)
         self.app_view.closing.connect(self.save_layout)
         self.app_model.recording_changed.connect(self._update_recording_title)
         self.app_view.metadata_load_requested.connect(self.load_experiment_metadata)
@@ -433,16 +439,16 @@ class AppController:
         locations = f"Data (CSV)\n{data_path}\n\nMetadata (JSON)\n{metadata_path}"
         try:
             payload = self._recording_metadata_payload(data_path.name, metadata_path.name)
-        except (OSError, ValueError) as error:
+        except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
             self._show_file_error("Save data", f"Could not prepare metadata. {error}", locations)
             return
 
-        msg = data_io.write_recording(data_path, raw, payload)
+        msg = data_io.write_recording(data_path, raw, payload.to_dict())
         if msg:
             self._show_file_error("Save data", msg, locations)
             return
 
-        self.app_model.mark_recording_saved(payload["metadata"])
+        self.app_model.mark_recording_saved(payload.metadata)
         self._remember_recording(data_path)
         self._set_recording_title(data_path.name)
         QApplication.clipboard().setText(str(data_path))
@@ -467,22 +473,11 @@ class AppController:
             self._show_file_error("Load data", df, filename)
             return
 
-        metadata = {}
-        config = {}
         data_path = Path(filename).absolute()
         metadata_path = data_path.with_suffix(".json")
-        if metadata_path.exists():
-            state = data_io.read_recording_metadata(metadata_path, row_count=len(df))
-            if isinstance(state, str):
-                self._show_file_error(
-                    "Load data",
-                    f"Could not load the recording's metadata.\n\n{state}",
-                    metadata_path,
-                )
-                return
-            metadata, config = state
-            metadata["metadata_file"] = metadata.get("metadata_file") or metadata_path.name
-        self.app_model.update_recording(df, metadata, config)
+        if not self._restore_recording(df, metadata_path if metadata_path.exists() else None):
+            return
+
         self._remember_recording(data_path)
         self._set_recording_title(data_path.name)
         self.app_view.set_current_tab(self.preview_view)
@@ -496,13 +491,41 @@ class AppController:
         filename = data_dialog.show_load_json_dialog()
         if filename is None:
             return
-        state = data_io.read_recording_metadata(filename, row_count=len(data))
-        if isinstance(state, str):
-            self._show_file_error("Load metadata", state, filename)
-            return
-        metadata, config = state
-        metadata["metadata_file"] = metadata.get("metadata_file") or Path(filename).name
-        self.app_model.update_recording_metadata(metadata, config)
+        self._restore_recording(data, Path(filename), metadata_only=True)
+
+    def _restore_recording(
+        self, data, path: Path | None, *, metadata_only: bool = False
+    ) -> bool:
+        """Validate the selected file before asking to replace the current work."""
+        operation = "Load metadata" if metadata_only else "Load data"
+        document = None
+        if path is not None:
+            document = data_io.read_recording_metadata(path, row_count=len(data))
+            if isinstance(document, str):
+                self._show_file_error(operation, document, path)
+                return False
+
+        # Loading a recording leaves the editable design and protocol intact.
+        affected = Change.FILTER | Change.ANALYSIS
+        if not metadata_only:
+            affected |= Change.RECORDING
+        message = (
+            "Load the selected metadata and replace the current analysis settings?"
+            if metadata_only else "Load the selected recording?"
+        )
+        if not self._confirm_discard(operation, message, affected=affected):
+            return False
+
+        if document is None:
+            self.app_model.update_recording(data, {}, {}, from_file=True)
+            return True
+
+        try:
+            self.app_model.restore_recording(data, document, metadata_only=metadata_only)
+        except (ValueError, TypeError, OverflowError) as error:
+            self._show_file_error(operation, f"Could not restore recording. {error}", path)
+            return False
+        return True
 
     def save_recording_metadata(self):
         """Save metadata separately using the same JSON structure as CSV sidecars."""
@@ -513,40 +536,63 @@ class AppController:
         if filename is not None:
             self.save_experiment_metadata(filename)
 
-    def save_state(self, filename):
-        """Save the entire state of the application to a file."""
-        state = {
-            "stim_config": dataclasses.asdict(self.app_model.stim_config),
-            "protocol_config": dataclasses.asdict(self.app_model.protocol_config),
-            "filter_config": dataclasses.asdict(self.app_model.filter_config),
-            "experiment_config": self.app_model.experiment_config,
-            "experiment_metadata": self.app_model.experiment_metadata,
-        }
-        print(state)
-
     def save_stimulus_state(self):
-        self.save_named_state("design", "stim_config")
+        self.save_named_state("design", {"design": encode_design(self.app_model.stim_config)})
 
     def load_stimulus_state(self):
-        self.load_named_state("design", "stim_config")
+        self.load_named_state("design")
 
     def save_protocol_state(self):
-        """Save protocol and filter settings together using their existing JSON keys."""
-        self.save_named_state("protocol", "protocol_config", "filter_config")
+        self.save_named_state("protocol", {
+            "protocol": encode_protocol(self.app_model.protocol_config),
+            "filters": encode_filters(self.app_model.filter_config),
+        })
 
     def load_protocol_state(self):
-        """Load combined settings or a legacy protocol file."""
-        self.load_named_state("protocol", "protocol_config", "filter_config")
+        self.load_named_state("protocol")
+
+    def _confirm_discard(
+        self, title: str, message: str, *, affected: Change | None = None, always: bool = False
+    ) -> bool:
+        """Use a single warning for the experiment and the filter editor draft."""
+        changes = self.app_model.unsaved_changes()
+        if affected is not None:
+            changes &= affected
+        sections = (
+            (Change.RECORDING, "Recording data"),
+            (Change.STIMULUS, "Stimulus design"),
+            (Change.PROTOCOL, "Recording protocol"),
+            (Change.FILTER, "Filter settings"),
+            (Change.ANALYSIS, "Analysis settings"),
+        )
+        unsaved = [name for flag, name in sections if changes & flag]
+        if self.filter_controller.has_unapplied_changes():
+            unsaved.append("Unapplied filter edits")
+
+        if not always and not unsaved:
+            return True
+
+        if unsaved:
+            message += "\n\nThe following unsaved changes will be lost.\n"
+            message += "\n".join(f"• {name}" for name in unsaved)
+
+        dialog = confirmation_box(message=message, title=title, parent=self.app_view)
+        return dialog.exec() == QMessageBox.StandardButton.Yes
+
+    def _confirm_close(self, event: QCloseEvent) -> None:
+        # Only an explicit confirmation may allow Qt to destroy a dirty window.
+        event.ignore()
+        if self._confirm_discard("Close application", "Close the application?"):
+            event.accept()
 
     def new_experiment(self):
         """Start a fresh experiment after the user confirms discarding current state."""
-        dialog = confirmation_box(
-            message="Start a new experiment? Design and protocol settings will be reset, "
-            "and currently loaded data will be cleared. Unsaved changes will be lost.",
-            title="New experiment",
-            parent=self.app_view,
-        )
-        if dialog.exec() != QMessageBox.StandardButton.Yes:
+        if not self._confirm_discard(
+            "New experiment",
+            "Start a new experiment? This will clear the recording and reset "
+            "the design, protocol and filter settings.",
+            always=True,
+        ):
             return
 
         # The model reset will draw the first card with the new design.
@@ -601,42 +647,45 @@ class AppController:
             return
         self.app_model.clear_experiment_data()
 
-    def save_named_state(self, state_name: str, *state_keys: str):
-        """Save the requested app state sections to a typed JSON file."""
-        operation = f"Save {state_name}"
+    def save_named_state(self, state_name: str, sections: dict):
+        """Use the same versioned sections for presets and recorded settings."""
         filename = data_dialog.show_save_json_dialog()
         if filename is None:
             return
 
         filename = self._state_filename(filename, state_name)
-        exported_state = self.app_model.export_state()
-        state = {key: exported_state[key] for key in state_keys}
-        msg = data_io.write_metadata(filename, state)
+        msg = data_io.write_metadata(filename, {"schema_version": SCHEMA_VERSION, **sections})
         if msg:
-            self._show_file_error(operation, msg, filename)
+            self._show_file_error(f"Save {state_name}", msg, filename)
+        elif state_name == "design":
+            self.app_model.mark_design_saved()
+        else:
+            self.app_model.mark_protocol_saved()
 
-    def load_named_state(self, state_name: str, state_key: str, *extra_keys: str):
-        """Load requested sections, retaining support for legacy unwrapped settings."""
-        operation = f"Load {state_name}"
+    def load_named_state(self, state_name: str):
         filename = data_dialog.show_load_json_dialog()
         if filename is None:
             return
-
+        operation = f"Load {state_name}"
         state = data_io.read_metadata(filename)
         if isinstance(state, str):
             self._show_file_error(operation, state, filename)
             return
-        keys = (state_key, *extra_keys)
-        if any(key in state for key in keys):
-            state = {key: state[key] for key in keys if key in state}
-        else:
-            state = {state_key: state}
 
         try:
-            self.app_model.import_state(state)
-            if "stim_config" in state:
+            check_version(state)
+            if state_name == "design":
+                design = decode_design(state["design"])
+                self.app_model.import_state({"stim_config": design.to_dict()})
+                self.app_model.mark_design_saved()
                 self.stimulus_controller.history.clear()
-        except (KeyError, TypeError, ValueError) as error:
+            else:
+                self.app_model.import_state({
+                    "protocol_config": dataclasses.asdict(decode_protocol(state["protocol"])),
+                    "filter_config": dataclasses.asdict(decode_filters(state["filters"])),
+                })
+                self.app_model.mark_protocol_saved()
+        except (KeyError, TypeError, ValueError, OverflowError) as error:
             self._show_file_error(operation, f"Invalid settings. {error}", filename)
 
     def _state_filename(self, filename: str, state_name: str) -> str:
@@ -656,7 +705,7 @@ class AppController:
     def save_experiment_metadata(self, filename):
         """Save the recording metadata on its own."""
         metadata_filename = Path(filename).with_suffix(".json")
-        recorded_name = self.app_model.experiment_metadata.get("file")
+        recorded_name = self.app_model.experiment_metadata.get("data_file")
         csv_filename = (
             recording_csv_filename(recorded_name)
             if isinstance(recorded_name, str) and recorded_name
@@ -664,41 +713,27 @@ class AppController:
         )
         try:
             payload = self._recording_metadata_payload(csv_filename, metadata_filename.name)
-        except (OSError, ValueError) as error:
+        except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
             msg = f"Could not prepare metadata. {error}"
             self._show_file_error("Save metadata", msg, metadata_filename)
             return msg
 
-        msg = data_io.write_metadata(metadata_filename, payload)
+        msg = data_io.write_metadata(metadata_filename, payload.to_dict())
         if msg:
             self._show_file_error("Save metadata", msg, metadata_filename)
         else:
-            self.app_model.mark_recording_saved(payload["metadata"])
+            self.app_model.mark_recording_saved(payload.metadata, metadata_only=True)
         return msg
 
-    def _recording_metadata_payload(self, csv_filename: str, metadata_filename: str) -> dict:
-        """Build the shared JSON payload for paired and standalone metadata saves."""
-        now = datetime.now().astimezone()
-        save_metadata = {
-            "file": csv_filename,
-            "metadata_file": metadata_filename,
-            "save_user": getpass.getuser(),
-            "save_date": now.date().isoformat(),
-            "save_time": now.timetz().isoformat(),
-        }
-        metadata = self.app_model.experiment_metadata | save_metadata
-        metadata.setdefault("recording_timestamp", None)
-        raw = self.app_model.raw_data_df
-        rate = self.app_model.recording_rate_hz
-        if rate is not None:
-            metadata.setdefault("sample_rate_hz", rate)
-        if "sample_rate_hz" in metadata and raw is not None:
-            metadata["recording_duration_s"] = recording_duration_s(
-                len(raw), metadata["sample_rate_hz"]
-            )
-
-        config = self.app_model.experiment_config
-        payload = {"metadata": metadata, "experiment_config": config}
-        if "stim_config" in config:
-            payload["stim_config"] = config["stim_config"]
-        return payload
+    def _recording_metadata_payload(self, csv_filename: str, metadata_filename: str) -> RecordingDocument:
+        """Save the settings behind the plotted result, excluding pending filter edits."""
+        model = self.app_model
+        raw = model.raw_data_df
+        if raw is None:
+            raise ValueError("There is no recording to save.")
+        return RecordingDocument.capture(
+            FileDetails.current(csv_filename, metadata_filename),
+            model.experiment_metadata, model.recording_layout(),
+            model.recording_settings(),
+            len(raw), model.recording_rate_hz,
+        )

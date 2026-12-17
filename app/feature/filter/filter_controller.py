@@ -81,6 +81,10 @@ class FilterController(QObject):
         app_model.state_changed.connect(self._model_changed)
         self.update_recording()
 
+    def has_unapplied_changes(self) -> bool:
+        """Compare with the editor's visible settings, including any queued edit."""
+        return self.controls.to_config() != self._editor_baseline
+
     def _model_changed(self, changes: Change) -> None:
         """Handle the most complete refresh once per operation."""
         if changes & (Change.RECORDING | Change.LAYOUT):
@@ -207,6 +211,8 @@ class FilterController(QObject):
         self._remember_settings(request.config)
         if request.draft_revision == self._draft_revision:
             self._restore_editor()
+        else:
+            self._editor_baseline = request.config
         self.controls.show_status("")
 
     def update_ui_from_model(self) -> None:
@@ -237,6 +243,7 @@ class FilterController(QObject):
             and controls.high_pass_cutoff.value() == self._last_high_pass_cutoff
             and controls.gaussian_sigma.value() == self._last_gaussian_sigma
         ):
+            self._editor_baseline = config
             return
 
         controls.set_config(
@@ -246,6 +253,8 @@ class FilterController(QObject):
             inactive_gaussian_sigma=self._last_gaussian_sigma,
             inactive_method=self._smoothing_method,
         )
+        # Hidden filter stages and spinbox rounding can differ from the preset.
+        self._editor_baseline = controls.to_config()
 
     def _show_applied_settings(self) -> None:
         self.controls.show_applied_config(self.app_model.applied_filter_config)

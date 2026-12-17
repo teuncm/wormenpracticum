@@ -1,10 +1,14 @@
 """Validation for the sample layout and pin mapping saved with a recording."""
 
 from collections.abc import Iterable
-from math import isfinite
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from math import isclose, isfinite
 
 import numpy as np
 import pandas as pd
+
+from app.shared.settings_schema import number
 
 
 def validate_sample_rate(value: object) -> float:
@@ -47,30 +51,16 @@ def recording_csv_filename(name: str) -> str:
     return name if name.lower().endswith(".csv") else f"{name}.csv"
 
 
-def _pin_number(value: object) -> int | None:
-    if type(value) is int:
-        return value if value > 0 else None
-    # Older pin maps can store an integral pin number as a float or string.
-    if isinstance(value, (float, str)):
-        try:
-            number = float(value)
-        except ValueError:
-            return None
-        if number >= 1 and number.is_integer():
-            return int(number)
-    return None
-
-
 def recording_pin_channels(metadata: dict) -> dict[str, int]:
     """Return valid pin labels, leaving unmapped channels to the caller."""
-    mapping = metadata.get("pin_channels")
+    mapping = metadata.get("column_to_pin")
     if not isinstance(mapping, dict):
         return {}
     return {
-        column: pin
+        column: value
         for column, value in mapping.items()
         if isinstance(column, str) and column and column != "t_(s)"
-        if (pin := _pin_number(value)) is not None
+        if type(value) is int and 1 <= value <= 16
     }
 
 
@@ -79,20 +69,20 @@ def _validate_sample_layout(metadata: dict, row_count: int | None) -> None:
         validate_sample_rate(metadata["sample_rate_hz"])
 
     for key, minimum in (
-        ("stimulus_size_samples", 1),
+        ("samples_per_stimulus", 1),
         ("stimulus_count", 1),
-        ("sample_count", 0),
+        ("total_samples", 0),
     ):
         if key in metadata and (
             type(metadata[key]) is not int or metadata[key] < minimum
         ):
             raise ValueError(f"Invalid recorded {key.replace('_', ' ')}.")
 
-    sample_count = metadata.get("sample_count", row_count)
+    sample_count = metadata.get("total_samples", row_count)
     if row_count is not None and sample_count != row_count:
         raise ValueError("Sample count does not match the loaded recording.")
 
-    size = metadata.get("stimulus_size_samples")
+    size = metadata.get("samples_per_stimulus")
     count = metadata.get("stimulus_count")
     if (
         size is not None
@@ -106,49 +96,101 @@ def _validate_sample_layout(metadata: dict, row_count: int | None) -> None:
 def validate_recording_metadata(metadata: dict, row_count: int | None = None) -> None:
     """Validate supplied fields without requiring metadata for a bare recording."""
     _validate_sample_layout(metadata, row_count)
-    if "pin_channels" in metadata:
-        mapping = metadata["pin_channels"]
+    if "column_to_pin" in metadata:
+        mapping = metadata["column_to_pin"]
         if not isinstance(mapping, dict) or len(
             recording_pin_channels(metadata)
         ) != len(mapping):
             raise ValueError(
-                "Recorded pin channels must map voltage columns to positive pin numbers."
+                "Recorded pin channels must map voltage columns to physical pins 1 to 16."
             )
+        if len(set(mapping.values())) != len(mapping):
+            raise ValueError("Each recorded pin can only map to one column.")
 
 
 def stimulus_layout(metadata: dict, row_count: int) -> tuple[int, int, float]:
     """Return the size, count, and clock rate required to split a recording."""
     _validate_sample_layout(metadata, row_count)
-    if "stimulus_size_samples" not in metadata or "stimulus_count" not in metadata:
+    if "samples_per_stimulus" not in metadata or "stimulus_count" not in metadata:
         raise ValueError("Stimulus size and count are required.")
     if "sample_rate_hz" not in metadata:
         raise ValueError("Recorded sample rate is required.")
     return (
-        metadata["stimulus_size_samples"],
+        metadata["samples_per_stimulus"],
         metadata["stimulus_count"],
         metadata["sample_rate_hz"],
     )
 
 
+@dataclass(frozen=True)
+class RecordingMetadata:
+    """Physical recording facts. Bare CSV imports can lack timing or stimulus information."""
+
+    total_samples: int
+    recorded_at: str | None = None
+    device_name: str | None = None
+    sample_rate_hz: float | None = None
+    duration_s: float | None = None
+    samples_per_stimulus: int | None = None
+    stimulus_count: int | None = None
+    pin_spacing_mm: float | None = None
+    column_to_pin: dict[str, int] | None = None
+    stimulus_peak_voltages_v: list[float] | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            key: value
+            for key, value in asdict(self).items()
+            if value is not None or key == "recorded_at"
+        }
+
+    def __post_init__(self):
+        if type(self.total_samples) is not int or self.total_samples < 0:
+            raise ValueError("Invalid recorded total samples.")
+        validate_recording_metadata(self.to_dict())
+        if (self.samples_per_stimulus is None) != (self.stimulus_count is None):
+            raise ValueError("Provide both samples per stimulus and stimulus count.")
+        if self.recorded_at is not None:
+            datetime.fromisoformat(self.recorded_at)
+        if self.device_name is not None and not isinstance(self.device_name, str):
+            raise ValueError("Invalid device name.")
+        if (
+            self.pin_spacing_mm is not None
+            and number(self.pin_spacing_mm, "Pin spacing") <= 0
+        ):
+            raise ValueError("Pin spacing must be positive.")
+        if self.duration_s is not None:
+            duration = number(self.duration_s, "Recording duration", minimum=0)
+            if self.sample_rate_hz is None or not isclose(
+                duration, self.total_samples / self.sample_rate_hz
+            ):
+                raise ValueError(
+                    "Recording duration does not match the sample count and rate."
+                )
+        peaks = self.stimulus_peak_voltages_v
+        if peaks is not None:
+            if not isinstance(peaks, list) or len(peaks) != self.stimulus_count:
+                raise ValueError("Expected one peak voltage per stimulus.")
+            for peak in peaks:
+                number(peak, "Stimulus peak voltage", minimum=0)
+
+
 def build_recording_metadata(
     device_name: str,
     sample_rate_hz: float,
-    stimulus_size_samples: int,
+    samples_per_stimulus: int,
     stimulus_count: int,
-    sample_count: int,
+    total_samples: int,
     *,
     recorded_pins: Iterable[int] = range(1, 17),
 ) -> dict:
     """Build metadata with the physical pin mapping in recording order."""
-    metadata = {
-        "device_name": device_name,
-        "sample_rate_hz": sample_rate_hz,
-        "stimulus_size_samples": stimulus_size_samples,
-        "stimulus_count": stimulus_count,
-        "sample_count": sample_count,
-        # Keep the existing CSV names and one-based physical pin numbers.
-        "pin_channels": {f"ai{pin - 1}_(V)": pin for pin in recorded_pins},
-    }
-    validate_recording_metadata(metadata)
-    metadata["recording_duration_s"] = recording_duration_s(sample_count, sample_rate_hz)
-    return metadata
+    return RecordingMetadata(
+        device_name=device_name,
+        sample_rate_hz=sample_rate_hz,
+        samples_per_stimulus=samples_per_stimulus,
+        stimulus_count=stimulus_count,
+        total_samples=total_samples,
+        duration_s=recording_duration_s(total_samples, sample_rate_hz),
+        column_to_pin={f"ai{pin - 1}_(V)": pin for pin in recorded_pins},
+    ).to_dict()

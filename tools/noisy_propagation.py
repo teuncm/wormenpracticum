@@ -11,8 +11,8 @@ import numpy as np
 import pandas as pd
 
 from app.feature.stimulus.signal import quantize_time_point
-from app.shared.data_io import write_recording
 from tools.propagation_data_gen import gen_propagation_recording
+from tools.worm_recording_gen import write_simulation
 
 DEFAULT_OUTPUT = Path("data/noisy_propagation.csv")
 HIGH_NOISE_OUTPUT = Path("data/noisy_propagation_2.csv")
@@ -31,7 +31,7 @@ def gen_noisy_propagation(
     )
     metadata = payload["metadata"]
     rate = metadata["sample_rate_hz"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     rng = np.random.default_rng(seed)
 
     # Leave a short baseline before each pulse. Electrical pickup is synchronous
@@ -55,7 +55,7 @@ def gen_noisy_propagation(
     if high_noise:
         # Both electrodes share the first wave. Copy the clean responses one
         # pin forward before adding independent offsets, pickup and noise.
-        columns = list(metadata["pin_channels"])
+        columns = list(metadata["column_to_pin"])
         data[columns[1:]] = data[columns[:-1]].to_numpy(copy=True)
         delay = metadata["propagation"]["wire_delay_samples"]
         starts = onset + np.maximum(pins - 2, 0) * delay
@@ -65,7 +65,7 @@ def gen_noisy_propagation(
     hum_peak_v = 0.0006
     times = data["t_(s)"].to_numpy()
     hum = hum_peak_v * np.sin(2 * np.pi * 50 * times + rng.uniform(0, 2 * np.pi))
-    for column, pin in metadata["pin_channels"].items():
+    for column, pin in metadata["column_to_pin"].items():
         noise = rng.normal(0, noise_std_v, len(data))
         data[column] += offsets[pin - 1] + gains[pin - 1] * artifact + hum + noise
 
@@ -100,12 +100,7 @@ def write_noisy_propagation(
     data, payload = gen_noisy_propagation(
         seed=seed, stimulus_count=stimulus_count, high_noise=high_noise
     )
-    sidecar = output.with_suffix(".json")
-    payload["metadata"].update(file=output.name, metadata_file=sidecar.name)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    if error := write_recording(output, data, payload):
-        raise OSError(error)
-    return output, sidecar
+    return write_simulation(output, data, payload, "noisy_propagation")
 
 
 if __name__ == "__main__":

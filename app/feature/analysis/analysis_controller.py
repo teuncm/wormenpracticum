@@ -74,6 +74,8 @@ class AnalysisSession:
             return
 
         for controller in self._controllers:
+            if changes & Change.ANALYSIS:
+                controller.restore_analysis()
             controller.request(update)
 
     def recording_layout(self) -> RecordingLayout:
@@ -93,11 +95,15 @@ class AnalysisSession:
         view.display_selection_changed.connect(
             partial(analysis.select, origin=controller)
         )
-        for dimension, text in analysis.selection.items():
-            view.set_shared_selection(dimension, text)
+        controller.restore_analysis()
 
         if not isinstance(view, PreviewView):
             view.measurement_selector.bind(analysis)
+            selector = view.measurement_selector
+            editor = view._region_editor
+            editor.changed.connect(
+                lambda: analysis.set_bounds(selector.analysis, editor.guide_bounds_ms)
+            )
 
         if isinstance(view, AnalyzeSpeedView):
             analysis.pin_spacing_changed.connect(view.set_pin_spacing)
@@ -161,6 +167,18 @@ class AnalysisController:
         self._draw = DeferredTabDraw(self._render, page, tabs)
         self.session.register(self)
         self.request(DrawUpdate.RECORDING)
+
+    def restore_analysis(self) -> None:
+        """Synchronize editors immediately and defer plotting until tab activation."""
+        view = self.view
+        analysis = self.session.model.analysis
+        for dimension, text in analysis.selection.items():
+            view.set_shared_selection(dimension, text)
+        if not isinstance(view, PreviewView):
+            name = view.measurement_selector.analysis
+            view.measurement_selector.restore(analysis.measurement(name))
+            view._region_editor.restore(analysis.bounds(name))
+            view._detection_region_ms = view._region_editor.bounds_ms
 
     def sync_zoom(self, position: int) -> None:
         """Mirror the slider immediately and defer hidden plots until activation."""

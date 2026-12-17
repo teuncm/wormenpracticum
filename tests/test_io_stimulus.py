@@ -22,7 +22,7 @@ def test_io_sweep_aligns_biphasic_artifacts_and_delays_responses(
     original, _ = gen_propagation_recording(**options)
     data, payload = gen_io_recording(response_delay_s=delay_s, **options)
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     silent_count = count // 2
     propagation = metadata["propagation"]
     artifact = metadata["stimulation_artifact"]
@@ -31,12 +31,12 @@ def test_io_sweep_aligns_biphasic_artifacts_and_delays_responses(
     delay = metadata["io_stimulus"]["response_delay_samples"]
     rate = metadata["sample_rate_hz"]
     assert delay == quantize_time_point(delay_s, rate)
-    pulse = payload["stim_config"]["pulses"][0]
+    pulse = payload["experiment_config"]["stim_config"]["pulses"][0]
     assert not pulse["is_monophasic"]
     assert quantize_time_point(pulse["start_s"], rate) == start
     assert quantize_time_point(pulse["dur_s"], rate) == end - start
 
-    for wire, column in enumerate(metadata["pin_channels"]):
+    for wire, column in enumerate(metadata["column_to_pin"]):
         onset = propagation["start_sample"] + wire * propagation["wire_delay_samples"]
         trials = data[column].to_numpy().reshape(count, size)
         original_trials = original[column].to_numpy().reshape(count, size)
@@ -62,8 +62,8 @@ def test_saved_io_sweep_gives_a_threshold_of_point_six_volts(tmp_path):
     data = data_io.read_data(csv_path)
     assert isinstance(data, pd.DataFrame), data
     recording = data_io.read_recording_metadata(json_path, row_count=len(data))
-    assert isinstance(recording, tuple), recording
-    metadata, config = recording
+    assert not isinstance(recording, str), recording
+    metadata, config = recording.metadata, recording.config
 
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     voltages = [response.stimulus_voltage_v for response in responses]
@@ -81,4 +81,4 @@ def test_saved_io_sweep_gives_a_threshold_of_point_six_volts(tmp_path):
         voltage for voltage, peak in zip(voltages, peaks, strict=True) if peak >= 0.0025
     )
     assert threshold == pytest.approx(0.6)
-    assert threshold == pytest.approx(metadata["io_stimulus"]["threshold_voltage_v"])
+    assert threshold == pytest.approx(metadata["simulation"]["io_stimulus"]["threshold_voltage_v"])

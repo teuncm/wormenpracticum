@@ -82,7 +82,7 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
     model.update_recording(raw, {}, {})
     filtered = filter_recording(raw, settings, model.recording_rate_hz)
     model.update_filtered_data(filtered, applied_config=settings)
-    model.mark_recording_saved({"file": "saved.csv"})
+    model.mark_recording_saved({"data_file": "saved.csv"})
     assert [spy.count() for spy in (recording, layout, samples, details)] == [
         1,
         0,
@@ -111,7 +111,7 @@ def window():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     yield controller
-    controller.app_view.close()
+    controller.app_view.deleteLater()
     app.processEvents()
 
 
@@ -198,7 +198,7 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     plot = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", plot)
 
-    model.mark_recording_saved(saved["metadata"] | {"file": "saved.csv"})
+    model.mark_recording_saved(saved["metadata"] | {"data_file": "saved.csv"})
     assert "saved.csv" in preview.ui.recordingMetadataTextEdit.toPlainText()
     assert plot.call_count == 0
     updates = metadata_changes.count()
@@ -348,7 +348,7 @@ def test_combined_import_draws_record_preview_once_using_the_new_clock(
 def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
     model = AppModel()
     raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin": [1.0, 2.0]})
-    metadata = {"pin_channels": {"pin": 1}}
+    metadata = {"column_to_pin": {"pin": 1}}
     model.update_recording(raw, metadata, {"run": [1]})
     samples = model.filtered_data_df
     assert samples is not None
@@ -357,14 +357,14 @@ def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
     # Writes through either side of the model boundary must detach on write.
     raw.loc[0, "pin"] = 9.0
     samples.loc[1, "pin"] = 4.0
-    metadata["pin_channels"]["pin"] = 3
-    model.experiment_metadata["pin_channels"]["pin"] = 5
+    metadata["column_to_pin"]["pin"] = 3
+    model.experiment_metadata["column_to_pin"]["pin"] = 5
     model.experiment_config["run"].clear()
     model.protocol_config.selected_pins.clear()
     assert model.raw_data_df is not None and model.filtered_data_df is not None
     assert model.raw_data_df["pin"].tolist() == [1, 2]
     pd.testing.assert_frame_equal(model.filtered_data_df, model.raw_data_df)
-    assert model.experiment_metadata["pin_channels"] == {"pin": 1}
+    assert model.experiment_metadata["column_to_pin"] == {"pin": 1}
     assert model.experiment_config == {"run": [1]}
     assert model.protocol_config.selected_pins
 
@@ -552,7 +552,7 @@ def test_save_and_filter_while_preview_hidden_refresh_metadata_once(
     activate(window.analyze_io_view)
     draw = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", draw)
-    model.mark_recording_saved({"file": "updated.csv"})
+    model.mark_recording_saved({"data_file": "updated.csv"})
     model.update_filtered_data(raw.copy())
     draw.assert_not_called()
 

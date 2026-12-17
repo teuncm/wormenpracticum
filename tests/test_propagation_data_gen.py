@@ -18,7 +18,7 @@ def test_peak_and_trough_propagate_without_changing_shape(divider):
         stimulus_count=3, sample_rate_divider=divider
     )
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     delay = metadata["propagation"]["wire_delay_samples"]
     first_wire = data["ai0_(V)"].to_numpy()[:size]
     first_peak = np.argmax(first_wire)
@@ -36,7 +36,7 @@ def test_peak_and_trough_propagate_without_changing_shape(divider):
         responses = split_stimulus_responses(
             data, column, metadata, payload["experiment_config"]
         )
-        assert metadata["pin_channels"][column] == wire + 1
+        assert metadata["column_to_pin"][column] == wire + 1
         assert len(responses) == 3
         expected = np.roll(first_wire, wire * delay)
         for response in responses:
@@ -52,8 +52,8 @@ def test_written_recording_can_be_loaded_and_split(tmp_path):
     data = data_io.read_data(csv_path)
     assert isinstance(data, pd.DataFrame), data
     recording = data_io.read_recording_metadata(json_path)
-    assert isinstance(recording, tuple), recording
-    metadata, config = recording
+    assert not isinstance(recording, str), recording
+    metadata, config = recording.metadata, recording.config
     responses = split_stimulus_responses(data, "ai15_(V)", metadata, config)
     assert len(responses) == 10
     assert responses[0].samples_v.max() == pytest.approx(0.005)

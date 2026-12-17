@@ -34,6 +34,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     )
     model = SimpleNamespace(
         stim_generator=generator,
+        analysis=SimpleNamespace(pin_spacing_mm=4.5),
         protocol_config=ProtocolConfig(
             positive_channel=4,
             negative_channel=8,
@@ -131,15 +132,17 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
         np.testing.assert_array_equal(
             data[channel], pin * 100000 + np.arange(n_samples)
         )
-    assert datetime.fromisoformat(metadata.pop("recording_timestamp")).utcoffset() is not None
+    assert datetime.fromisoformat(metadata.pop("recorded_at")).utcoffset() is not None
     assert metadata == {
         "device_name": "Dev1",
+        "pin_spacing_mm": 4.5,
+        "stimulus_peak_voltages_v": np.abs(output[0].reshape(10, -1)).max(axis=1).tolist(),
         "sample_rate_hz": rate,
-        "stimulus_size_samples": step_samples,
+        "samples_per_stimulus": step_samples,
         "stimulus_count": 10,
-        "sample_count": n_samples,
-        "recording_duration_s": n_samples / rate,
-        "pin_channels": channels,
+        "total_samples": n_samples,
+        "duration_s": n_samples / rate,
+        "column_to_pin": channels,
     }
     assert config["stim_config"] == generator.config.to_dict()
     assert config["protocol_config"]["sample_rate_divider"] == divider

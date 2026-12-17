@@ -3,7 +3,8 @@
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QComboBox, QFormLayout
 
-from app.feature.analysis.analysis_model import DEFAULT_MEASUREMENTS, AnalysisModel
+from app.feature.analysis.analysis_model import AnalysisModel
+from app.feature.analysis.analysis_settings import DEFAULT_MEASUREMENTS
 from app.feature.analysis.stimulus_peaks import Measurement
 from app.shared.view_helpers import Blocker
 
@@ -42,6 +43,10 @@ class MeasurementSelector(QComboBox):
         model.measurement_changed.connect(self._restore)
         self._restore(self.analysis, model.measurement(self.analysis))
 
+    def restore(self, choice: Measurement) -> None:
+        with Blocker(self):
+            self.setCurrentIndex(self._choices.index(choice))
+
     def _select(self) -> None:
         if self._model is None:
             self.changed.emit()
@@ -50,6 +55,5 @@ class MeasurementSelector(QComboBox):
 
     def _restore(self, analysis: str, choice: Measurement) -> None:
         if analysis == self.analysis:
-            with Blocker(self):
-                self.setCurrentIndex(self._choices.index(choice))
+            self.restore(choice)
             self.changed.emit()

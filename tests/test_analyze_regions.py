@@ -29,7 +29,7 @@ def qt_app():
 def make_artifact_recording():
     """Create two traces whose large artifacts lie outside the nerve response."""
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     times = data["t_(s)"].to_numpy()
     for column in ("ai0_(V)", "ai1_(V)"):
         data[column] = 0.25
@@ -189,7 +189,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
     data, payload = make_artifact_recording()
     metadata = {
         **payload["metadata"],
-        "pin_channels": {"ai0_(V)": 1, "ai1_(V)": 2},
+        "column_to_pin": {"ai0_(V)": 1, "ai1_(V)": 2},
     }
     view = window_type()
     try:
@@ -352,16 +352,16 @@ def test_filtering_refits_only_visible_results_and_preserves_traces(
             window.set_current_tab(view)
             assert not np.array_equal(view.plot_widget.viewRange(), old_range)
     finally:
-        window.close()
+        window.deleteLater()
         qt_app.processEvents()
 
 
 def test_region_clicks_map_full_and_local_plot_times(qt_app):
     data, payload = make_artifact_recording()
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     metadata = {
         **payload["metadata"],
-        "pin_channels": {"ai0_(V)": 1, "ai1_(V)": 2},
+        "column_to_pin": {"ai0_(V)": 1, "ai1_(V)": 2},
     }
 
     class Click:

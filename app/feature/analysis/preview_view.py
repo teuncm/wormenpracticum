@@ -137,12 +137,12 @@ class PreviewView(QWidget):
         if self._data is not None and not metadata.get("metadata_file"):
             self._recording_metadata["metadata_file"] = "No JSON file attached"
 
-        if "sample_rate_hz" in metadata and "recording_duration_s" not in metadata:
-            sample_count = metadata.get("sample_count")
+        if "sample_rate_hz" in metadata and "duration_s" not in metadata:
+            sample_count = metadata.get("total_samples")
             if sample_count is None and self._data is not None:
                 sample_count = len(self._data)
             if sample_count is not None:
-                self._recording_metadata["recording_duration_s"] = recording_duration_s(
+                self._recording_metadata["duration_s"] = recording_duration_s(
                     sample_count, metadata["sample_rate_hz"]
                 )
 
@@ -151,21 +151,24 @@ class PreviewView(QWidget):
     def _render_metadata(self) -> None:
         """Show the essentials by default and keep the original fields available."""
         summary_fields = {
-            "file": "File",
+            "data_file": "File",
             "metadata_file": "Metadata file",
-            "recording_timestamp": "Recorded at",
+            "recorded_at": "Recorded at",
             "device_name": "Device",
             "sample_rate_hz": "Sample rate",
-            "recording_duration_s": "Total duration",
+            "duration_s": "Total duration",
             "stimulus_count": "Stimuli",
         }
         detail_fields = {
-            "stimulus_size_samples": "Samples per stimulus",
-            "sample_count": "Samples",
-            "pin_channels": "Pin channels",
-            "save_user": "Saved by",
-            "save_date": "Save date",
-            "save_time": "Save time",
+            "samples_per_stimulus": "Samples per stimulus",
+            "total_samples": "Samples",
+            "column_to_pin": "Pin channels",
+            "saved_by": "Saved by",
+            "saved_at": "Saved at",
+            "software_version": "Software version",
+            "pin_spacing_mm": "Pin spacing (mm)",
+            "stimulus_peak_voltages_v": "Stimulus peak voltages (V)",
+            "simulation": "Simulation",
         }
         metadata = self._recording_metadata
         expanded = self.show_all_metadata.isChecked()
@@ -180,9 +183,9 @@ class PreviewView(QWidget):
                 if not expanded:
                     continue
                 value = "Unknown"
-            elif key == "file" and isinstance(value, str) and value:
+            elif key == "data_file" and isinstance(value, str) and value:
                 value = recording_csv_filename(value)
-            elif key == "recording_timestamp" and isinstance(value, str) and not expanded:
+            elif key == "recorded_at" and isinstance(value, str) and not expanded:
                 try:
                     value = datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M:%S")
                 except ValueError:
@@ -194,7 +197,7 @@ class PreviewView(QWidget):
                     if self._sample_rate_si
                     else f"{value:g} Hz"
                 )
-            elif key == "recording_duration_s" and isinstance(value, (int, float)):
+            elif key == "duration_s" and isinstance(value, (int, float)):
                 value = f"{value:g} s"
             elif isinstance(value, (dict, list)):
                 value = json.dumps(value, ensure_ascii=False)

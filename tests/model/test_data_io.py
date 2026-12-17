@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -38,7 +39,7 @@ def test_save_recording_preserves_existing_pair_on_failure(
         monkeypatch.setattr(Path, "replace", fail_csv_replace)
 
     data = pd.DataFrame({"t_(s)": [0.0], "ai0_(V)": [0.5]})
-    error = data_io.write_recording(csv, data, {"metadata": {"sample_count": 1}})
+    error = data_io.write_recording(csv, data, {"metadata": {"total_samples": 1}})
 
     operation = (
         "write the recording metadata JSON"
@@ -74,16 +75,20 @@ def test_save_load_data(tmp_path):
     [
         ({"sample_rate_hz": True}, "sample rate"),
         ({"sample_rate_hz": float("inf")}, "sample rate"),
-        ({"sample_count": 4.0}, "sample count"),
-        ({"sample_count": 5}, "sample count"),
-        ({"stimulus_size_samples": 3, "stimulus_count": 2}, "stimulus boundaries"),
-        ({"pin_channels": []}, "pin channels"),
-        ({"pin_channels": {"ai0_(V)": 0}}, "pin channels"),
+        ({"total_samples": 4.0}, "total samples"),
+        ({"total_samples": 5}, "sample count"),
+        ({"samples_per_stimulus": 3, "stimulus_count": 2}, "stimulus boundaries"),
+        ({"column_to_pin": []}, "pin channels"),
+        ({"column_to_pin": {"a": 1, "b": 1}}, "only map"),
+        ({"pin_spacing_mm": 0}, "pin spacing"),
+        ({"stimulus_peak_voltages_v": [0.1], "stimulus_count": 2, "samples_per_stimulus": 2}, "peak voltage"),
+        ({"column_to_pin": {"ai0_(V)": 0}}, "pin channels"),
     ],
 )
 def test_load_rejects_invalid_recording_metadata(tmp_path, metadata, error):
     sidecar = tmp_path / "recording.json"
-    write_metadata(sidecar, {"metadata": metadata})
+    # Deliberately bypass the writer so invalid floating point values reach the reader.
+    sidecar.write_text(json.dumps({"schema_version": 1, "recording": {"total_samples": 4, **metadata}}))
 
     result = read_recording_metadata(sidecar, row_count=4)
 
@@ -91,13 +96,10 @@ def test_load_rejects_invalid_recording_metadata(tmp_path, metadata, error):
     assert error in result.lower()
 
 
-def test_load_accepts_legacy_sidecar_with_partial_metadata(tmp_path):
+@pytest.mark.parametrize("document", [{"metadata": {}}, {"schema_version": 2}, {"schema_version": True}])
+def test_load_rejects_unknown_schema(tmp_path, document):
     sidecar = tmp_path / "recording.json"
-    metadata = {"pin_channels": {"ai0_(V)": "1"}, "run": 3}
-    stimulus = {"pulses": []}
-    write_metadata(sidecar, {"metadata": metadata, "stim_config": stimulus})
-
-    assert read_recording_metadata(sidecar, row_count=4) == (
-        metadata,
-        {"stim_config": stimulus},
-    )
+    write_metadata(sidecar, document)
+    result = read_recording_metadata(sidecar)
+    assert isinstance(result, str)
+    assert "schema version" in result

@@ -31,7 +31,7 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
     original = data.copy()
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
     assert view.ui.stimulusComboBox.count() == 3
     assert len(view.curves) == len(view.pin_labels) == 16
@@ -72,7 +72,7 @@ def test_speed_uses_physical_pin_order_and_saved_sample_boundaries(speed_analysi
         "16",
     ]
     view.ui.stimulusComboBox.setCurrentIndex(1)
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     x, y = view.curves[0].getOriginalDataset()
     assert len(x) == size
     assert x[0] == 0
@@ -92,7 +92,7 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     data["ai3_(V)"] = np.nan
     metadata = payload["metadata"]
     del metadata[
-        "pin_channels"
+        "column_to_pin"
     ]  # Legacy CSV channel names still identify physical pins.
     model.update_recording(data, metadata, payload["experiment_config"])
     times_ms = data["t_(s)"].to_numpy() * 1000
@@ -189,7 +189,7 @@ def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):
 
 @pytest.mark.parametrize(
     "metadata_change",
-    [{"stimulus_size_samples": 0}, {"stimulus_count": 100}, {"sample_rate_hz": 0}],
+    [{"samples_per_stimulus": 0}, {"stimulus_count": 100}, {"sample_rate_hz": 0}],
 )
 def test_speed_clears_traces_for_invalid_recordings(speed_analysis, metadata_change):
     model, view, _ = speed_analysis
@@ -226,7 +226,7 @@ def test_speed_extrema_checkboxes_keep_offsets_and_report_raw_voltage(
 ):
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     for pin in range(16):
         data[f"ai{pin}_(V)"] = np.concatenate(
             [

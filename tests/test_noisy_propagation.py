@@ -14,12 +14,12 @@ def test_artifact_and_traveling_response(tmp_path):
     assert isinstance(data, pd.DataFrame)
     result = read_recording_metadata(sidecar, row_count=len(data))
     assert not isinstance(result, str)
-    metadata, config = result
+    metadata, config = result.metadata, result.config
     layout = RecordingLayout.from_recording(data, metadata, config)
     assert layout.physical_pins == set(range(1, 17))
     assert layout.count == 10
     assert len(layout.voltages) == layout.count
-    assert metadata["file"] == csv.name
+    assert metadata["data_file"] == csv.name
     assert metadata["metadata_file"] == sidecar.name
 
     # Average repeats to separate the reproducible waveform from broadband noise.

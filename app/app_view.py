@@ -168,6 +168,7 @@ class AppView(QMainWindow):
     preferences_requested = Signal()
     recent_recording_requested = Signal(str)
     recent_recordings_clear_requested = Signal()
+    close_requested = Signal(object)
     closing = Signal()
 
     def __init__(self):
@@ -179,13 +180,12 @@ class AppView(QMainWindow):
 
         set_global_plot_config()
 
-        self._recording_name: str | None = None
+        self.set_recording_name(None)
+
         tabs = self.ui.tabWidget
         tabs.clear()
         self.set_tab_orientation(vertical=False)
         tabs.setDocumentMode(True)
-        tabs.currentChanged.connect(self._update_window_title)
-        self._update_window_title()
 
         self._tab_view_actions: dict[QWidget, tuple[QAction, ...]] = {}
         self._visible_tab_view_actions: tuple[QAction, ...] = ()
@@ -226,6 +226,10 @@ class AppView(QMainWindow):
         self.set_recent_recordings([])
 
     def closeEvent(self, event):
+        self.close_requested.emit(event)
+        if not event.isAccepted():
+            return
+
         self.closing.emit()
         super().closeEvent(event)
 
@@ -253,7 +257,6 @@ class AppView(QMainWindow):
     def clear_tabs(self):
         self._tab_view_actions.clear()
         self.ui.tabWidget.clear()
-        self._update_window_title()
 
     def set_tab_orientation(self, vertical: bool):
         tabs = self.ui.tabWidget
@@ -269,9 +272,7 @@ class AppView(QMainWindow):
             tabs.setDocumentMode(False)
 
     def add_tab(self, widget: QWidget, label: str) -> int:
-        index = self.ui.tabWidget.addTab(self._create_tab_page_frame(widget), label)
-        self._update_window_title()
-        return index
+        return self.ui.tabWidget.addTab(self._create_tab_page_frame(widget), label)
 
     def _create_tab_page_frame(self, widget: QWidget) -> QFrame:
         frame = QFrame()
@@ -317,24 +318,9 @@ class AppView(QMainWindow):
         self._tab_view_separator.setVisible(bool(actions))
         self._visible_tab_view_actions = actions
 
-    def _update_window_title(self, index: int | None = None):
-        if index is None:
-            index = self.ui.tabWidget.currentIndex()
-
-        tab_name = ""
-        if index >= 0:
-            tab_name = self._format_tab_name(self.ui.tabWidget.tabText(index))
-
-        parts = [APP_TITLE, tab_name, self._recording_name or ""]
-        self.setWindowTitle(" - ".join(part for part in parts if part))
-
     def set_recording_name(self, name: str | None) -> None:
-        """Show the loaded recording's file name after the tab name."""
-        self._recording_name = name
-        self._update_window_title()
-
-    def _format_tab_name(self, label: str) -> str:
-        return " ".join(label.split())
+        """Show the recording name or unsaved status beside the application title."""
+        self.setWindowTitle(f"{APP_TITLE} - {name}" if name else APP_TITLE)
 
     def on_load_triggered(self, checked=False):
         self.data_load_requested.emit()

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 import pandas as pd
 
-from app.shared.recording_metadata import validate_recording_metadata
+from app.shared.recording_schema import RecordingDocument
 
 
 def write_recording(
@@ -77,7 +77,7 @@ def write_data(file_path, df) -> None | str:
         None | str: None if successful, or an error message if an error occurs.
     """
     try:
-        df.to_csv(file_path, index=False, float_format="%.9g")
+        df.to_csv(file_path, index=False, float_format="%.17g")
     except (OSError, TypeError, ValueError) as e:
         return str(e)
 
@@ -108,8 +108,9 @@ def write_metadata(file_path, metadata) -> None | str:
         None | str: None if successful, or an error message if an error occurs.
     """
     try:
-        with open(file_path, "w") as f:
-            json.dump(metadata, f, indent=4)
+        encoded = json.dumps(metadata, indent=4, allow_nan=False)
+        with open(file_path, "w", encoding="utf-8") as f:
+            f.write(encoded)
     except (OSError, TypeError, ValueError, RecursionError) as e:
         return str(e)
 
@@ -117,7 +118,7 @@ def write_metadata(file_path, metadata) -> None | str:
 def read_metadata(file_path) -> dict | str:
     """Read a JSON object or return a description of the failure."""
     try:
-        with open(file_path) as f:
+        with open(file_path, encoding="utf-8") as f:
             state = json.load(f)
     except (OSError, TypeError, ValueError, RecursionError) as e:
         return str(e)
@@ -127,26 +128,12 @@ def read_metadata(file_path) -> dict | str:
 
 def read_recording_metadata(
     file_path, *, row_count: int | None = None
-) -> tuple[dict, dict] | str:
-    """Read the existing recording JSON wrapper into metadata and saved settings."""
+) -> RecordingDocument | str:
+    """Decode and validate the entire sidecar before changing any model state."""
     state = read_metadata(file_path)
     if isinstance(state, str):
         return state
-    if (
-        "metadata" not in state
-        or any(
-            not isinstance(state.get(key, {}), dict)
-            for key in ("metadata", "experiment_config", "stim_config")
-        )
-    ):
-        return "Invalid recording format."
-    metadata = state["metadata"]
     try:
-        validate_recording_metadata(metadata, row_count)
-    except ValueError as exc:
-        return str(exc)
-
-    config = dict(state.get("experiment_config", {}))
-    if "stim_config" in state:
-        config["stim_config"] = state["stim_config"]
-    return metadata, config
+        return RecordingDocument.from_dict(state, row_count)
+    except (KeyError, TypeError, ValueError, OverflowError) as error:
+        return f"Invalid recording metadata. {error}"

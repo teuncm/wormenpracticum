@@ -69,7 +69,7 @@ def test_dense_preview_preserves_peaks_and_gaps_and_recovers_all_zoomed_samples(
     view = PreviewView()
     data, payload = gen_dummy_recording(0.5, 3)
     data = data.reindex(columns=["t_(s)", "ai0_(V)", "ai1_(V)"])
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     first_peak = 305
     later_peak = 2 * size + 311
     data.iloc[first_peak, 1] = -5

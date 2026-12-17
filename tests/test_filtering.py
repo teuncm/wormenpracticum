@@ -355,7 +355,7 @@ def test_high_pass_and_inversion_apply_across_stimulus_boundaries(apply_filter):
     times = np.arange(600) / 1000
     raw = pd.DataFrame({"t_(s)": times, "pin1": times, "pin2": -times})
     raw.loc[299, "pin1"] += 1
-    metadata = {"sample_rate_hz": 1000, "stimulus_count": 2, "stimulus_size_samples": 300}
+    metadata = {"sample_rate_hz": 1000, "stimulus_count": 2, "samples_per_stimulus": 300}
     try:
         assert not controls.high_pass_enabled.isEnabled()
         assert not controls.invert_polarity.isEnabled()

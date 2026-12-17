@@ -122,7 +122,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 3, 4)
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     model.update_recording(data, metadata, payload["experiment_config"])
     view.display_options.minimum.setChecked(False)
     assert view.pin_selector.count() == 16
@@ -190,7 +190,7 @@ def test_extrema_select_first_finite_minimum_and_maximum(
 def test_extrema_checkboxes_update_markers_only(io_analysis, show_min, show_max):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 3, 4)
-    size = payload["metadata"]["stimulus_size_samples"]
+    size = payload["metadata"]["samples_per_stimulus"]
     # Tied values make the expected first positions unambiguous for each stimulus.
     data["ai0_(V)"] = np.tile(np.resize([-0.8, -0.8, 0.4, 0.4], size), 3)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
@@ -263,7 +263,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     data, payload = gen_dummy_recording(0.01, 5, 4)
     metadata = payload["metadata"]
     model.update_recording(data, metadata, payload["experiment_config"])
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     times = data["t_(s)"].to_numpy()
     view.ui.detectionStartLineEdit.setText("1")
     view.ui.detectionEndLineEdit.setText("9")
@@ -329,7 +329,7 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
     pulse.update(amp_v=0.3, step_amp_v=-0.1)
 
     # Put a large artifact before the window and the true response four samples later.
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     for column, amplitudes in (
         ("ai0_(V)", [0.1, 0.5, 0.2]),
         ("ai1_(V)", [0.4, 0.05, 0.01]),
@@ -380,10 +380,10 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
 @pytest.mark.parametrize(
     "changes",
     [
-        {"stimulus_size_samples": 0},
-        {"stimulus_size_samples": 1},
+        {"samples_per_stimulus": 0},
+        {"samples_per_stimulus": 1},
         {"stimulus_count": 2},
-        {"sample_count": 1},
+        {"total_samples": 1},
         {"sample_rate_hz": 0},
         {"sample_rate_hz": float("nan")},
     ],

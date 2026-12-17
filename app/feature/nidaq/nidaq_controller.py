@@ -69,11 +69,18 @@ class NidaqController:
         recording_metadata = build_recording_metadata(
             self.nidaq_model.device_name,
             sample_rate_hz=sr,
-            stimulus_size_samples=generator.config.stim.n_samples(sr),
+            samples_per_stimulus=generator.config.stim.n_samples(sr),
             stimulus_count=len(generator.stims),
-            sample_count=n_samples,
+            total_samples=n_samples,
             recorded_pins=recorded_pins,
         )
+
+        # Store the sampled command before any later change to generator behavior.
+        recording_metadata["pin_spacing_mm"] = self.app_model.analysis.pin_spacing_mm
+        steps = waveform.reshape(len(generator.stims), -1)
+        recording_metadata["stimulus_peak_voltages_v"] = np.maximum(
+            steps.max(axis=1), -steps.min(axis=1)
+        ).tolist()
 
         routing_word, routing_flags = self.generate_routing_mask(*pair)
 
@@ -136,7 +143,7 @@ class NidaqController:
 
             # Arm the input before starting output so it catches the shared start trigger.
             ai_task.start()
-            recording_metadata["recording_timestamp"] = datetime.now().astimezone().isoformat()
+            recording_metadata["recorded_at"] = datetime.now().astimezone().isoformat()
             ao_task.start()
 
             reader.read_many_sample(
@@ -147,7 +154,7 @@ class NidaqController:
 
             ao_task.wait_until_done(timeout=timeout)
 
-        df = pd.DataFrame(ai_data.T, columns=list(recording_metadata["pin_channels"]))
+        df = pd.DataFrame(ai_data.T, columns=list(recording_metadata["column_to_pin"]))
         df.insert(0, "t_(s)", ts)
         self.app_model.update_recording(df, recording_metadata, recording_config)
 

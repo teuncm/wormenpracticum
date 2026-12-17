@@ -103,6 +103,7 @@ class RecordingLayout:
     rate: float
     config: dict
     error: str
+    sampled_peaks: tuple[float, ...] | None = None
 
     @classmethod
     def from_recording(
@@ -124,7 +125,9 @@ class RecordingLayout:
             except ValueError as exc:
                 error = str(exc)
 
-        return cls(channels, mapping, pins, physical, size, count, rate, config, error)
+        peaks = metadata.get("stimulus_peak_voltages_v")
+        return cls(channels, mapping, pins, physical, size, count, rate, config, error,
+                   tuple(peaks) if peaks is not None else None)
 
     @cached_property
     def ordered_channels(self) -> tuple[str, ...]:
@@ -133,9 +136,11 @@ class RecordingLayout:
 
     @cached_property
     def voltages(self) -> tuple[float | None, ...]:
-        """Reconstruct sampled output only when an analysis needs it."""
+        """Prefer recorded command peaks. Fit simulations without stored peaks on demand."""
         if self.error:
             raise ValueError(self.error)
+        if self.sampled_peaks is not None:
+            return self.sampled_peaks
         if "stim_config" not in self.config:
             return (None,) * self.count
 

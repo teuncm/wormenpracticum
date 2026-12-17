@@ -18,12 +18,12 @@ def test_positive_artifact_precedes_each_wave_by_constant_delay(divider):
     metadata = payload["metadata"]
     artifact = metadata["stimulation_artifact"]
     propagation = metadata["propagation"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     rate = metadata["sample_rate_hz"]
     assert 0 <= 0.001 - artifact["lead_s"] < 1 / rate
     np.testing.assert_array_equal(data["t_(s)"], original["t_(s)"])
 
-    for wire, column in enumerate(metadata["pin_channels"]):
+    for wire, column in enumerate(metadata["column_to_pin"]):
         wave_start = (
             propagation["start_sample"] + wire * propagation["wire_delay_samples"]
         )
@@ -46,11 +46,11 @@ def test_artifact_csv_and_metadata_load_into_analysis(tmp_path):
     data = data_io.read_data(csv_path)
     assert isinstance(data, pd.DataFrame), data
     recording = data_io.read_recording_metadata(json_path)
-    assert isinstance(recording, tuple), recording
-    metadata, config = recording
+    assert not isinstance(recording, str), recording
+    metadata, config = recording.metadata, recording.config
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     assert len(responses) == 2
-    assert metadata["stimulation_artifact"]["amplitude_v"] == 0.05
+    assert metadata["simulation"]["stimulation_artifact"]["amplitude_v"] == 0.05
     assert responses[0].samples_v.max() == pytest.approx(0.05)
 
 

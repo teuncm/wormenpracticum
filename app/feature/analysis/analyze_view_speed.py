@@ -58,7 +58,7 @@ class AnalyzeSpeedView(QWidget):
             self.ui.regionErrorLabel,
         )
 
-        self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
+        self._preferred_spacing_mm = self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
         self.pins_selector = QLineEdit(self)
         self.pins_selector.setPlaceholderText("All")
         self.pins_selector.setAccessibleName("Pins on display")
@@ -142,7 +142,8 @@ class AnalyzeSpeedView(QWidget):
 
     def set_pin_spacing(self, spacing_mm: float) -> None:
         """Recalculate the timing plot distances for the selected pin spacing."""
-        if self._pin_spacing_mm == spacing_mm:
+        self._preferred_spacing_mm = spacing_mm
+        if "pin_spacing_mm" in self._metadata or self._pin_spacing_mm == spacing_mm:
             return
 
         self._pin_spacing_mm = spacing_mm
@@ -163,6 +164,7 @@ class AnalyzeSpeedView(QWidget):
         previous_index = max(0, self.ui.stimulusComboBox.currentIndex())
         self._data = data
         self._metadata = metadata or {}
+        self._pin_spacing_mm = self._metadata.get("pin_spacing_mm", self._preferred_spacing_mm)
         layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
         if layout is self._layout and preserve_range:
             # Filtering leaves selectors, timestamps and stimulus guides in place.
@@ -257,7 +259,7 @@ class AnalyzeSpeedView(QWidget):
             return
 
         index = self.ui.stimulusComboBox.currentIndex()
-        size = self._metadata["stimulus_size_samples"]
+        size = self._metadata["samples_per_stimulus"]
         segment = data.iloc[index * size : (index + 1) * size]
         times = segment["t_(s)"].to_numpy()
         times = times - times[0]

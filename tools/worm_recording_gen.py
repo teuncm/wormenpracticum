@@ -5,22 +5,23 @@ Stimuli follow each other down rows; the 16 physical pins have separate columns.
 """
 
 import argparse
-import getpass
 import math
 from dataclasses import asdict
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, ProtocolConfig
+from app.feature.analysis.analysis_settings import AnalysisSettings
+from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared import data_io
-from app.shared.constants import DEFAULT_LIMIT_V
+from app.shared.constants import DEFAULT_LIMIT_V, DEFAULT_PIN_SPACING_MM
 from app.shared.recording_metadata import build_recording_metadata
+from app.shared.recording_schema import FileDetails, RecordingDocument
 
 # Keep the timing of the synthetic example recordings stable.
 EXAMPLE_SAMPLE_RATE_HZ = 15_600
@@ -73,7 +74,7 @@ def gen_dummy_recording(
     local_times = (sample_indices % stimulus_size) / rate
     step_amplitudes = (sample_indices // stimulus_size + 1) / stimulus_count
     data = {"t_(s)": timestamps}
-    for index, column in enumerate(metadata["pin_channels"]):
+    for index, column in enumerate(metadata["column_to_pin"]):
         # Frequencies stay below Nyquist at every supported divider.
         frequency = rate * (index + 1) / 128
         data[column] = (
@@ -90,9 +91,29 @@ def gen_dummy_recording(
             "stim_config": config,
             "protocol_config": asdict(protocol),
         },
-        "stim_config": config,
     }
     return pd.DataFrame(data), payload
+
+
+def write_simulation(csv_path: Path, data: pd.DataFrame, payload: dict, generator: str) -> tuple[Path, Path]:
+    """Publish every synthetic example through the same schema and paired writer."""
+    json_path = csv_path.with_suffix(".json")
+    metadata = payload["metadata"].copy()
+    simulation = {"generator": generator, **metadata.get("simulation", {})}
+    for key in ("propagation", "stimulation_artifact", "io_stimulus"):
+        if key in metadata:
+            simulation[key] = metadata.pop(key)
+    metadata["simulation"] = simulation
+    metadata["pin_spacing_mm"] = DEFAULT_PIN_SPACING_MM
+    layout = RecordingLayout.from_recording(data, metadata, payload["experiment_config"])
+    document = RecordingDocument.capture(
+        FileDetails.current(csv_path.name, json_path.name), metadata, layout,
+        AnalysisSettings(), len(data), layout.rate,
+    )
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    if error := data_io.write_recording(csv_path, data, document.to_dict()):
+        raise OSError(error)
+    return csv_path, json_path
 
 
 def write_dummy_recording(
@@ -106,25 +127,7 @@ def write_dummy_recording(
     if csv_path.suffix.lower() != ".csv":
         raise ValueError("output_path must end in .csv")
     data, payload = gen_dummy_recording(duration_s, stimulus_count, sample_rate_divider)
-    json_path = csv_path.with_suffix(".json")
-    now = datetime.now().astimezone()
-    payload["metadata"].update(
-        {
-            "file": csv_path.name,
-            "metadata_file": json_path.name,
-            "save_user": getpass.getuser(),
-            "save_date": now.date().isoformat(),
-            "save_time": now.timetz().isoformat(),
-        }
-    )
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    error = data_io.write_data(csv_path, data)
-    if error:
-        raise OSError(f"Error saving data: {error}")
-    error = data_io.write_metadata(json_path, payload)
-    if error:
-        raise OSError(f"Error saving metadata: {error}")
-    return csv_path, json_path
+    return write_simulation(csv_path, data, payload, "worm_recording_gen")
 
 
 def main() -> None:

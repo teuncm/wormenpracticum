@@ -24,13 +24,13 @@ from tools.worm_recording_gen import gen_dummy_recording, write_dummy_recording
 def test_generated_recording_layout_and_stimulus_boundaries(stimulus_count, divider):
     data, payload = gen_dummy_recording(0.5137, stimulus_count, divider)
     metadata = payload["metadata"]
-    size = metadata["stimulus_size_samples"]
+    size = metadata["samples_per_stimulus"]
     rate = 15600 / divider
     assert size == int(0.5137 * rate)
     assert data.shape == (size * stimulus_count, 17)
     assert list(data.columns) == ["t_(s)", *[f"ai{i}_(V)" for i in range(16)]]
-    assert metadata["sample_count"] == len(data)
-    assert metadata["pin_channels"] == {f"ai{i}_(V)": i + 1 for i in range(16)}
+    assert metadata["total_samples"] == len(data)
+    assert metadata["column_to_pin"] == {f"ai{i}_(V)": i + 1 for i in range(16)}
     np.testing.assert_array_equal(data["t_(s)"], np.arange(len(data)) / rate)
     assert np.isfinite(data.to_numpy()).all()
 
@@ -43,7 +43,7 @@ def test_generated_recording_layout_and_stimulus_boundaries(stimulus_count, divi
             np.testing.assert_allclose(actual, first * (step + 1), atol=1e-14)
 
     # The stored stimulus settings reconstruct exactly the same sample timeline.
-    config = dict(payload["stim_config"])
+    config = dict(payload["experiment_config"]["stim_config"])
     config["pulses"] = [Pulse(**pulse) for pulse in config["pulses"]]
     generator = StimulusGenerator(StimulusConfig(**config))
     waveform, times = generator.sample_all(rate)
@@ -80,10 +80,10 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     assert isinstance(expected_data, pd.DataFrame), expected_data
     expected_payload = data_io.read_metadata(json_path)
     assert isinstance(expected_payload, dict), expected_payload
-    assert set(expected_payload) == {"metadata", "experiment_config", "stim_config"}
-    assert expected_payload["metadata"]["file"] == "synthetic.csv"
-    for key in ("save_user", "save_date", "save_time"):
-        assert expected_payload["metadata"][key]
+    document = data_io.read_recording_metadata(json_path)
+    assert not isinstance(document, str)
+    assert document.file.data_file == "synthetic.csv"
+    assert document.file.saved_at and document.file.saved_by
 
     monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(csv_path))
     monkeypatch.setattr(
@@ -94,11 +94,8 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         controller.load_experiment_data()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, expected_data)
-        assert controller.app_model.experiment_metadata == expected_payload["metadata"]
-        assert (
-            controller.app_model.experiment_config
-            == expected_payload["experiment_config"]
-        )
+        assert controller.app_model.experiment_metadata == document.metadata
+        assert controller.app_model.experiment_config == document.config
         controller.app_model.update_stim_config(StimulusConfig(0.2, 3.0, [], n_steps=7))
         output_path = tmp_path / "resaved.csv"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(output_path))
@@ -108,15 +105,12 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         pd.testing.assert_frame_equal(saved_data, expected_data)
         saved = data_io.read_metadata(output_path.with_suffix(".json"))
         assert isinstance(saved, dict), saved
-        assert saved["stim_config"] == expected_payload["stim_config"]
-        assert saved["experiment_config"] == expected_payload["experiment_config"]
-        for key, value in expected_payload["metadata"].items():
-            if key not in ("file", "metadata_file", "save_user", "save_date", "save_time"):
-                assert saved["metadata"][key] == value
-        assert saved["metadata"]["file"] == "resaved.csv"
-        assert saved["metadata"]["metadata_file"] == "resaved.json"
+        for section in ("recording", "design", "protocol", "simulation", "analysis"):
+            assert saved[section] == expected_payload[section]
+        assert saved["file"]["data_file"] == "resaved.csv"
+        assert saved["file"]["metadata_file"] == "resaved.json"
     finally:
-        controller.app_view.close()
+        controller.app_view.deleteLater()
         app.processEvents()
 
 
@@ -130,7 +124,7 @@ def test_csv_precision_round_trip(tmp_path):
     )
     payload = data_io.read_metadata(json_path)
     assert isinstance(payload, dict), payload
-    assert payload["metadata"]["sample_count"] == len(actual)
+    assert payload["recording"]["total_samples"] == len(actual)
 
 
 def test_generator_cli(tmp_path):
@@ -159,4 +153,4 @@ def test_generator_cli(tmp_path):
     assert data.shape == (156, 17)
     payload = data_io.read_metadata(output_path.with_suffix(".json"))
     assert isinstance(payload, dict), payload
-    assert payload["metadata"]["stimulus_count"] == 2
+    assert payload["recording"]["stimulus_count"] == 2

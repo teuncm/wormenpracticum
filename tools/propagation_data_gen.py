@@ -16,10 +16,9 @@ from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, Protoc
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.signal import get_time_frame_s, quantize_time_point
 from app.feature.stimulus.stimulus_config import StimulusConfig
-from app.shared import data_io
 from app.shared.constants import DEFAULT_LIMIT_V
 from app.shared.recording_metadata import build_recording_metadata
-from tools.worm_recording_gen import EXAMPLE_SAMPLE_RATE_HZ
+from tools.worm_recording_gen import EXAMPLE_SAMPLE_RATE_HZ, write_simulation
 
 
 def gen_propagation_recording(
@@ -74,7 +73,7 @@ def gen_propagation_recording(
     metadata = build_recording_metadata(
         "SyntheticPropagationDAQ", rate, size, stimulus_count, len(data["t_(s)"])
     )
-    for wire, column in enumerate(metadata["pin_channels"]):
+    for wire, column in enumerate(metadata["column_to_pin"]):
         samples = np.zeros(size)
         offset = start + wire * delay
         samples[offset : offset + len(response)] = response
@@ -101,7 +100,6 @@ def gen_propagation_recording(
             "stim_config": stim_config,
             "protocol_config": asdict(protocol),
         },
-        "stim_config": stim_config,
     }
     return pd.DataFrame(data), payload
 
@@ -114,18 +112,7 @@ def write_propagation_recording(
     if csv_path.suffix.lower() != ".csv":
         raise ValueError("output_path must end in .csv")
     data, payload = gen_propagation_recording(**kwargs)
-    json_path = csv_path.with_suffix(".json")
-    payload["metadata"]["file"] = csv_path.name
-    payload["metadata"]["metadata_file"] = json_path.name
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    for path, content, writer in (
-        (csv_path, data, data_io.write_data),
-        (json_path, payload, data_io.write_metadata),
-    ):
-        error = writer(path, content)
-        if error:
-            raise OSError(f"Error saving {path}: {error}")
-    return csv_path, json_path
+    return write_simulation(csv_path, data, payload, "propagation_data_gen")
 
 
 def main() -> None:
