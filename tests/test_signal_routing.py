@@ -483,9 +483,12 @@ def test_vertical_zoom_tracks_all_data_tabs_without_changing_time_ranges(window)
         assert np.ptp(y) == pytest.approx(np.ptp(volts) / 10)
 
     activate(window.analyze_speed_view)
-    window.analyze_speed_view.vertical_zoom.slider.setValue(50)
+    slider = window.analyze_speed_view.vertical_zoom.slider
+    slider.setValue(slider.maximum())
+    assert all(view.vertical_zoom.factor == pytest.approx(1000) for view in views)
+    slider.setValue(50)
     assert all(view.vertical_zoom.slider.value() == 50 for view in views)
-    assert changes.count() == 2
+    assert changes.count() == 3
 
 
 def test_duplicate_device_discovery_is_silent():

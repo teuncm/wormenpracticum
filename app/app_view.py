@@ -189,8 +189,10 @@ class AppView(QMainWindow):
 
         self._tab_view_actions: dict[QWidget, tuple[QAction, ...]] = {}
         self._visible_tab_view_actions: tuple[QAction, ...] = ()
-        self._tab_view_separator = self.ui.menuView.addSeparator()
+        self._tab_view_separator = self.ui.menuView.insertSeparator(self.ui.actionDebug)
         self._tab_view_separator.setVisible(False)
+        self._clipping_separator = QAction(self.ui.menuView)
+        self._clipping_separator.setSeparator(True)
         tabs.currentChanged.connect(self._update_view_menu)
 
         self.ui.menuFile.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
@@ -294,11 +296,13 @@ class AppView(QMainWindow):
         if page is not None and self.ui.tabWidget.indexOf(page) >= 0:
             self.ui.tabWidget.setCurrentWidget(page)
 
-    def set_tab_view_actions(self, widget: QWidget, actions: tuple[QAction, ...]) -> None:
-        """Register View menu actions for a content widget already added as a tab."""
+    def set_tab_view_actions(
+        self, widget: QWidget, clipping: QAction, actions: tuple[QAction, ...]
+    ) -> None:
+        """Group trace clipping separately from the other display options."""
         page = widget.parentWidget()
         if page is not None and self.ui.tabWidget.indexOf(page) >= 0:
-            self._tab_view_actions[page] = actions
+            self._tab_view_actions[page] = (clipping, self._clipping_separator, *actions)
             if self.ui.tabWidget.currentWidget() is page:
                 self._update_view_menu()
 
@@ -309,7 +313,7 @@ class AppView(QMainWindow):
 
         page = self.ui.tabWidget.currentWidget()
         actions = self._tab_view_actions.get(page, ()) if page is not None else ()
-        menu.addActions(actions)
+        menu.insertActions(self._tab_view_separator, actions)
         self._tab_view_separator.setVisible(bool(actions))
         self._visible_tab_view_actions = actions
 

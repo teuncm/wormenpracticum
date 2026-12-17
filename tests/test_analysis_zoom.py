@@ -167,7 +167,7 @@ def test_voltage_ticks_change_units_without_moving_the_trace_plot():
 def test_zoom_controls_share_the_same_width_and_slider_position():
     app = QApplication.instance() or QApplication([])
     stimulus = LogarithmicZoomControl(0.01, 1)
-    analysis = LogarithmicZoomControl(1, 100)
+    analysis = LogarithmicZoomControl(1, 1000)
     for size in (7, 11, 16):
         for control in (stimulus, analysis):
             font = control.font()
@@ -283,9 +283,9 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
         base_span = 2.4 * data.drop(columns="t_(s)").abs().max().max() * count
         assert view.vertical_zoom.isEnabled()
 
-        for position in (0, 50, 100, 150, 200, 0):
+        for position in (0, 50, 100, 150, 200, 250, 300, 0):
             view.vertical_zoom.slider.setValue(position)
-            factor = 100 ** (position / 200)
+            factor = 10 ** (position / 100)
             assert view.vertical_zoom.factor == pytest.approx(factor)
             lower, upper = view.plot_widget.viewRange()[1]
             span = base_span / factor

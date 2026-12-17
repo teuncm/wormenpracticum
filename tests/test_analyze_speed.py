@@ -279,8 +279,8 @@ def test_speed_extrema_skip_nonfinite_pins_and_clear_with_recording(speed_analys
     assert all(point.data()["pin"] != "Pin 1" for point in view.peak_markers.points())
     model.clear_experiment_data()
     assert len(view.peak_markers.points()) == 0
-    assert not view.display_options.minimum.isEnabled()
-    assert not view.display_options.maximum.isEnabled()
+    assert view.display_options.minimum.isEnabled()
+    assert view.display_options.maximum.isEnabled()
 
 
 def test_speed_amplitude_uses_total_span_and_preserves_time_zoom(speed_analysis):

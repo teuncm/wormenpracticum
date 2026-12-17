@@ -142,7 +142,7 @@
   </action>
   <action name="actionImpulse">
    <property name="text">
-    <string>Stimulus...</string>
+    <string>Design...</string>
    </property>
   </action>
   <action name="actionProtocol">
@@ -172,12 +172,12 @@
   </action>
   <action name="actionLoad_stimulus">
    <property name="text">
-    <string>Load stimulus...</string>
+    <string>Load design...</string>
    </property>
   </action>
   <action name="actionSave_stimulus">
    <property name="text">
-    <string>Save stimulus...</string>
+    <string>Save design...</string>
    </property>
   </action>
   <action name="actionLoad_protocol">
@@ -202,7 +202,7 @@
   </action>
   <action name="actionReset_stimulus">
    <property name="text">
-    <string>Reset stimulus</string>
+    <string>Clear design</string>
    </property>
   </action>
   <action name="actionPreferences">
@@ -212,7 +212,7 @@
   </action>
   <action name="actionReset_protocol">
    <property name="text">
-    <string>Reset protocol</string>
+    <string>Clear protocol</string>
    </property>
   </action>
  </widget>

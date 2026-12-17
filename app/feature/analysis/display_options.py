@@ -7,7 +7,7 @@ class AnalysisDisplayOptions:
 
     def __init__(self, view: QWidget):
         self.detection_bounds = QAction("Show detection bound markers", view)
-        self.detection_lines = QAction("Show dashed detection boundary lines", view)
+        self.detection_lines = QAction("Show detection bound lines", view)
         self.stimulus_onsets = QAction("Show stimulus onsets", view)
         self.minimum = QAction("Show minimum markers", view)
         self.maximum = QAction("Show maximum markers", view)

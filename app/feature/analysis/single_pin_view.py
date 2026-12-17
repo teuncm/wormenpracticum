@@ -2,12 +2,11 @@ from math import isfinite
 
 import pandas as pd
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
     QLineEdit,
-    QSplitter,
     QWidget,
 )
 
@@ -127,13 +126,8 @@ class SinglePinAnalysisView(QWidget):
 
     def _setup_plots(self, response_plot: QWidget, splitter_name: str) -> None:
         """Place the analysis-specific response below the shared recording trace."""
-        plots = QSplitter(Qt.Orientation.Vertical)
-        plots.setObjectName(splitter_name)
-        plots.setChildrenCollapsible(False)
-        plots.addWidget(self.trace_panel.frame)
-        plots.addWidget(response_plot)
-        plots.setSizes([280, 280])
-        self.ui.rightLayout.addWidget(plots, 1)
+        self.plot_splitter = self.trace_panel.split_with(response_plot, splitter_name)
+        self.ui.rightLayout.addWidget(self.plot_splitter, 1)
         self.set_data(None)
 
     @staticmethod
@@ -225,8 +219,6 @@ class SinglePinAnalysisView(QWidget):
         self._displayed_responses = []
         self._response_peaks = []
         self.trace_panel.cursor.hide()
-        self.display_options.minimum.setEnabled(False)
-        self.display_options.maximum.setEnabled(False)
         self.vertical_zoom.setEnabled(bool(self._channels))
 
         if self._data is None or not self._channels:
@@ -270,10 +262,6 @@ class SinglePinAnalysisView(QWidget):
                 times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
                 samples = slice_stimulus_trace(samples, slices)
         self.curve.set_samples(times, samples)
-
-        if self._displayed_responses:
-            self.display_options.minimum.setEnabled(True)
-            self.display_options.maximum.setEnabled(True)
 
         message = self._layout_error
         if self.responses and not self._displayed_responses:
@@ -364,6 +352,9 @@ class SinglePinAnalysisView(QWidget):
 
     def update_peak_markers(self) -> None:
         """Show the selected extremes without changing the trace or plot zoom."""
+        if self._data is None:
+            return
+
         self.peak_markers.clear()
         if not self._displayed_responses:
             return

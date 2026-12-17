@@ -7,7 +7,7 @@ from PySide6.QtCore import QObject, Signal
 
 from app.feature.analysis.display_selection import parse_display_selection
 from app.feature.analysis.stimulus_peaks import Measurement
-from app.shared.constants import DEFAULT_PIN_SPACING_MM, ZOOM_SLIDER_STEPS
+from app.shared.constants import ANALYSIS_ZOOM_STEPS, DEFAULT_PIN_SPACING_MM
 from app.shared.model_updates import Model, model_update
 
 DEFAULT_MEASUREMENTS = {
@@ -60,7 +60,7 @@ class AnalysisModel(Model):
     @model_update
     def set_zoom_position(self, position: int) -> None:
         """Share magnification while each plot retains its own fitted voltage span."""
-        if not 0 <= position <= ZOOM_SLIDER_STEPS:
+        if not 0 <= position <= ANALYSIS_ZOOM_STEPS:
             raise ValueError("Invalid vertical zoom position.")
         if position != self._zoom_position:
             self._zoom_position = position

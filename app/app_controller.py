@@ -1,6 +1,7 @@
 import dataclasses
 import getpass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import cast
 
@@ -76,6 +77,14 @@ class AppController:
         self.analyze_io_view = AnalyzeIOView()
         self.analyze_speed_view = AnalyzeSpeedView()
         self.analyze_tetanus_view = AnalyzeTetanusView()
+        self._analysis_splitters = (
+            self.analyze_io_view.plot_splitter,
+            self.analyze_speed_view.plot_splitter,
+            self.analyze_tetanus_view.plot_splitter,
+        )
+        for splitter in self._analysis_splitters:
+            splitter.splitterMoved.connect(partial(self._sync_plot_split, splitter))
+
         self.preview_view = PreviewView()
         self.debug_view = DebugView(self.app_model)
         self.preferences_view = PreferencesView()
@@ -110,8 +119,11 @@ class AppController:
 
         def connect_analysis(view, *local_actions):
             controller = AnalysisController(self.analysis_session, view, tabs=tabs)
-            shared_actions = tuple(action for action, _ in controller.options.values())
-            self.app_view.set_tab_view_actions(view, shared_actions + local_actions)
+            clipping = view.trace_clipping.action
+            shared_actions = tuple(
+                action for action, _ in controller.options.values() if action is not clipping
+            )
+            self.app_view.set_tab_view_actions(view, clipping, shared_actions + local_actions)
             return controller
 
         self.analyze_io_controller = connect_analysis(self.analyze_io_view)
@@ -146,21 +158,25 @@ class AppController:
             self.preferences_view.stimulus_voltage_limit_spin.value()
         )
 
-    def _layout_splitters(self) -> list[QSplitter]:
-        return [
-            splitter
-            for splitter in self.app_view.findChildren(QSplitter)
-            if splitter.objectName()
-        ]
+    def _sync_plot_split(self, source: QSplitter, *_args) -> None:
+        """Mirror the proportions even when hidden tabs have a different height."""
+        sizes = source.sizes()
+        for splitter in self._analysis_splitters:
+            if splitter is not source:
+                splitter.setSizes(sizes)
 
     def restore_layout(self) -> None:
         """Restore the window geometry, plot splitters, and last workflow tab."""
         geometry = self.settings.value("layout/geometry")
         if isinstance(geometry, QByteArray) and not geometry.isEmpty():
             self.app_view.restoreGeometry(geometry)
-        for splitter in self._layout_splitters():
-            state = self.settings.value(f"layout/splitters/{splitter.objectName()}")
-            if isinstance(state, QByteArray) and not state.isEmpty():
+
+        # Migrate the former IO layout to one shared divider position.
+        state = self.settings.value("layout/splitters/analysis")
+        if state is None:
+            state = self.settings.value("layout/splitters/ioPlotSplitter")
+        if isinstance(state, QByteArray) and not state.isEmpty():
+            for splitter in self._analysis_splitters:
                 splitter.restoreState(state)
 
         tab_name = self.settings.value("layout/tab")
@@ -180,10 +196,11 @@ class AppController:
     def save_layout(self) -> None:
         """Remember the window geometry, plot splitters, and current tab."""
         self.settings.setValue("layout/geometry", self.app_view.saveGeometry())
-        for splitter in self._layout_splitters():
-            self.settings.setValue(
-                f"layout/splitters/{splitter.objectName()}", splitter.saveState()
-            )
+        splitter = next(
+            (item for item in self._analysis_splitters if item.isVisible()),
+            self.analyze_io_view.plot_splitter,
+        )
+        self.settings.setValue("layout/splitters/analysis", splitter.saveState())
         tabs = self.app_view.ui.tabWidget
         if tabs.currentIndex() >= 0:
             self.settings.setValue("layout/tab", tabs.tabText(tabs.currentIndex()))
@@ -485,10 +502,10 @@ class AppController:
         print(state)
 
     def save_stimulus_state(self):
-        self.save_named_state("stimulus", "stim_config")
+        self.save_named_state("design", "stim_config")
 
     def load_stimulus_state(self):
-        self.load_named_state("stimulus", "stim_config")
+        self.load_named_state("design", "stim_config")
 
     def save_protocol_state(self):
         """Save protocol and filter settings together using their existing JSON keys."""
@@ -501,7 +518,7 @@ class AppController:
     def new_experiment(self):
         """Start a fresh experiment after the user confirms discarding current state."""
         dialog = confirmation_box(
-            message="Start a new experiment? Stimulus and protocol settings will be reset, "
+            message="Start a new experiment? Design and protocol settings will be reset, "
             "and currently loaded data will be cleared. Unsaved changes will be lost.",
             title="New experiment",
             parent=self.app_view,
@@ -520,8 +537,8 @@ class AppController:
         """Restore the default stimulus after confirmation."""
         if (
             confirmation_box(
-                message="Reset stimulus settings to their defaults? Current stimulus settings will be lost.",
-                title="Reset stimulus",
+                message="Clear the current design and restore the default design?",
+                title="Clear design",
                 parent=self.app_view,
             ).exec()
             != QMessageBox.StandardButton.Yes
@@ -534,8 +551,8 @@ class AppController:
         """Restore the default protocol and filter settings."""
         if (
             confirmation_box(
-                message="Reset protocol and filter settings to their defaults? Current settings will be lost.",
-                title="Reset protocol",
+                message="Clear the current protocol and restore the default protocol and filter settings?",
+                title="Clear protocol",
                 parent=self.app_view,
             ).exec()
             != QMessageBox.StandardButton.Yes
@@ -600,6 +617,10 @@ class AppController:
             self._show_file_error(operation, f"Invalid settings. {error}", filename)
 
     def _state_filename(self, filename: str, state_name: str) -> str:
+        # Keep the existing file extension for designs saved under the new menu name.
+        if state_name == "design":
+            state_name = "stimulus"
+
         path = Path(filename)
         base_path = path.with_suffix("")
         for suffix in (".stimulus", ".protocol", ".filter"):

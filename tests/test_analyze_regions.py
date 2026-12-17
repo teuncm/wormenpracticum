@@ -102,6 +102,29 @@ def test_shared_region_editor_retains_last_valid_bounds_and_extrema_are_finite(q
 @pytest.mark.parametrize(
     "window_type", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
 )
+def test_marker_preferences_before_loading_data(qt_app, window_type):
+    view = window_type()
+    try:
+        options = view.display_options
+        for action in (options.minimum, options.maximum):
+            assert action.isEnabled()
+            action.trigger()
+            assert not action.isChecked()
+            assert not view.peak_markers.points().size
+
+        data, payload = make_artifact_recording()
+        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        apply_bounds(view)
+        assert not view.peak_markers.points().size
+        options.maximum.trigger()
+        assert view.peak_markers.points().size
+    finally:
+        view.close()
+
+
+@pytest.mark.parametrize(
+    "window_type", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView]
+)
 def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
     data, payload = make_artifact_recording()
     view = window_type()

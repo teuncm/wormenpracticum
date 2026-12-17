@@ -3,9 +3,9 @@
 from collections.abc import Sequence
 
 import pandas as pd
-from PySide6.QtCore import QObject, QPointF, Signal
+from PySide6.QtCore import QObject, QPointF, Qt, Signal
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QSplitter, QWidget
 
 from app.feature.analysis.hover_cursor import (
     CursorPoint,
@@ -64,6 +64,16 @@ class AnalysisTracePanel(QObject):
         # Only the time traces follow the View menu. Result plots keep their grid.
         self.show_grid.toggled.connect(self._set_grid)
         self._set_grid(self.show_grid.isChecked())
+
+    def split_with(self, result: QWidget, name: str) -> QSplitter:
+        """Give the trace and its analysis result equal space by default."""
+        plots = QSplitter(Qt.Orientation.Vertical)
+        plots.setObjectName(name)
+        plots.setChildrenCollapsible(False)
+        plots.addWidget(self.frame)
+        plots.addWidget(result)
+        plots.setSizes([280, 280])
+        return plots
 
     def _set_grid(self, enabled: bool) -> None:
         self.plot.showGrid(x=enabled, y=enabled, alpha=PLOT_GRID_ALPHA_DEFAULT)

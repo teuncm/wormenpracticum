@@ -359,10 +359,14 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert plot.getAxis("left").grid and plot.getAxis("bottom").grid
 
     def visible_actions():
+        visible = [action for action in menu.actions() if action.isVisible()]
+        if len(visible) > 1:
+            separators = [i for i, action in enumerate(visible) if action.isSeparator()]
+            assert separators == [1, len(visible) - 2]
         return [
             action
-            for action in menu.actions()
-            if action.isVisible() and not action.isSeparator()
+            for action in visible
+            if not action.isSeparator()
         ]
 
     try:
@@ -374,19 +378,20 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
 
         view.set_current_tab(preview)
         assert visible_actions() == [
-            view.ui.actionDebug,
-            preview.show_stimulus_onsets,
             preview.trace_clipping.action,
+            preview.show_stimulus_onsets,
             preview.trace_panel.show_cursor,
             preview.trace_panel.show_grid,
             preview.show_all_metadata,
+            view.ui.actionDebug,
         ]
         for analysis_view in views:
             view.set_current_tab(analysis_view)
             options = analysis_view.display_options
             assert visible_actions() == [
-                view.ui.actionDebug, *options.actions, analysis_view.trace_clipping.action,
+                analysis_view.trace_clipping.action, *options.actions,
                 analysis_view.trace_panel.show_cursor, analysis_view.trace_panel.show_grid,
+                view.ui.actionDebug,
             ]
             assert all(action.isCheckable() for action in options.actions)
             assert options.detection_bounds.isChecked()
@@ -423,12 +428,12 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert not preview.onset_lines
         assert preview.trace_clipping.action.isChecked()
         assert visible_actions() == [
-            view.ui.actionDebug,
-            preview.show_stimulus_onsets,
             preview.trace_clipping.action,
+            preview.show_stimulus_onsets,
             preview.trace_panel.show_cursor,
             preview.trace_panel.show_grid,
             preview.show_all_metadata,
+            view.ui.actionDebug,
         ]
 
         preview.show_stimulus_onsets.trigger()
@@ -632,7 +637,7 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
             "save_stimulus_state",
             "show_save_json_dialog",
             "write_metadata",
-            "Save stimulus",
+            "Save design",
             "test.stimulus.json",
         ),
         (

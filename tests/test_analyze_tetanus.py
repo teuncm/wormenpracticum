@@ -85,8 +85,12 @@ def test_tetanus_extrema_per_stimulus_and_pin(tetanus_analysis, show_min, show_m
 
 def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     model, view, _ = tetanus_analysis
+    plot = view.response_plot.plot_widget
+    assert plot.viewRange()[0] == pytest.approx((0.5, 16.5))
+
     data, payload = gen_dummy_recording(0.02, 3, 4)
     model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    assert plot.viewRange()[0] == pytest.approx((0.5, 3.5))
     data, payload = gen_dummy_recording(0.01, 1, 4)
     data = data[["t_(s)", "ai15_(V)", "ai0_(V)"]]
     data["ai15_(V)"] = np.nan
@@ -100,12 +104,13 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     assert not view.peak_markers.points().size
     assert not view.response_plot.points.points().size
     model.clear_experiment_data()
+    assert plot.viewRange()[0] == pytest.approx((0.5, 16.5))
     assert view.curve.getData()[0] is None
     assert view.pin_selector.count() == 0
     assert len(view.peak_markers.points()) == 0
     assert not view.response_plot.points.points().size
-    assert not view.display_options.minimum.isEnabled()
-    assert not view.display_options.maximum.isEnabled()
+    assert view.display_options.minimum.isEnabled()
+    assert view.display_options.maximum.isEnabled()
 
 
 @pytest.mark.parametrize("metadata", [{}, {"stimulus_size_samples": 0}])
@@ -118,7 +123,7 @@ def test_tetanus_keeps_full_traces_when_boundaries_are_missing(
     np.testing.assert_array_equal(view.curve.getOriginalDataset()[1], data["ai0_(V)"])
     assert len(view.peak_markers.points()) == 0
     assert not view.response_plot.points.points().size
-    assert not view.display_options.minimum.isEnabled()
+    assert view.display_options.minimum.isEnabled()
     assert not view.stimuli_selector.isEnabled()
     assert "Peak markers unavailable:" in view.recording_status.text()
 

@@ -9,7 +9,12 @@ APP_TITLE = "Wormenpracticum"
 
 # Number of recordings listed under File > Recent recordings
 MAX_RECENT_RECORDINGS = 8
-ZOOM_SLIDER_STEPS = 200
+
+# Preserve slider sensitivity as the analysis range grows by powers of ten.
+ZOOM_STEPS_PER_DECADE = 100
+ANALYSIS_ZOOM_DECADES = 3
+ANALYSIS_ZOOM_STEPS = ANALYSIS_ZOOM_DECADES * ZOOM_STEPS_PER_DECADE
+ANALYSIS_MAX_ZOOM = 10 ** ANALYSIS_ZOOM_DECADES
 
 # Margin and spacing for layouts
 VIEW_MARGIN_DEFAULT = 20

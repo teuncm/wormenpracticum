@@ -49,11 +49,21 @@ class TetanusResponsePlot(QWidget):
         measurements: list[StimulusPeaks],
         *,
         mode: Measurement,
+        recording_loaded: bool = True,
         preserve_range: bool = False,
     ) -> None:
         """Keep the original stimulus numbers, including gaps in the selection."""
         self._mode = mode
         self.plot_widget.setLabel("left", f"Response ({mode.value.lower()})", units="V")
+
+        # Keep the recording's axis when the detection range has no valid peaks.
+        axis = self.plot_widget.getAxis("bottom")
+        if not recording_loaded:
+            axis.setTicks([[(n, str(n)) for n in range(1, 17)]])
+            self._view_box.fit_x(0.5, 16.5)
+        else:
+            axis.setTicks(None)
+
         numbers = []
         voltages = []
         times = []

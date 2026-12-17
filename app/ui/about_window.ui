@@ -43,11 +43,13 @@ Hardware
 • 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2
 
 Filter types (SciPy)
-• Gaussian smoothing — centred kernel, standard deviation in ms
-• Median correction — subtracts each channel's median voltage
-• Polarity inversion — reverses the voltage sign on all pins
+• Polarity inversion reverses the voltage sign on all pins
+• Gaussian smoothing uses a centred kernel with standard deviation in ms
+• Median correction subtracts each channel's median voltage
 
-Filters always start from the original recording.</string>
+Filter pipeline
+Original data → Polarity inversion → Gaussian smoothing → Median correction → Filtered data
+Disabled filters are skipped.</string>
      </property>
     </widget>
    </item>

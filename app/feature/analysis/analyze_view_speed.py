@@ -1,9 +1,8 @@
 import pandas as pd
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
-    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -108,13 +107,8 @@ class AnalyzeSpeedView(QWidget):
         timing_layout.addWidget(timing_panel, 1)
         timing_layout.addWidget(self.pin_distance)
 
-        plots = QSplitter(Qt.Orientation.Vertical)
-        plots.setObjectName("speedPlotSplitter")
-        plots.setChildrenCollapsible(False)
-        plots.addWidget(self.trace_panel.frame)
-        plots.addWidget(timing_section)
-        plots.setSizes([280, 240])
-        self.ui.rightLayout.addWidget(plots, 1)
+        self.plot_splitter = self.trace_panel.split_with(timing_section, "speedPlotSplitter")
+        self.ui.rightLayout.addWidget(self.plot_splitter, 1)
 
         self.curves = self.trace_panel.stack.curves
         self.pin_labels = self.trace_panel.stack.labels
@@ -245,8 +239,6 @@ class AnalyzeSpeedView(QWidget):
         ]
         show_traces = bool(self._responses and channels)
         self.vertical_zoom.setEnabled(show_traces)
-        self.display_options.minimum.setEnabled(show_traces)
-        self.display_options.maximum.setEnabled(show_traces)
 
         data = self._data
         if data is None or not show_traces:
@@ -319,6 +311,9 @@ class AnalyzeSpeedView(QWidget):
 
     def update_peak_markers(self) -> None:
         """Mark selected extrema for every pin without resetting plot zoom."""
+        if self._data is None:
+            return
+
         draw_pin_extrema(
             self.peak_markers,
             self._extrema,

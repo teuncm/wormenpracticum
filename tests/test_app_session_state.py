@@ -101,6 +101,36 @@ def test_missing_recent_recording_is_reported_and_removed(tmp_path, messages):
         app.processEvents()
 
 
+def test_analysis_tabs_share_plot_divider():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    window = controller.app_view
+    views = (
+        controller.analyze_io_view,
+        controller.analyze_speed_view,
+        controller.analyze_tetanus_view,
+    )
+    try:
+        window.show()
+        for view in views:
+            window.set_current_tab(view)
+            app.processEvents()
+            top, bottom = view.plot_splitter.sizes()
+            assert abs(top - bottom) <= 1
+
+        splitter = views[-1].plot_splitter
+        splitter.moveSplitter(top - 50, 1)
+        expected = splitter.sizes()
+        assert expected[0] < expected[1]
+        for view in views:
+            window.set_current_tab(view)
+            app.processEvents()
+            assert view.plot_splitter.sizes() == expected
+    finally:
+        window.close()
+        app.processEvents()
+
+
 def test_layout_is_restored_after_restart():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
@@ -126,6 +156,9 @@ def test_layout_is_restored_after_restart():
         assert restored.app_view.geometry() == geometry
         restored_splitter = restored.app_view.findChild(QSplitter, "speedPlotSplitter")
         assert restored_splitter.sizes() == sizes
+        restored.app_view.set_current_tab(restored.analyze_io_view)
+        app.processEvents()
+        assert restored.analyze_io_view.plot_splitter.sizes() == sizes
     finally:
         restored.app_view.close()
         app.processEvents()

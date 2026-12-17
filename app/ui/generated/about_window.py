@@ -67,11 +67,13 @@ class Ui_AboutWindow(object):
 "\u2022 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2\n"
 "\n"
 "Filter types (SciPy)\n"
-"\u2022 Gaussian smoothing \u2014 centred kernel, standard deviation in ms\n"
-"\u2022 Median correction \u2014 subtracts each channel's median voltage\n"
-"\u2022 Polarity inversion \u2014 reverses the voltage sign on all pins\n"
+"\u2022 Polarity inversion reverses the voltage sign on all pins\n"
+"\u2022 Gaussian smoothing uses a centred kernel with standard deviation in ms\n"
+"\u2022 Median correction subtracts each channel's median voltage\n"
 "\n"
-"Filters always start from the original recording.", None))
+"Filter pipeline\n"
+"Original data \u2192 Polarity inversion \u2192 Gaussian smoothing \u2192 Median correction \u2192 Filtered data\n"
+"Disabled filters are skipped.", None))
         self.projectLinksLabel.setText(QCoreApplication.translate("AboutWindow", u"<a href=\"https://github.com/teuncm/wormenpracticum/issues\">Report a bug</a> \u00b7 <a href=\"https://github.com/teuncm/wormenpracticum\">GitHub project</a>", None))
     # retranslateUi
 
