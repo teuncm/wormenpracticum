@@ -13,6 +13,7 @@ from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
 from app.feature.analysis.preview_view import PreviewView
 from app.feature.analysis.recording_layout import RecordingLayout
+from app.feature.analysis.vertical_scale import default_total_amplitude
 from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.view_helpers import Blocker
 
@@ -37,12 +38,27 @@ class AnalysisSession:
     def __init__(self, model: AppModel):
         self.model = model
         self._controllers: list[AnalysisController] = []
+        self._automatic_scale_v: float | None = None
 
         model.state_changed.connect(self._model_changed)
         model.analysis.selection_changed.connect(self._selection_changed)
         model.analysis.option_changed.connect(self._option_changed)
 
+    @property
+    def automatic_scale_v(self) -> float | None:
+        """Share one fitted half-span across tabs, independent of later filtering."""
+        if self._automatic_scale_v is None:
+            data = self.model.raw_data_df
+            if data is None or data.empty:
+                return None
+            channels = (data[key].to_numpy(dtype=float) for key in data if key != "t_(s)")
+            self._automatic_scale_v = default_total_amplitude(channels, 1) / 2
+        return self._automatic_scale_v
+
     def _model_changed(self, changes: Change) -> None:
+        if changes & Change.RECORDING:
+            self._automatic_scale_v = None
+
         if changes & (Change.RECORDING | Change.LAYOUT):
             update = DrawUpdate.RECORDING
         elif changes & Change.SAMPLES:
@@ -70,6 +86,7 @@ class AnalysisSession:
             slider.setValue(analysis.zoom_position)
         slider.valueChanged.connect(analysis.set_zoom_position)
         analysis.zoom_changed.connect(controller.sync_zoom)
+        analysis.scale_changed.connect(partial(controller.request, DrawUpdate.ZOOM))
 
         view.display_selection_changed.connect(
             partial(analysis.select, origin=controller)
@@ -187,6 +204,9 @@ class AnalysisController:
         # A filter refresh reuses the layout, so a deferred save still needs
         # its text update. A full refit already refreshes that text in set_data.
         model = self.session.model
+        if pending & (DrawUpdate.RECORDING | DrawUpdate.ZOOM):
+            view.trace_panel.scale_v = model.analysis.manual_scale_v or self.session.automatic_scale_v
+
         refit = pending & (DrawUpdate.RECORDING | DrawUpdate.SELECTION)
         if (
             isinstance(view, PreviewView)

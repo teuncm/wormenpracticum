@@ -1445,6 +1445,69 @@ def test_sample_rate_si_preference_defaults_on_and_reformats_existing_labels(mon
         app.processEvents()
 
 
+def test_analysis_scale_follows_recordings_and_remembers_manual_value(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    settings = FakeSettings()
+    monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
+    controller = AppController()
+    try:
+        preferences = controller.preferences_view
+        spin = preferences.analysis_scale_spin
+        auto = preferences.analysis_scale_auto
+        assert auto.isChecked() and not spin.isEnabled()
+        assert spin.value() == 1
+
+        model = controller.app_model
+        data, saved = gen_dummy_recording(0.02, 3, 4)
+        data.iloc[:, 1:] = -0.25
+        model.update_recording(data, saved["metadata"], saved["experiment_config"])
+        assert spin.value() == pytest.approx(0.3)
+
+        preview = controller.preview_view
+        controller.app_view.set_current_tab(preview)
+        preview.vertical_zoom.slider.setValue(100)
+        preview.plot_widget.setXRange(0.002, 0.008, padding=0)
+        times = preview.plot_widget.viewRange()[0]
+        auto.setChecked(False)
+        assert spin.isEnabled() and spin.value() == pytest.approx(0.3)
+        spin.setValue(0.125)
+        assert preview.trace_panel.spacing == pytest.approx(0.025)
+        assert preview.plot_widget.viewRange()[0] == pytest.approx(times)
+
+        data.iloc[:, 1:] = 0.5
+        model.update_recording(data, saved["metadata"], saved["experiment_config"])
+        assert spin.value() == 0.125
+        for view in (
+            controller.analyze_io_view,
+            controller.analyze_speed_view,
+            controller.analyze_tetanus_view,
+        ):
+            controller.app_view.set_current_tab(view)
+            assert view.trace_panel.spacing == pytest.approx(0.025)
+
+        auto.setChecked(True)
+        assert spin.value() == pytest.approx(0.6)
+        assert controller.analyze_tetanus_view.trace_panel.spacing == pytest.approx(0.12)
+        filtered = data.copy()
+        filtered.iloc[:, 1:] *= 0.5
+        model.update_filtered_data(filtered)
+        assert spin.value() == pytest.approx(0.6)
+        auto.setChecked(False)
+        spin.setValue(0.002)
+    finally:
+        controller.app_view.close()
+        app.processEvents()
+
+    restored = AppController()
+    try:
+        assert not restored.preferences_view.analysis_scale_auto.isChecked()
+        assert restored.preferences_view.analysis_scale_spin.value() == 0.002
+        assert restored.app_model.analysis.manual_scale_v == 0.002
+    finally:
+        restored.app_view.close()
+        app.processEvents()
+
+
 def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
     app = QApplication.instance() or QApplication([])
     settings = FakeSettings()

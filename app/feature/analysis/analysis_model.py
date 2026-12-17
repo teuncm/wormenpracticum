@@ -24,6 +24,7 @@ class AnalysisModel(Model):
     option_changed = Signal(str, bool)
     pin_spacing_changed = Signal(float)
     zoom_changed = Signal(int)
+    scale_changed = Signal()
     measurement_changed = Signal(str, object)
 
     def __init__(self, parent: QObject):
@@ -41,6 +42,7 @@ class AnalysisModel(Model):
         }
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
         self._zoom_position = 0
+        self._manual_scale_v: float | None = None
         self._measurements = DEFAULT_MEASUREMENTS.copy()
 
     def measurement(self, analysis: str) -> Measurement:
@@ -52,6 +54,19 @@ class AnalysisModel(Model):
         if self._measurements[analysis] != measurement:
             self._measurements[analysis] = measurement
             self.measurement_changed.emit(analysis, measurement)
+
+    @property
+    def manual_scale_v(self) -> float | None:
+        """Return the per-pin voltage at 1×, or None for automatic fitting."""
+        return self._manual_scale_v
+
+    @model_update
+    def set_manual_scale(self, voltage: float | None) -> None:
+        if voltage is not None and (not isfinite(voltage) or voltage <= 0):
+            raise ValueError("Analysis scale must be positive and finite.")
+        if voltage != self._manual_scale_v:
+            self._manual_scale_v = voltage
+            self.scale_changed.emit()
 
     @property
     def zoom_position(self) -> int:

@@ -32,6 +32,7 @@ from app.feature.stimulus.stimulus_controller import StimulusController
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared import data_dialog, data_io
 from app.shared.constants import (
+    DEFAULT_ANALYSIS_SCALE_V,
     DEFAULT_FILTER_CONFIG,
     DEFAULT_LIMIT_V,
     DEFAULT_PIN_SPACING_MM,
@@ -145,6 +146,14 @@ class AppController:
         self.preferences_view.set_sample_rate_si(sample_rate_si)
         self.protocol_view.set_sample_rate_si(sample_rate_si)
         self.preview_view.set_sample_rate_si(sample_rate_si)
+
+        auto = bool(self.settings.value("ui/analysis_scale_auto", True, bool))
+        voltage = cast(float, self.settings.value("ui/analysis_scale_v", DEFAULT_ANALYSIS_SCALE_V, float))
+        self.preferences_view.set_analysis_scale(voltage, auto)
+        self.app_model.analysis.set_manual_scale(
+            None if auto else self.preferences_view.analysis_scale_spin.value()
+        )
+        self._show_automatic_scale()
 
         spacing_mm = cast(
             float, self.settings.value("hardware/pin_spacing_mm", DEFAULT_PIN_SPACING_MM, float)
@@ -272,6 +281,18 @@ class AppController:
         self.protocol_view.set_sample_rate_si(enabled)
         self.preview_view.set_sample_rate_si(enabled)
 
+    def _show_automatic_scale(self) -> None:
+        if self.app_model.analysis.manual_scale_v is None:
+            voltage = self.analysis_session.automatic_scale_v or DEFAULT_ANALYSIS_SCALE_V
+            self.preferences_view.set_analysis_scale(voltage, True)
+
+    def update_analysis_scale_preference(self, voltage: float, auto: bool) -> None:
+        self.settings.setValue("ui/analysis_scale_auto", auto)
+        if not auto:
+            self.settings.setValue("ui/analysis_scale_v", voltage)
+        self.app_model.analysis.set_manual_scale(None if auto else voltage)
+        self._show_automatic_scale()
+
     def update_pin_spacing_preference(self, spacing_mm: float) -> None:
         self.app_model.analysis.set_pin_spacing(spacing_mm)
         self.settings.setValue("hardware/pin_spacing_mm", spacing_mm)
@@ -322,6 +343,8 @@ class AppController:
             self.update_sample_rate_si_preference
         )
         self.preferences_view.pin_spacing_changed.connect(self.update_pin_spacing_preference)
+        self.preferences_view.analysis_scale_changed.connect(self.update_analysis_scale_preference)
+        self.app_model.recording_changed.connect(self._show_automatic_scale)
         self.preferences_view.stimulus_voltage_limit_changed.connect(
             self.update_stimulus_voltage_limit_preference
         )

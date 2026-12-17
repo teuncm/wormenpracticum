@@ -42,6 +42,7 @@ class AnalysisTracePanel(QObject):
         self.stack = RecordingTraceStack(self.plot, self.clipping)
         self.offsets: list[float] = []
         self.spacing = 0.0
+        self.scale_v: float | None = None
         self._stacked = stacked
         self._scaling = False
         if not stacked:
@@ -109,7 +110,7 @@ class AnalysisTracePanel(QObject):
         self.cursor.hide()
         if refit_amplitude:
             set_sample_zoom_limit(self.plot, data, metadata)
-            if not preserve_range and data is not None and channels:
+            if self.scale_v is None and not preserve_range and data is not None and channels:
                 count = len(channels) if self._stacked else 1
                 self.zoom.fit_amplitude(data, channels, count)
 
@@ -131,7 +132,11 @@ class AnalysisTracePanel(QObject):
         if not count:
             self.offsets = []
             return
-        amplitude = self.zoom.visible_amplitude
+        amplitude = (
+            self.zoom.visible_amplitude
+            if self.scale_v is None
+            else 2 * self.scale_v * count / self.zoom.factor
+        )
         self.spacing, self.offsets = vertical_pin_layout(amplitude, count)
         if self._stacked:
             position_stacked_traces(self.stack.curves, self.stack.labels, self.offsets)
