@@ -1,7 +1,6 @@
 """Verify the synthetic IO sweep against the recording analysis path."""
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from app.feature.analysis.recording_layout import split_stimulus_responses
@@ -58,11 +57,10 @@ def test_io_sweep_aligns_biphasic_artifacts_and_delays_responses(
 
 
 def test_saved_io_sweep_gives_a_threshold_of_point_six_volts(tmp_path):
-    csv_path, json_path = write_io_recording(tmp_path / "io_stimulus.csv")
-    data = data_io.read_data(csv_path)
-    assert isinstance(data, pd.DataFrame), data
-    recording = data_io.read_recording_metadata(json_path, row_count=len(data))
-    assert not isinstance(recording, str), recording
+    path = write_io_recording(tmp_path / "io_stimulus.worm")
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    data, recording = result
     metadata, config = recording.metadata, recording.config
 
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)

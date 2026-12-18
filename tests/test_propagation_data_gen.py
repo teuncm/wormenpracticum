@@ -1,7 +1,6 @@
 """Verify propagation timing and compatibility with stimulus analysis."""
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from app.feature.analysis.recording_layout import split_stimulus_responses
@@ -48,11 +47,10 @@ def test_peak_and_trough_propagate_without_changing_shape(divider):
 
 
 def test_written_recording_can_be_loaded_and_split(tmp_path):
-    csv_path, json_path = write_propagation_recording(tmp_path / "propagation.csv")
-    data = data_io.read_data(csv_path)
-    assert isinstance(data, pd.DataFrame), data
-    recording = data_io.read_recording_metadata(json_path)
-    assert not isinstance(recording, str), recording
+    path = write_propagation_recording(tmp_path / "propagation.worm")
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    data, recording = result
     metadata, config = recording.metadata, recording.config
     responses = split_stimulus_responses(data, "ai15_(V)", metadata, config)
     assert len(responses) == 10

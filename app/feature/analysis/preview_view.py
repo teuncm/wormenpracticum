@@ -19,10 +19,7 @@ from app.feature.analysis.range_selection_editor import (
 )
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.trace_panel import AnalysisTracePanel
-from app.shared.recording_metadata import (
-    recording_csv_filename,
-    recording_duration_s,
-)
+from app.shared.recording_metadata import recording_duration_s
 from app.shared.view_helpers import (
     plot_scene,
     set_optional_text,
@@ -134,8 +131,8 @@ class PreviewView(QWidget):
     def set_recording_metadata(self, metadata: dict) -> None:
         """Display available recording details without rebuilding the plot."""
         self._recording_metadata = metadata.copy()
-        if self._data is not None and not metadata.get("metadata_file"):
-            self._recording_metadata["metadata_file"] = "No JSON file attached"
+        if self._data is not None and not metadata.get("experiment_file"):
+            self._recording_metadata["experiment_file"] = "Unsaved recording"
 
         if "sample_rate_hz" in metadata and "duration_s" not in metadata:
             sample_count = metadata.get("total_samples")
@@ -151,8 +148,7 @@ class PreviewView(QWidget):
     def _render_metadata(self) -> None:
         """Show the essentials by default and keep the original fields available."""
         summary_fields = {
-            "data_file": "File",
-            "metadata_file": "Metadata file",
+            "experiment_file": "File",
             "recorded_at": "Recorded at",
             "device_name": "Device",
             "sample_rate_hz": "Sample rate",
@@ -160,6 +156,8 @@ class PreviewView(QWidget):
             "stimulus_count": "Stimuli",
         }
         detail_fields = {
+            "data_file": "Raw data",
+            "metadata_file": "Metadata file",
             "samples_per_stimulus": "Samples per stimulus",
             "total_samples": "Samples",
             "column_to_pin": "Pin channels",
@@ -183,8 +181,6 @@ class PreviewView(QWidget):
                 if not expanded:
                     continue
                 value = "Unknown"
-            elif key == "data_file" and isinstance(value, str) and value:
-                value = recording_csv_filename(value)
             elif key == "recorded_at" and isinstance(value, str) and not expanded:
                 try:
                     value = datetime.fromisoformat(value).strftime("%Y-%m-%d %H:%M:%S")

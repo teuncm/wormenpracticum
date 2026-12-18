@@ -91,12 +91,12 @@ class AppModel(Model):
         self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
 
     def recording_settings(self) -> AnalysisSettings:
-        """Only the filters that produced the plotted samples belong in the sidecar."""
+        """Only the filters that produced the plotted samples belong in the experiment."""
         return self.analysis.snapshot(self.applied_filter_config or DEFAULT_FILTER_CONFIG)
 
     @property
     def has_unsaved_recording(self) -> bool:
-        """Only writing the samples to CSV protects a newly acquired recording."""
+        """Exporting a CSV leaves a newly acquired recording unsaved."""
         return self._raw_unsaved
 
     def unsaved_changes(self) -> Change:
@@ -278,38 +278,35 @@ class AppModel(Model):
         df: pd.DataFrame | None,
         metadata: dict,
         config: dict,
-        *,
-        from_file: bool = False,
     ) -> None:
         """Replace both frames, the recorded settings and the clock in one operation."""
         raw = _frame_snapshot(df)
         state = replace(self._state, raw=raw, filtered=raw, applied=None)
         state = self._with_layout(state, metadata, config)
-        self._raw_unsaved = raw is not None and not from_file
+        self._raw_unsaved = raw is not None
         self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
         self._commit(state, Change.RECORDING)
 
     @model_update
     def restore_recording(
-        self, raw: pd.DataFrame, document: RecordingDocument, *, metadata_only: bool = False
+        self, raw: pd.DataFrame, document: RecordingDocument, *, experiment_file: str | None = None
     ) -> None:
         """Compute from raw samples before publishing any loaded settings or plots."""
-        mapping = document.recording.column_to_pin or {}
-        if len(raw) != document.recording.total_samples:
-            raise ValueError("Sample count does not match the loaded recording.")
-        if not set(mapping).issubset(raw.columns):
-            raise ValueError("The pin mapping refers to missing CSV columns.")
+        document.recording.validate_frame(raw)
+
         settings = document.analysis
         filters = settings.filters
         # Resolve the incoming clock before applying filters. A clock change
         # invalidates results belonging to the previous recording only.
         state = replace(self._state, raw=_frame_snapshot(raw), filtered=raw, applied=None)
-        state = self._with_layout(state, document.metadata, document.config)
+        metadata = document.metadata
+        if experiment_file is not None:
+            metadata["experiment_file"] = experiment_file
+        state = self._with_layout(state, metadata, document.config)
         filtered = filter_recording(raw, filters, state.rate_hz)
         state = replace(state, filtered=filtered, filters=filters, applied=filters)
         self.analysis.restore(settings)
-        if not metadata_only:
-            self._raw_unsaved = False
+        self._raw_unsaved = False
         self._saved_analysis = settings
         self._saved_filters = filters
         self._commit(state, Change.RECORDING | Change.FILTER | Change.ANALYSIS)
@@ -349,11 +346,10 @@ class AppModel(Model):
         self._commit(self._with_layout(self._state, metadata, config), Change.LAYOUT)
 
     @model_update
-    def mark_recording_saved(self, metadata: dict, *, metadata_only: bool = False) -> None:
+    def mark_recording_saved(self, metadata: dict) -> None:
         """A save can add file details, but cannot silently change the recording layout."""
         details = self._state.metadata | copy.deepcopy(metadata)
 
-        # A standalone save may add the sample rate inferred from the CSV.
         layout_keys = (
             "stimulus_count",
             "samples_per_stimulus",
@@ -367,10 +363,8 @@ class AppModel(Model):
         ):
             raise ValueError("Saving cannot change the recording layout.")
 
-        # A JSON-only save cannot protect new samples. The sidecar contains
-        # the recorded setup, which may differ from the current editors.
-        if not metadata_only:
-            self._raw_unsaved = False
+        # The archived setup may differ from the current Design and Record tabs.
+        self._raw_unsaved = False
         self._saved_analysis = self.recording_settings()
         if self.filter_config == self._saved_analysis.filters:
             self._saved_filters = self.filter_config

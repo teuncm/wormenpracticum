@@ -104,20 +104,17 @@ def gen_io_recording(
 
 
 def write_io_recording(
-    output_path: Path | str = "data/io_stimulus.csv", **options
-) -> tuple[Path, Path]:
-    """Save the sweep and its JSON sidecar for File → Load data."""
-    csv_path = Path(output_path)
-    if csv_path.suffix.lower() != ".csv":
-        raise ValueError("output_path must end in .csv")
+    output_path: Path | str = "data/io_stimulus.worm", **options
+) -> Path:
+    """Save the sweep as a .worm experiment."""
 
     data, payload = gen_io_recording(**options)
-    return write_simulation(csv_path, data, payload, "io_stimulus")
+    return write_simulation(Path(output_path), data, payload, "io_stimulus")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("data/io_stimulus.csv"))
+    parser.add_argument("--output", type=Path, default=Path("data/io_stimulus.worm"))
     parser.add_argument(
         "--duration", type=float, default=0.02, help="Seconds per stimulus"
     )
@@ -134,7 +131,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        csv_path, json_path = write_io_recording(
+        path = write_io_recording(
             args.output,
             duration_s=args.duration,
             stimulus_count=args.stimuli,
@@ -145,7 +142,7 @@ def main() -> None:
         )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Wrote {csv_path} and {json_path}")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":

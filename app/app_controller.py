@@ -40,7 +40,6 @@ from app.shared.constants import (
     MAX_RECENT_RECORDINGS,
 )
 from app.shared.plot_theme import set_plot_theme
-from app.shared.recording_metadata import recording_csv_filename
 from app.shared.recording_schema import FileDetails, RecordingDocument
 from app.shared.settings import create_app_settings
 from app.shared.settings_schema import (
@@ -228,9 +227,11 @@ class AppController:
             stored = [stored] if stored else []
         if not isinstance(stored, list):
             return []
-        return [path for path in stored if isinstance(path, str) and path][
-            :MAX_RECENT_RECORDINGS
-        ]
+        # Preferences from earlier versions may still list standalone CSV files.
+        return [
+            path for path in stored
+            if isinstance(path, str) and Path(path).suffix.lower() == ".worm"
+        ][:MAX_RECENT_RECORDINGS]
 
     def _set_recent_recordings(self, paths: list[str]) -> None:
         paths = paths[:MAX_RECENT_RECORDINGS]
@@ -258,7 +259,7 @@ class AppController:
         if not Path(path).is_file():
             self._forget_recording(path)
             self._show_file_error(
-                "Load data", "The recording no longer exists at this location.", path
+                "Load experiment", "The experiment no longer exists at this location.", path
             )
             return
         self.load_experiment_data(path)
@@ -268,7 +269,7 @@ class AppController:
         self.app_view.set_recording_name(name)
 
     def _update_recording_title(self) -> None:
-        """Keep the CSV name when only its metadata is replaced."""
+        """Clear the experiment name when recording new samples or clearing the data."""
         if self.app_model.has_unsaved_recording:
             self.app_view.set_recording_name("Unsaved recording")
         elif self.app_model.raw_data_df is None:
@@ -325,8 +326,7 @@ class AppController:
         self.app_view.close_requested.connect(self._confirm_close)
         self.app_view.closing.connect(self.save_layout)
         self.app_model.recording_changed.connect(self._update_recording_title)
-        self.app_view.metadata_load_requested.connect(self.load_experiment_metadata)
-        self.app_view.metadata_save_requested.connect(self.save_recording_metadata)
+        self.app_view.raw_export_requested.connect(self.export_raw_data)
 
         self.app_view.new_experiment_requested.connect(self.new_experiment)
         self.app_view.data_clear_requested.connect(self.clear_experiment_data)
@@ -423,37 +423,75 @@ class AppController:
             dialog.setDetailedText(str(path))
         dialog.exec()
 
-    def save_experiment_data(self):
-        """Save the raw recording and its metadata beside one another."""
-        filename = data_dialog.show_save_dialog()
-        if filename is None:
+    def save_experiment_data(self) -> None:
+        """Save the recorded setup, raw samples and applied analysis together."""
+        model = self.app_model
+        if model.raw_data_df is None:
+            self._show_file_error("Save experiment", "There is no recording to save.")
             return
 
+        filename = data_dialog.show_save_dialog()
+        if not filename:
+            return
+
+        path = Path(filename).absolute()
+        if not path.suffix:
+            path = path.with_suffix(".worm")
+
+        # Snapshot after the dialog closes so completed filter jobs are included.
+        raw = model.raw_data_df
+        if raw is None:
+            self._show_file_error("Save experiment", "There is no recording to save.", path)
+            return
+        try:
+            document = RecordingDocument.capture(
+                FileDetails.current(path),
+                model.experiment_metadata,
+                model.recording_layout(),
+                model.recording_settings(),
+                len(raw),
+                model.recording_rate_hz,
+            )
+        except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
+            self._show_file_error("Save experiment", f"Could not prepare settings. {error}", path)
+            return
+
+        error = data_io.write_experiment(path, raw, document)
+        if error:
+            self._show_file_error("Save experiment", error, path)
+            return
+
+        model.mark_recording_saved(document.metadata | {"experiment_file": path.name})
+        self._remember_recording(path)
+        self._set_recording_title(path.name)
+        self._show_saved_file("Experiment saved", path)
+
+    def export_raw_data(self) -> None:
+        """Export the original samples while leaving the active experiment unchanged."""
         raw = self.app_model.raw_data_df
         if raw is None:
-            self._show_file_error("Save data", "There is no recording to save.", filename)
+            self._show_file_error("Export raw data", "There is no recording to export.")
             return
 
-        data_path = Path(filename).absolute()
-        metadata_path = data_path.with_suffix(".json")
-        locations = f"Data (CSV)\n{data_path}\n\nMetadata (JSON)\n{metadata_path}"
-        try:
-            payload = self._recording_metadata_payload(data_path.name, metadata_path.name)
-        except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
-            self._show_file_error("Save data", f"Could not prepare metadata. {error}", locations)
+        filename = data_dialog.show_export_dialog()
+        if not filename:
             return
 
-        msg = data_io.write_recording(data_path, raw, payload.to_dict())
-        if msg:
-            self._show_file_error("Save data", msg, locations)
+        path = Path(filename).absolute()
+        if not path.suffix:
+            path = path.with_suffix(".csv")
+        error = data_io.export_raw_csv(path, raw)
+        if error:
+            self._show_file_error("Export raw data", error, path)
             return
 
-        self.app_model.mark_recording_saved(payload.metadata)
-        self._remember_recording(data_path)
-        self._set_recording_title(data_path.name)
-        QApplication.clipboard().setText(str(data_path))
+        self._show_saved_file("Raw data exported", path)
 
-        dialog = info_box(title="Recording saved", message=locations)
+    @staticmethod
+    def _show_saved_file(title: str, path: Path) -> None:
+        """Keep the saved location easy to copy or paste into another program."""
+        QApplication.clipboard().setText(str(path))
+        dialog = info_box(title=title, message=str(path))
         dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -461,80 +499,37 @@ class AppController:
         )
         dialog.exec()
 
-    def load_experiment_data(self, filename: str | None = None):
-        """Load a recording and its JSON sidecar, then open Preview."""
+    def load_experiment_data(self, filename: str | None = None) -> None:
+        """Validate both archive members before asking to discard any current work."""
         if filename is None:
             filename = data_dialog.show_load_dialog()
-        if filename is None:
+        if not filename:
             return
 
-        df = data_io.read_data(filename)
-        if isinstance(df, str):
-            self._show_file_error("Load data", df, filename)
+        path = Path(filename).absolute()
+        result = data_io.read_experiment(path)
+        if isinstance(result, str):
+            self._show_file_error("Load experiment", result, path)
             return
 
-        data_path = Path(filename).absolute()
-        metadata_path = data_path.with_suffix(".json")
-        if not self._restore_recording(df, metadata_path if metadata_path.exists() else None):
+        # The editable Design and Record tabs remain independent of the recording.
+        if not self._confirm_discard(
+            "Load experiment",
+            "Load the selected experiment?",
+            affected=Change.RECORDING | Change.FILTER | Change.ANALYSIS,
+        ):
             return
 
-        self._remember_recording(data_path)
-        self._set_recording_title(data_path.name)
-        self.app_view.set_current_tab(self.preview_view)
-
-    def load_experiment_metadata(self):
-        """Attach selected recording JSON to the current data and refresh analysis."""
-        data = self.app_model.raw_data_df
-        if data is None:
-            self._show_file_error("Load metadata", "Load the recording data first.")
-            return
-        filename = data_dialog.show_load_json_dialog()
-        if filename is None:
-            return
-        self._restore_recording(data, Path(filename), metadata_only=True)
-
-    def _restore_recording(
-        self, data, path: Path | None, *, metadata_only: bool = False
-    ) -> bool:
-        """Validate the selected file before asking to replace the current work."""
-        operation = "Load metadata" if metadata_only else "Load data"
-        document = None
-        if path is not None:
-            document = data_io.read_recording_metadata(path, row_count=len(data))
-            if isinstance(document, str):
-                self._show_file_error(operation, document, path)
-                return False
-
-        # Loading a recording leaves the editable design and protocol intact.
-        affected = Change.FILTER | Change.ANALYSIS
-        if not metadata_only:
-            affected |= Change.RECORDING
-        message = (
-            "Load the selected metadata and replace the current analysis settings?"
-            if metadata_only else "Load the selected recording?"
-        )
-        if not self._confirm_discard(operation, message, affected=affected):
-            return False
-
-        if document is None:
-            self.app_model.update_recording(data, {}, {}, from_file=True)
-            return True
-
+        raw, document = result
         try:
-            self.app_model.restore_recording(data, document, metadata_only=metadata_only)
+            self.app_model.restore_recording(raw, document, experiment_file=path.name)
         except (ValueError, TypeError, OverflowError) as error:
-            self._show_file_error(operation, f"Could not restore recording. {error}", path)
-            return False
-        return True
-
-    def save_recording_metadata(self):
-        """Save metadata separately using the same JSON structure as CSV sidecars."""
-        if self.app_model.raw_data_df is None:
-            self._show_file_error("Save metadata", "There is no recording to save.")
+            self._show_file_error("Load experiment", f"Could not restore recording. {error}", path)
             return
-        filename = data_dialog.show_save_json_dialog()
-        if filename is not None:
-            self.save_experiment_metadata(filename)
+
+        self._remember_recording(path)
+        self._set_recording_title(path.name)
+        self.app_view.set_current_tab(self.preview_view)
 
     def save_stimulus_state(self):
         self.save_named_state("design", {"design": encode_design(self.app_model.stim_config)})
@@ -701,39 +696,3 @@ class AppController:
                 break
 
         return str(base_path.with_name(f"{base_path.name}.{state_name}.json"))
-
-    def save_experiment_metadata(self, filename):
-        """Save the recording metadata on its own."""
-        metadata_filename = Path(filename).with_suffix(".json")
-        recorded_name = self.app_model.experiment_metadata.get("data_file")
-        csv_filename = (
-            recording_csv_filename(recorded_name)
-            if isinstance(recorded_name, str) and recorded_name
-            else metadata_filename.with_suffix(".csv").name
-        )
-        try:
-            payload = self._recording_metadata_payload(csv_filename, metadata_filename.name)
-        except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
-            msg = f"Could not prepare metadata. {error}"
-            self._show_file_error("Save metadata", msg, metadata_filename)
-            return msg
-
-        msg = data_io.write_metadata(metadata_filename, payload.to_dict())
-        if msg:
-            self._show_file_error("Save metadata", msg, metadata_filename)
-        else:
-            self.app_model.mark_recording_saved(payload.metadata, metadata_only=True)
-        return msg
-
-    def _recording_metadata_payload(self, csv_filename: str, metadata_filename: str) -> RecordingDocument:
-        """Save the settings behind the plotted result, excluding pending filter edits."""
-        model = self.app_model
-        raw = model.raw_data_df
-        if raw is None:
-            raise ValueError("There is no recording to save.")
-        return RecordingDocument.capture(
-            FileDetails.current(csv_filename, metadata_filename),
-            model.experiment_metadata, model.recording_layout(),
-            model.recording_settings(),
-            len(raw), model.recording_rate_hz,
-        )

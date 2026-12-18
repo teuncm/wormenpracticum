@@ -4,23 +4,22 @@ import numpy as np
 import pandas as pd
 
 from app.feature.analysis.recording_layout import RecordingLayout
-from app.shared.data_io import read_data, read_recording_metadata
+from app.shared.data_io import read_experiment
 from tools.noisy_propagation import gen_noisy_propagation, write_noisy_propagation
 
 
 def test_artifact_and_traveling_response(tmp_path):
-    csv, sidecar = write_noisy_propagation(tmp_path / "example.csv")
-    data = read_data(csv)
-    assert isinstance(data, pd.DataFrame)
-    result = read_recording_metadata(sidecar, row_count=len(data))
-    assert not isinstance(result, str)
+    path = write_noisy_propagation(tmp_path / "example.worm")
+    experiment = read_experiment(path)
+    assert not isinstance(experiment, str), experiment
+    data, result = experiment
     metadata, config = result.metadata, result.config
     layout = RecordingLayout.from_recording(data, metadata, config)
     assert layout.physical_pins == set(range(1, 17))
     assert layout.count == 10
     assert len(layout.voltages) == layout.count
-    assert metadata["data_file"] == csv.name
-    assert metadata["metadata_file"] == sidecar.name
+    assert metadata["data_file"] == "example.csv"
+    assert metadata["metadata_file"] == "example.json"
 
     # Average repeats to separate the reproducible waveform from broadband noise.
     trials = data.iloc[:, 1:].to_numpy().reshape(layout.count, layout.size, 16)

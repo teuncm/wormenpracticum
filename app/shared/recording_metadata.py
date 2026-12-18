@@ -46,11 +46,6 @@ def recording_duration_s(sample_count: int, sample_rate_hz: object) -> float:
     return sample_count / validate_sample_rate(sample_rate_hz)
 
 
-def recording_csv_filename(name: str) -> str:
-    """Add the CSV extension to names from older recording metadata."""
-    return name if name.lower().endswith(".csv") else f"{name}.csv"
-
-
 def recording_pin_channels(metadata: dict) -> dict[str, int]:
     """Return valid pin labels, leaving unmapped channels to the caller."""
     mapping = metadata.get("column_to_pin")
@@ -124,7 +119,7 @@ def stimulus_layout(metadata: dict, row_count: int) -> tuple[int, int, float]:
 
 @dataclass(frozen=True)
 class RecordingMetadata:
-    """Physical recording facts. Bare CSV imports can lack timing or stimulus information."""
+    """Physical recording facts. Historical recordings can lack timing or stimulus information."""
 
     total_samples: int
     recorded_at: str | None = None
@@ -136,6 +131,15 @@ class RecordingMetadata:
     pin_spacing_mm: float | None = None
     column_to_pin: dict[str, int] | None = None
     stimulus_peak_voltages_v: list[float] | None = None
+
+    def validate_frame(self, data: pd.DataFrame) -> None:
+        """Check the recorded channel mapping and sample count against the table."""
+        if data.empty or len(data.columns) < 2 or "t_(s)" not in data:
+            raise ValueError("Expected timestamps and at least one recorded channel.")
+        if len(data) != self.total_samples:
+            raise ValueError("Sample count does not match the loaded recording.")
+        if not set(self.column_to_pin or {}).issubset(data.columns):
+            raise ValueError("The pin mapping refers to missing CSV columns.")
 
     def to_dict(self) -> dict:
         return {

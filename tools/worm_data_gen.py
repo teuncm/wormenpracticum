@@ -4,9 +4,7 @@ import numpy as np
 import pandas as pd
 
 import app.feature.stimulus.signal as sgn
-from app.shared.data_io import (
-    write_data,
-)
+from tools.worm_recording_gen import write_simulation
 
 
 def gen_dummy_data(
@@ -17,8 +15,6 @@ def gen_dummy_data(
 
     # Generate the signals from the same rounded timestamps that are written to CSV.
     timestamps = np.round(np.linspace(0, t_max, num=N, endpoint=False), 5)
-
-    print(timestamps)
 
     t = pd.Series(timestamps, name="t_(s)")
 
@@ -57,9 +53,24 @@ def main():
         num_reps=3,
     )
 
-    file_path = Path("data/test_data.csv")
-    if file_path:
-        write_data(file_path, dummy_df)
+    # The original generator stores each stimulus in its own group of columns.
+    # Stack the groups on one timeline while retaining each output repetition.
+    blocks = [
+        dummy_df.filter(regex=f"^s{i}_").rename(columns=lambda c: c[3:])
+        for i in range(3)
+    ]
+    data = pd.concat(blocks, ignore_index=True)
+    data.insert(0, "t_(s)", np.arange(len(data)) / 100_000)
+    metadata = {
+        "sample_rate_hz": 100_000,
+        "samples_per_stimulus": len(dummy_df),
+        "stimulus_count": len(blocks),
+        "simulation": {"num_i_chan": 3, "num_o_chan": 2, "num_reps": 3},
+    }
+    write_simulation(
+        Path("data/test_data.worm"), data,
+        {"metadata": metadata, "experiment_config": {}}, "worm_data_gen",
+    )
 
 
 if __name__ == "__main__":

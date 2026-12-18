@@ -1,7 +1,6 @@
 """Check artifact timing without changing the propagated response."""
 
 import numpy as np
-import pandas as pd
 import pytest
 
 from app.feature.analysis.recording_layout import split_stimulus_responses
@@ -39,14 +38,13 @@ def test_positive_artifact_precedes_each_wave_by_constant_delay(divider):
             assert samples.min() == pytest.approx(-0.005)
 
 
-def test_artifact_csv_and_metadata_load_into_analysis(tmp_path):
-    csv_path, json_path = write_artifact_recording(
-        tmp_path / "artifact.csv", stimulus_count=2
+def test_artifact_experiment_load_into_analysis(tmp_path):
+    path = write_artifact_recording(
+        tmp_path / "artifact.worm", stimulus_count=2
     )
-    data = data_io.read_data(csv_path)
-    assert isinstance(data, pd.DataFrame), data
-    recording = data_io.read_recording_metadata(json_path)
-    assert not isinstance(recording, str), recording
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    data, recording = result
     metadata, config = recording.metadata, recording.config
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     assert len(responses) == 2

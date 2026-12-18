@@ -34,7 +34,7 @@ def gen_propagation_recording(
 
     Repeat the propagation pattern for every stimulus. Timing is quantized to
     sample indices so the waveform stays identical as it moves across wires.
-    The JSON sidecar supplies the boundaries required by the analysis pages.
+    The experiment metadata supplies the boundaries required by the analysis pages.
     """
     for name, value in (
         ("duration_s", duration_s),
@@ -105,21 +105,18 @@ def gen_propagation_recording(
 
 
 def write_propagation_recording(
-    output_path: Path | str = "data/propagation_recording.csv", **kwargs
-) -> tuple[Path, Path]:
-    """Write the synthetic CSV and matching JSON sidecar for File → Load data."""
-    csv_path = Path(output_path)
-    if csv_path.suffix.lower() != ".csv":
-        raise ValueError("output_path must end in .csv")
+    output_path: Path | str = "data/propagation_recording.worm", **kwargs
+) -> Path:
+    """Save the propagation example as a .worm experiment."""
     data, payload = gen_propagation_recording(**kwargs)
-    return write_simulation(csv_path, data, payload, "propagation_data_gen")
+    return write_simulation(Path(output_path), data, payload, "propagation_data_gen")
 
 
 def main() -> None:
     """Generate example data with configurable response size and propagation delay."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--output", type=Path, default=Path("data/propagation_recording.csv")
+        "--output", type=Path, default=Path("data/propagation_recording.worm")
     )
     parser.add_argument(
         "--duration", type=float, default=0.02, help="Seconds per stimulus"
@@ -143,7 +140,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        csv_path, json_path = write_propagation_recording(
+        path = write_propagation_recording(
             args.output,
             duration_s=args.duration,
             stimulus_count=args.stimuli,
@@ -155,7 +152,7 @@ def main() -> None:
         )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Wrote {csv_path} and {json_path}")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":

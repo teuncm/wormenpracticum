@@ -73,19 +73,15 @@ def test_invalid_recording_parameters(kwargs):
 
 def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
-    csv_path, json_path = write_dummy_recording(
-        tmp_path / "input" / "synthetic.csv", 0.01, 3, 4
-    )
-    expected_data = data_io.read_data(csv_path)
-    assert isinstance(expected_data, pd.DataFrame), expected_data
-    expected_payload = data_io.read_metadata(json_path)
-    assert isinstance(expected_payload, dict), expected_payload
-    document = data_io.read_recording_metadata(json_path)
-    assert not isinstance(document, str)
+    path = write_dummy_recording(tmp_path / "input" / "synthetic.worm", 0.01, 3, 4)
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    expected_data, document = result
+    expected_payload = document.to_dict()
     assert document.file.data_file == "synthetic.csv"
     assert document.file.saved_at and document.file.saved_by
 
-    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(csv_path))
+    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(path))
     monkeypatch.setattr(
         QMessageBox, "exec", lambda dialog: QMessageBox.StandardButton.Ok
     )
@@ -94,17 +90,17 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         controller.load_experiment_data()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, expected_data)
-        assert controller.app_model.experiment_metadata == document.metadata
+        assert controller.app_model.experiment_metadata == document.metadata | {"experiment_file": path.name}
         assert controller.app_model.experiment_config == document.config
         controller.app_model.update_stim_config(StimulusConfig(0.2, 3.0, [], n_steps=7))
-        output_path = tmp_path / "resaved.csv"
+        output_path = tmp_path / "resaved.worm"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(output_path))
         controller.save_experiment_data()
-        saved_data = data_io.read_data(output_path)
-        assert isinstance(saved_data, pd.DataFrame), saved_data
+        saved_result = data_io.read_experiment(output_path)
+        assert not isinstance(saved_result, str), saved_result
+        saved_data, saved_document = saved_result
         pd.testing.assert_frame_equal(saved_data, expected_data)
-        saved = data_io.read_metadata(output_path.with_suffix(".json"))
-        assert isinstance(saved, dict), saved
+        saved = saved_document.to_dict()
         for section in ("recording", "design", "protocol", "simulation", "analysis"):
             assert saved[section] == expected_payload[section]
         assert saved["file"]["data_file"] == "resaved.csv"
@@ -116,19 +112,18 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
 
 def test_csv_precision_round_trip(tmp_path):
     expected, _ = gen_dummy_recording(0.05, 4, 1)
-    csv_path, json_path = write_dummy_recording(tmp_path / "precision.csv", 0.05, 4, 1)
-    actual = data_io.read_data(csv_path)
-    assert isinstance(actual, pd.DataFrame), actual
+    path = write_dummy_recording(tmp_path / "precision.worm", 0.05, 4, 1)
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    actual, document = result
     np.testing.assert_allclose(
         actual.to_numpy(), expected.to_numpy(), rtol=1e-8, atol=1e-10
     )
-    payload = data_io.read_metadata(json_path)
-    assert isinstance(payload, dict), payload
-    assert payload["recording"]["total_samples"] == len(actual)
+    assert document.recording.total_samples == len(actual)
 
 
 def test_generator_cli(tmp_path):
-    output_path = tmp_path / "cli.csv"
+    output_path = tmp_path / "cli.worm"
     result = subprocess.run(
         [
             sys.executable,
@@ -148,9 +143,8 @@ def test_generator_cli(tmp_path):
         check=True,
     )
     assert "Wrote" in result.stdout
-    data = data_io.read_data(output_path)
-    assert isinstance(data, pd.DataFrame), data
+    experiment = data_io.read_experiment(output_path)
+    assert not isinstance(experiment, str), experiment
+    data, document = experiment
     assert data.shape == (156, 17)
-    payload = data_io.read_metadata(output_path.with_suffix(".json"))
-    assert isinstance(payload, dict), payload
-    assert payload["recording"]["stimulus_count"] == 2
+    assert document.recording.stimulus_count == 2

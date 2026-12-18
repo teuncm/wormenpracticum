@@ -2,6 +2,7 @@ import json
 import os
 from datetime import datetime
 from unittest.mock import MagicMock
+from zipfile import ZipFile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -101,14 +102,15 @@ def test_closing_main_window_destroys_owned_windows():
     assert all(spy.count() == 1 for spy in destroyed)
 
 
-def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
+def test_experiment_preserves_raw_samples_and_restores_filtered_analysis(
     monkeypatch, tmp_path, set_detection_bounds
 ):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
-    filename = tmp_path / "standalone.json"
-    monkeypatch.setattr(data_dialog, "show_save_json_dialog", lambda: str(filename))
-    monkeypatch.setattr(data_dialog, "show_load_json_dialog", lambda: str(filename))
+    filename = tmp_path / "analysis.worm"
+    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(filename))
+    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(filename))
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.StandardButton.Ok)
     data, payload = gen_dummy_recording(0.01, 3, 4)
     model = controller.app_model
     model.update_recording(
@@ -119,20 +121,19 @@ def test_metadata_menu_save_load_preserves_samples_and_refreshes_analysis(
     model.update_filtered_data(filtered, applied_config=FilterConfig(0, False, False, invert_polarity=True))
     settings = model.export_state()
     try:
-        controller.app_view.ui.actionSave_metadata.trigger()
-        saved = data_io.read_metadata(filename)
-        assert isinstance(saved, dict), saved
-        assert saved["schema_version"] == 1
-        assert saved["analysis"]["filters"]["invert_polarity"]
-        assert saved["file"]["data_file"] == "legacy-recording.csv"
-        assert saved["file"]["metadata_file"] == "standalone.json"
+        controller.app_view.ui.actionSave_data.trigger()
+        result = data_io.read_experiment(filename)
+        assert not isinstance(result, str), result
+        raw, document = result
+        pd.testing.assert_frame_equal(raw, data)
+        assert document.analysis.filters.invert_polarity
         for key, value in payload["metadata"].items():
-            assert saved["recording"][key] == value
-        model.update_recording_metadata({}, {})
+            assert document.metadata[key] == value
+        model.new_experiment()
         assert controller.analyze_speed_view.ui.stimulusComboBox.count() == 0
 
-        controller.app_view.ui.actionLoad_metadata.trigger()
-        assert model.experiment_metadata == saved["file"] | saved["recording"]
+        controller.app_view.ui.actionLoad_data.trigger()
+        assert model.experiment_metadata == document.metadata | {"experiment_file": filename.name}
         assert model.experiment_config == payload["experiment_config"]
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
@@ -538,64 +539,40 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         app.processEvents()
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "cancel",
-        "invalid_json",
-        "wrong_format",
-        "wrong_count",
-        "sidecar_count",
-        "no_data",
-    ],
-)
-def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
+@pytest.mark.parametrize("case", ["cancel", "invalid_archive", "missing_json", "invalid_json"])
+def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
     data, payload = gen_dummy_recording(0.01, 3, 4)
-    if case != "no_data":
-        model.update_recording(data, payload["metadata"], payload["experiment_config"])
-    csv_path = tmp_path / "recording.csv"
-    filename = csv_path.with_suffix(".json")
-    if case == "sidecar_count":
-        data_io.write_data(csv_path, data)
-    if case == "invalid_json":
-        filename.write_text("invalid json")
-    elif case == "wrong_format":
-        data_io.write_metadata(filename, {"stim_config": {}})
-    else:
-        data_io.write_metadata(filename, {"metadata": {"total_samples": 999}})
+    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    path = tmp_path / "broken.worm"
+    if case == "invalid_archive":
+        path.write_text("invalid archive")
+    elif case != "cancel":
+        with ZipFile(path, "w") as archive:
+            archive.writestr("broken.csv", data.to_csv(index=False))
+            if case == "invalid_json":
+                archive.writestr("broken.json", "{")
+
     monkeypatch.setattr(
-        data_dialog,
-        "show_load_json_dialog",
-        lambda: None if case == "cancel" else str(filename),
+        data_dialog, "show_load_dialog", lambda: None if case == "cancel" else str(path)
     )
     messages = []
-    monkeypatch.setattr(
-        QMessageBox, "exec", lambda dialog: messages.append(dialog.windowTitle())
-    )
-    previous_metadata = model.experiment_metadata
-    previous_config = model.experiment_config
-    previous_data = model.raw_data_df
-    tabs = controller.app_view.ui.tabWidget
-    previous_page = tabs.currentWidget()
+    monkeypatch.setattr(QMessageBox, "exec", lambda dialog: messages.append(dialog.windowTitle()))
+    view = controller.app_view
+    previous_page = view.ui.tabWidget.currentWidget()
     try:
-        if case == "sidecar_count":
-            controller.load_experiment_data(str(csv_path))
-        else:
-            controller.app_view.ui.actionLoad_metadata.trigger()
-        assert model.experiment_metadata == previous_metadata
-        assert model.experiment_config == previous_config
-        if previous_data is None:
-            assert model.raw_data_df is None
-        else:
-            pd.testing.assert_frame_equal(model.raw_data_df, previous_data)
-        assert tabs.currentWidget() is previous_page
-        expected = "Load data" if case == "sidecar_count" else "Load metadata"
-        assert messages == ([] if case == "cancel" else [expected])
+        view.ui.actionLoad_data.trigger()
+        assert model.experiment_metadata == payload["metadata"]
+        assert model.experiment_config == payload["experiment_config"]
+        pd.testing.assert_frame_equal(model.raw_data_df, data)
+        assert model.has_unsaved_recording
+        assert view.ui.tabWidget.currentWidget() is previous_page
+        assert not view.recent_menu.isEnabled()
+        assert messages == ([] if case == "cancel" else ["Load experiment"])
     finally:
-        controller.app_view.deleteLater()
+        view.deleteLater()
         app.processEvents()
 
 
@@ -605,30 +582,23 @@ def test_load_metadata_failure_preserves_recording(monkeypatch, tmp_path, case):
         (
             "save_experiment_data",
             "show_save_dialog",
-            "write_recording",
-            "Save data",
-            "test.csv",
+            "write_experiment",
+            "Save experiment",
+            "test.worm",
         ),
         (
             "load_experiment_data",
             "show_load_dialog",
-            "read_data",
-            "Load data",
+            "read_experiment",
+            "Load experiment",
+            "test.worm",
+        ),
+        (
+            "export_raw_data",
+            "show_export_dialog",
+            "export_raw_csv",
+            "Export raw data",
             "test.csv",
-        ),
-        (
-            "save_recording_metadata",
-            "show_save_json_dialog",
-            "write_metadata",
-            "Save metadata",
-            "test.json",
-        ),
-        (
-            "load_experiment_metadata",
-            "show_load_json_dialog",
-            "read_recording_metadata",
-            "Load metadata",
-            "test.json",
         ),
         (
             "save_stimulus_state",
@@ -652,7 +622,7 @@ def test_file_error_names_the_attempted_operation(
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     controller.app_model.update_recording(pd.DataFrame({"pin1": [0.0]}), {}, {})
-    chosen_path = tmp_path / ("test.csv" if filename.endswith(".csv") else "test.json")
+    chosen_path = tmp_path / filename
     monkeypatch.setattr(data_dialog, chooser, lambda: str(chosen_path))
     monkeypatch.setattr(
         data_io, file_operation, lambda *args, **kwargs: "Permission denied."
@@ -669,8 +639,6 @@ def test_file_error_names_the_attempted_operation(
     try:
         getattr(controller, method)()
         details = str(tmp_path / filename)
-        if method == "save_experiment_data":
-            details = f"Data (CSV)\n{details}\n\nMetadata (JSON)\n{tmp_path / 'test.json'}"
         assert messages == [
             (
                 title,
@@ -731,12 +699,12 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         app.processEvents()
 
 
-def test_recording_csv_json_round_trip_preserves_recorded_settings(
+def test_experiment_round_trip_preserves_recorded_settings(
     monkeypatch, tmp_path
 ):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
-    filename = str(tmp_path / "recording.csv")
+    filename = str(tmp_path / "recording.worm")
     save_picker = MagicMock(return_value=filename)
     load_picker = MagicMock(return_value=filename)
     monkeypatch.setattr(data_dialog, "show_save_dialog", save_picker)
@@ -792,10 +760,11 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         controller.app_model.update_stim_config(StimulusConfig(0.1, 3.0, [], n_steps=5))
         controller.save_experiment_data()
         save_picker.assert_called_once()
-        locations = f"Data (CSV)\n{filename}\n\nMetadata (JSON)\n{tmp_path / 'recording.json'}"
-        assert messages == [("Recording saved", locations)]
-        saved = data_io.read_metadata(tmp_path / "recording.json")
-        assert isinstance(saved, dict), saved
+        assert messages == [("Experiment saved", filename)]
+        assert list(tmp_path.iterdir()) == [tmp_path / "recording.worm"]
+        with ZipFile(filename) as archive:
+            assert set(archive.namelist()) == {"recording.csv", "recording.json"}
+            saved = json.loads(archive.read("recording.json"))
         assert set(saved) == {"schema_version", "file", "recording", "design", "protocol", "analysis"}
         assert saved["design"]["stimulus_count"] == 2
         assert saved["protocol"]["positive_pin"] == 1
@@ -807,7 +776,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert saved["recording"]["duration_s"] == pytest.approx(0.004)
         assert saved["file"]["saved_by"] == "student"
         assert metadata_editor.isReadOnly()
-        assert "Metadata file · recording.json" in metadata_editor.toPlainText()
+        assert "File · recording.worm" in metadata_editor.toPlainText()
         controller.app_model.clear_experiment_data()
         assert not metadata_editor.isHidden()
         assert not metadata_title.isHidden()
@@ -816,11 +785,11 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         controller.app_view.set_current_tab(controller.stimulus_view)
         controller.app_view.ui.actionLoad_data.trigger()
         load_picker.assert_called_once()
-        assert messages == [("Recording saved", locations)]
+        assert messages == [("Experiment saved", filename)]
         assert controller.app_view.ui.tabWidget.currentWidget() is preview.parentWidget()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
-        assert controller.app_model.experiment_metadata == saved["file"] | saved["recording"]
+        assert controller.app_model.experiment_metadata == saved["file"] | saved["recording"] | {"experiment_file": "recording.worm"}
         assert controller.app_model.experiment_config == config
         assert controller.app_model.stim_config.n_steps == 5
         assert len(preview.curves) == 2
@@ -832,7 +801,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         assert "Pin channels" not in summary
         assert "Pin spacing" not in summary
         assert "Saved by" not in summary
-        assert "recording.csv" in summary and "recording.json" in summary
+        assert "recording.worm" in summary and "recording.json" not in summary
 
         action = preview.show_all_metadata
         assert action in controller.app_view.ui.menuView.actions()
@@ -841,7 +810,7 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
         action.trigger()
         preview_text = metadata_editor.toPlainText()
         assert metadata["recorded_at"] in preview_text
-        assert "File · recording.csv" in preview_text
+        assert "Raw data · recording.csv" in preview_text
         assert "Metadata file · recording.json" in preview_text
         assert "Sample rate · 1 kHz\nTotal duration · 0.004 s" in preview_text
         assert 'Pin channels · {"ai0_(V)": 1, "ai1_(V)": 2}' in preview_text
@@ -857,51 +826,26 @@ def test_recording_csv_json_round_trip_preserves_recorded_settings(
 
 
 @pytest.mark.parametrize("use_picker", [True, False])
-def test_load_csv_without_json_clears_previous_recording_metadata(
-    monkeypatch, tmp_path, use_picker
-):
+def test_csv_is_export_only_even_with_matching_json(monkeypatch, tmp_path, use_picker):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     filename = tmp_path / "legacy.csv"
     data = pd.DataFrame({"t_(s)": [0.0, 0.001], "ai0_(V)": [0.1, 0.2]})
-    data_io.write_data(filename, data)
-    load_picker = MagicMock(return_value=str(filename))
-    monkeypatch.setattr(data_dialog, "show_load_dialog", load_picker)
-    saved_path = tmp_path / "resaved.csv"
-    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(saved_path))
+    data.to_csv(filename, index=False)
+    filename.with_suffix(".json").write_text("{}")
+    monkeypatch.setattr(data_dialog, "show_load_dialog", lambda: str(filename))
     messages = []
     monkeypatch.setattr(QMessageBox, "exec", lambda dialog: messages.append(dialog.text()))
-    controller.app_model.update_recording_metadata(
-        {"stimulus_count": 10}, {"stim_config": {"n_steps": 10}}
-    )
     try:
         if use_picker:
             controller.app_view.ui.actionLoad_data.trigger()
-            load_picker.assert_called_once()
         else:
             controller.load_experiment_data(str(filename))
-            load_picker.assert_not_called()
-        assert controller.app_model.raw_data_df is not None
-        pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
-        assert controller.app_model.experiment_metadata == {}
-        assert controller.app_model.experiment_config == {}
-        assert not messages
-
-        preview = controller.preview_view
-        assert controller.app_view.ui.tabWidget.currentWidget() is preview.parentWidget()
-        editor = preview.ui.recordingMetadataTextEdit
-        assert editor.toPlainText() == "Metadata file · No JSON file attached"
-
-        controller.save_experiment_data()
-        saved = data_io.read_metadata(saved_path.with_suffix(".json"))
-        assert isinstance(saved, dict)
-        assert saved["recording"]["sample_rate_hz"] == pytest.approx(1000)
-        assert saved["recording"]["duration_s"] == pytest.approx(0.002)
-        assert saved["recording"]["recorded_at"] is None
-        assert "stim_config" not in saved
-        assert "Metadata file · resaved.json" in editor.toPlainText()
+        assert controller.app_model.raw_data_df is None
+        assert not controller.app_view.recent_menu.isEnabled()
+        assert len(messages) == 1 and ".worm" in messages[0]
     finally:
-        controller.app_view.deleteLater()
+        controller.app_view.close()
         app.processEvents()
 
 

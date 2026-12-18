@@ -1,7 +1,7 @@
 """Generate propagated peak/trough waves with a preceding stimulation artifact.
 
 Run from the project root: uv run python -m tools.stimulation_artifact
-The CSV and JSON sidecar can be loaded directly into the analysis windows.
+Load the .worm experiment to inspect the artifact in the analysis windows.
 """
 
 import argparse
@@ -78,21 +78,18 @@ def gen_artifact_recording(
 
 
 def write_artifact_recording(
-    output_path: Path | str = "data/stimulation_artifact.csv", **options
-) -> tuple[Path, Path]:
+    output_path: Path | str = "data/stimulation_artifact.worm", **options
+) -> Path:
     """Save the synthetic recording and metadata with the app's existing writers."""
-    csv_path = Path(output_path)
-    if csv_path.suffix.lower() != ".csv":
-        raise ValueError("output_path must end in .csv")
     data, payload = gen_artifact_recording(**options)
-    return write_simulation(csv_path, data, payload, "stimulation_artifact")
+    return write_simulation(Path(output_path), data, payload, "stimulation_artifact")
 
 
 def main() -> None:
     """Write example data with configurable artifact timing and magnitude."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--output", type=Path, default=Path("data/stimulation_artifact.csv")
+        "--output", type=Path, default=Path("data/stimulation_artifact.worm")
     )
     parser.add_argument(
         "--duration", type=float, default=0.02, help="Seconds per stimulus"
@@ -128,7 +125,7 @@ def main() -> None:
     )
     args = parser.parse_args()
     try:
-        paths = write_artifact_recording(
+        path = write_artifact_recording(
             args.output,
             duration_s=args.duration,
             stimulus_count=args.stimuli,
@@ -142,7 +139,7 @@ def main() -> None:
         )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Wrote {paths[0]} and {paths[1]}")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":

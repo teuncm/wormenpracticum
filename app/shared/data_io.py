@@ -1,112 +1,150 @@
-import json
-import os
-from pathlib import Path
-from shutil import copy2, rmtree
-from uuid import uuid4
+"""Read and write self-contained experiments, raw exports and JSON presets."""
 
+import json
+import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from io import TextIOWrapper
+from pathlib import Path
+from uuid import uuid4
+from zipfile import ZIP_DEFLATED, BadZipFile, LargeZipFile, ZipFile
+
+import numpy as np
 import pandas as pd
 
 from app.shared.recording_schema import RecordingDocument
 
 
-def write_recording(
-    file_path: str | Path, data: pd.DataFrame, metadata: dict
-) -> str | None:
-    """Stage a CSV and its sidecar, and recover the originals if publication fails."""
-    destination = Path(file_path)
-    sidecar = destination.with_suffix(".json")
-    if destination == sidecar:
-        return "The recording CSV and its JSON metadata require different filenames."
-
-    staging = destination.parent / f".recording-{uuid4().hex}"
+@contextmanager
+def _staged_file(destination: Path) -> Iterator[Path]:
+    """Publish only a complete file, on the same volume as the destination."""
+    staged = destination.with_name(f".{uuid4().hex}.tmp")
     try:
-        # Windows moves retain the staged files' ACLs. Use normal inheritance there
-        # so publishing a recording gives it the same access as a direct save.
-        staging.mkdir(mode=0o777 if os.name == "nt" else 0o700)
-    except OSError as exc:
-        return f"Could not prepare the CSV and JSON destination. {exc}"
-
-    preserve_staging = False
-    try:
-        staged_csv = staging / "recording.csv"
-        staged_json = staging / "recording.json"
-        if error := write_data(staged_csv, data):
-            return f"Could not write the recording CSV. {error}"
-        if error := write_metadata(staged_json, metadata):
-            return f"Could not write the recording metadata JSON. {error}"
-
-        # Publish the sidecar first so only the smaller file needs a rollback copy.
-        backup = staging / "previous.json"
-        if sidecar.exists():
-            copy2(sidecar, backup)
-        staged_json.replace(sidecar)
-
-        try:
-            staged_csv.replace(destination)
-        except OSError as exc:
-            try:
-                if backup.exists():
-                    backup.replace(sidecar)
-                else:
-                    sidecar.unlink()
-            except OSError as rollback_error:
-                preserve_staging = True
-                return (
-                    f"Could not publish the recording CSV. {exc}. "
-                    f"Metadata recovery failed ({rollback_error}). "
-                    f"Recovery files are in {staging}."
-                )
-            return f"Could not publish the recording CSV. {exc}"
-    except OSError as exc:
-        return f"Could not publish the recording metadata JSON. {exc}"
+        yield staged
+        staged.replace(destination)
     finally:
-        if not preserve_staging:
-            rmtree(staging, ignore_errors=True)
+        staged.unlink(missing_ok=True)
 
+
+def _write_samples(stream, data: pd.DataFrame) -> None:
+    """Use the same precision for the archived samples and the raw export."""
+    data.to_csv(stream, index=False, float_format="%.17g")
+
+
+def _validate_samples(data: pd.DataFrame, document: RecordingDocument) -> None:
+    """Check that the settings describe the samples before saving or restoring."""
+    document.recording.validate_frame(data)
+    times = data["t_(s)"].to_numpy(dtype=float)
+    intervals = np.diff(times)
+    if not np.isfinite(times).all() or np.any(intervals <= 0):
+        raise ValueError("Recording timestamps must be finite and increasing.")
+
+    # Older captures round the timestamp column to fewer significant digits.
+    rate = document.recording.sample_rate_hz
+    if rate is not None and not np.allclose(intervals, 1 / rate, rtol=1e-3, atol=0):
+        raise ValueError("Recording timestamps do not match the sample rate.")
+
+
+def write_experiment(
+    file_path: str | Path, raw: pd.DataFrame, document: RecordingDocument
+) -> str | None:
+    """Stream the raw recording into a ZIP so large CSVs need no temporary copy."""
+    destination = Path(file_path)
+    if destination.suffix.lower() != ".worm":
+        return "Choose a filename ending in .worm."
+
+    try:
+        _validate_samples(raw, document)
+        metadata = json.dumps(document.to_dict(), indent=4, allow_nan=False)
+        with (
+            _staged_file(destination) as staged,
+            ZipFile(staged, "x", compression=ZIP_DEFLATED, compresslevel=3) as archive,
+        ):
+            archive.writestr(document.file.metadata_file, metadata)
+            with (
+                archive.open(document.file.data_file, "w", force_zip64=True) as member,
+                TextIOWrapper(member, encoding="utf-8", newline="") as stream,
+            ):
+                _write_samples(stream, raw)
+    except (
+        OSError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RuntimeError,
+        LargeZipFile,
+        zlib.error,
+    ) as error:
+        return str(error)
     return None
 
 
-def write_data(file_path, df) -> None | str:
-    """Write experiment data to a CSV file.
+def _read_document(archive: ZipFile) -> RecordingDocument:
+    """Check member names against the manifest, independent of the outer filename."""
+    names = archive.namelist()
+    members = {Path(name).suffix: name for name in names}
+    if (
+        len(names) != 2
+        or members.keys() != {".csv", ".json"}
+        or any("/" in name or "\\" in name for name in names)
+    ):
+        raise ValueError("Expected one CSV and one JSON file in the experiment.")
 
-    Args:
-        file_path (str): The path to the CSV file to write.
-        df (pd.DataFrame): The DataFrame to write to the CSV file.
+    payload = json.loads(archive.read(members[".json"]))
+    if not isinstance(payload, dict):
+        raise TypeError("Expected a JSON object for the experiment settings.")
+    document = RecordingDocument.from_dict(payload)
+    if (
+        document.file.data_file != members[".csv"]
+        or document.file.metadata_file != members[".json"]
+    ):
+        raise ValueError("The experiment settings refer to different files.")
+    return document
 
-    Returns:
-        None | str: None if successful, or an error message if an error occurs.
-    """
+
+def read_experiment(
+    file_path: str | Path,
+) -> tuple[pd.DataFrame, RecordingDocument] | str:
+    """Read both members directly, without extracting paths from an archive."""
+    path = Path(file_path)
+    if path.suffix.lower() != ".worm":
+        return "Open a .worm experiment. CSV files are for export only."
+
     try:
-        df.to_csv(file_path, index=False, float_format="%.17g")
-    except (OSError, TypeError, ValueError) as e:
-        return str(e)
+        with ZipFile(path) as archive:
+            document = _read_document(archive)
+            with archive.open(document.file.data_file) as member:
+                raw = pd.read_csv(member, dtype=float)
+
+        _validate_samples(raw, document)
+        return raw, document
+    except (BadZipFile, EOFError, zlib.error):
+        return "The .worm file is damaged or is not a valid experiment archive."
+    except (OSError, RuntimeError) as error:
+        return str(error)
+    except (TypeError, ValueError, KeyError, OverflowError, IndexError) as error:
+        return f"Invalid experiment data or settings. {error}"
 
 
-def read_data(file_path) -> pd.DataFrame | str:
-    """Read experiment data in CSV format from file path.
+def export_raw_csv(file_path: str | Path, raw: pd.DataFrame) -> str | None:
+    """Export unfiltered samples without touching the experiment or its save point."""
+    destination = Path(file_path)
+    if destination.suffix.lower() != ".csv":
+        return "Choose a filename ending in .csv."
 
-    Args:
-        file_path (str): The path to the CSV file to read.
-
-    Returns:
-        pd.DataFrame | str: The DataFrame read from the CSV file, or an error message if an error occurs.
-    """
     try:
-        return pd.read_csv(file_path)
-    except (OSError, TypeError, ValueError) as e:
-        return str(e)
+        with (
+            _staged_file(destination) as staged,
+            staged.open("x", encoding="utf-8", newline="") as stream,
+        ):
+            _write_samples(stream, raw)
+    except (OSError, TypeError, ValueError) as error:
+        return str(error)
+    return None
 
 
 def write_metadata(file_path, metadata) -> None | str:
-    """Write experiment metadata to a JSON file.
-
-    Args:
-        file_path (str): The path to the JSON file to write.
-        metadata (dict): The metadata dictionary to write to the JSON file.
-
-    Returns:
-        None | str: None if successful, or an error message if an error occurs.
-    """
+    """Write a versioned design or protocol preset."""
     try:
         encoded = json.dumps(metadata, indent=4, allow_nan=False)
         with open(file_path, "w", encoding="utf-8") as f:
@@ -124,16 +162,3 @@ def read_metadata(file_path) -> dict | str:
         return str(e)
 
     return state if isinstance(state, dict) else "Expected a JSON object."
-
-
-def read_recording_metadata(
-    file_path, *, row_count: int | None = None
-) -> RecordingDocument | str:
-    """Decode and validate the entire sidecar before changing any model state."""
-    state = read_metadata(file_path)
-    if isinstance(state, str):
-        return state
-    try:
-        return RecordingDocument.from_dict(state, row_count)
-    except (KeyError, TypeError, ValueError, OverflowError) as error:
-        return f"Invalid recording metadata. {error}"

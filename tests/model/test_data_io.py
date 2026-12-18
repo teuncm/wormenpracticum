@@ -1,73 +1,100 @@
 import json
 from pathlib import Path
+from zipfile import ZipFile
 
 import pandas as pd
 import pytest
 
 from app.shared import data_io
-from app.shared.data_io import (
-    read_data,
-    read_recording_metadata,
-    write_data,
-    write_metadata,
-)
+from tools.worm_recording_gen import write_dummy_recording
 
 
-@pytest.mark.parametrize("failed_step", ["stage_sidecar", "publish_csv"])
-@pytest.mark.parametrize("has_sidecar", [False, True])
-def test_save_recording_preserves_existing_pair_on_failure(
-    monkeypatch, tmp_path, failed_step, has_sidecar
+@pytest.mark.parametrize("failed_step", ["samples", "publish"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_failed_save_preserves_previous_experiment(
+    monkeypatch, tmp_path, failed_step, existing
 ):
-    csv = tmp_path / "recording.csv"
-    sidecar = csv.with_suffix(".json")
-    csv.write_text("original samples")
-    if has_sidecar:
-        sidecar.write_text("original metadata")
+    original = write_dummy_recording(tmp_path / "source.worm", 0.01, 2, 4)
+    experiment = data_io.read_experiment(original)
+    assert not isinstance(experiment, str)
+    target = tmp_path / "result.worm"
+    if existing:
+        target.write_bytes(b"previous contents")
 
-    if failed_step == "stage_sidecar":
-        monkeypatch.setattr(
-            data_io, "write_metadata", lambda *_args: "simulated failure"
-        )
+    def fail(*args):
+        raise PermissionError("simulated failure")
+
+    if failed_step == "samples":
+        monkeypatch.setattr(data_io, "_write_samples", fail)
     else:
-        replace = Path.replace
+        monkeypatch.setattr(Path, "replace", fail)
 
-        def fail_csv_replace(source, target):
-            if target == csv:
-                raise PermissionError("simulated failure")
-            return replace(source, target)
-
-        monkeypatch.setattr(Path, "replace", fail_csv_replace)
-
-    data = pd.DataFrame({"t_(s)": [0.0], "ai0_(V)": [0.5]})
-    error = data_io.write_recording(csv, data, {"metadata": {"total_samples": 1}})
-
-    operation = (
-        "write the recording metadata JSON"
-        if failed_step == "stage_sidecar"
-        else "publish the recording CSV"
-    )
-    assert error == f"Could not {operation}. simulated failure"
-    assert csv.read_text() == "original samples"
-    if has_sidecar:
-        assert sidecar.read_text() == "original metadata"
+    assert data_io.write_experiment(target, *experiment) == "simulated failure"
+    assert not list(tmp_path.glob("*.tmp"))
+    if existing:
+        assert target.read_bytes() == b"previous contents"
     else:
-        assert not sidecar.exists()
-    assert not list(tmp_path.glob(".recording-*"))
+        assert not target.exists()
 
 
-def test_save_load_data(tmp_path):
-    """Verify that loaded data equals saved data using the data I/O functions."""
-    test_df = pd.DataFrame(
-        {"Timestamp (s)": [0.0, 0.001, 0.002], "Channel 1 (V)": [0.1, 0.2, 0.3]}
-    )
+def test_experiment_can_be_renamed_and_exported(tmp_path):
+    original = write_dummy_recording(tmp_path / "test.worm", 0.01, 2, 4)
+    path = original.rename(tmp_path / "renamed.WORM")
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    raw, document = result
+    assert document.file.data_file == "test.csv"
+    export = tmp_path / "export.csv"
+    assert data_io.export_raw_csv(export, raw) is None
+    pd.testing.assert_frame_equal(pd.read_csv(export), raw)
+    assert isinstance(data_io.read_experiment(export), str)
+    assert data_io.export_raw_csv(path, raw)
+    assert not isinstance(data_io.read_experiment(path), str)
 
-    file_path = Path(tmp_path) / "test_data.csv"
 
-    write_data(file_path, test_df)
-    loaded_df = read_data(file_path)
-    assert isinstance(loaded_df, pd.DataFrame), loaded_df
+def _read_invalid_document(tmp_path, document):
+    path = tmp_path / "recording.worm"
+    with ZipFile(path, "w") as archive:
+        archive.writestr("recording.json", json.dumps(document))
+        archive.writestr("recording.csv", "t_(s),ai0_(V)\n0.0,1.0\n")
+    return data_io.read_experiment(path)
 
-    pd.testing.assert_frame_equal(test_df, loaded_df)
+
+@pytest.mark.parametrize(
+    ("issue", "error"),
+    [
+        ("wrong_rows", "Sample count"),
+        ("wrong_pin", "pin mapping"),
+        ("wrong_clock", "sample rate"),
+        ("wrong_name", "different files"),
+        ("extra_member", "one CSV"),
+    ],
+)
+def test_experiment_rejects_mismatched_contents(tmp_path, issue, error):
+    path = write_dummy_recording(tmp_path / "test.worm", 0.01, 2, 4)
+    with ZipFile(path) as archive:
+        metadata = json.loads(archive.read("test.json"))
+        raw = archive.read("test.csv")
+
+    if issue == "wrong_rows":
+        raw = b"\n".join(raw.splitlines()[:-1])
+    elif issue == "wrong_pin":
+        raw = raw.replace(b"ai0_(V)", b"other")
+    elif issue == "wrong_clock":
+        metadata["recording"]["sample_rate_hz"] *= 2
+        metadata["recording"]["duration_s"] /= 2
+    elif issue == "wrong_name":
+        metadata["file"]["data_file"] = "other.csv"
+
+    with ZipFile(path, "w") as archive:
+        archive.writestr("test.csv", raw)
+        archive.writestr("test.json", json.dumps(metadata))
+        if issue == "extra_member":
+            archive.writestr("other.csv", raw)
+
+    result = data_io.read_experiment(path)
+    assert isinstance(result, str)
+    assert error in result
 
 
 @pytest.mark.parametrize(
@@ -76,30 +103,34 @@ def test_save_load_data(tmp_path):
         ({"sample_rate_hz": True}, "sample rate"),
         ({"sample_rate_hz": float("inf")}, "sample rate"),
         ({"total_samples": 4.0}, "total samples"),
-        ({"total_samples": 5}, "sample count"),
         ({"samples_per_stimulus": 3, "stimulus_count": 2}, "stimulus boundaries"),
         ({"column_to_pin": []}, "pin channels"),
         ({"column_to_pin": {"a": 1, "b": 1}}, "only map"),
         ({"pin_spacing_mm": 0}, "pin spacing"),
-        ({"stimulus_peak_voltages_v": [0.1], "stimulus_count": 2, "samples_per_stimulus": 2}, "peak voltage"),
+        (
+            {
+                "stimulus_peak_voltages_v": [0.1],
+                "stimulus_count": 2,
+                "samples_per_stimulus": 2,
+            },
+            "peak voltage",
+        ),
         ({"column_to_pin": {"ai0_(V)": 0}}, "pin channels"),
     ],
 )
 def test_load_rejects_invalid_recording_metadata(tmp_path, metadata, error):
-    sidecar = tmp_path / "recording.json"
-    # Deliberately bypass the writer so invalid floating point values reach the reader.
-    sidecar.write_text(json.dumps({"schema_version": 1, "recording": {"total_samples": 4, **metadata}}))
-
-    result = read_recording_metadata(sidecar, row_count=4)
+    result = _read_invalid_document(
+        tmp_path, {"schema_version": 1, "recording": {"total_samples": 4, **metadata}}
+    )
 
     assert isinstance(result, str)
     assert error in result.lower()
 
 
-@pytest.mark.parametrize("document", [{"metadata": {}}, {"schema_version": 2}, {"schema_version": True}])
+@pytest.mark.parametrize(
+    "document", [{"metadata": {}}, {"schema_version": 2}, {"schema_version": True}]
+)
 def test_load_rejects_unknown_schema(tmp_path, document):
-    sidecar = tmp_path / "recording.json"
-    write_metadata(sidecar, document)
-    result = read_recording_metadata(sidecar)
+    result = _read_invalid_document(tmp_path, document)
     assert isinstance(result, str)
     assert "schema version" in result

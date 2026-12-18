@@ -71,8 +71,7 @@
     <addaction name="actionLoad_data"/>
     <addaction name="actionSave_data"/>
     <addaction name="separator"/>
-    <addaction name="actionLoad_metadata"/>
-    <addaction name="actionSave_metadata"/>
+    <addaction name="actionExport_raw_data"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
    </widget>
@@ -117,22 +116,17 @@
   </action>
   <action name="actionLoad_data">
    <property name="text">
-    <string>Load data...</string>
+    <string>Load experiment...</string>
    </property>
   </action>
   <action name="actionSave_data">
    <property name="text">
-    <string>Save data...</string>
+    <string>Save experiment...</string>
    </property>
   </action>
-  <action name="actionLoad_metadata">
+  <action name="actionExport_raw_data">
    <property name="text">
-    <string>Load metadata...</string>
-   </property>
-  </action>
-  <action name="actionSave_metadata">
-   <property name="text">
-    <string>Save metadata...</string>
+    <string>Export raw data as CSV...</string>
    </property>
   </action>
   <action name="actionAbout">

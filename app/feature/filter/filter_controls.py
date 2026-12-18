@@ -294,7 +294,7 @@ class FilterControls(QWidget):
             control.setEnabled(available)
 
         self.show_status(
-            "" if available else "Record or load data with voltage channels."
+            "" if available else "Record data or load an experiment."
         )
 
     def show_status(self, message: str) -> None:

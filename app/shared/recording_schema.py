@@ -1,4 +1,4 @@
-"""One versioned recording format for DAQ data, standalone metadata and simulations."""
+"""One versioned recording format for DAQ recordings and simulations."""
 
 import getpass
 import tomllib
@@ -46,10 +46,10 @@ class FileDetails:
         datetime.fromisoformat(self.saved_at)
 
     @classmethod
-    def current(cls, csv_name: str, json_name: str) -> "FileDetails":
+    def current(cls, experiment: Path) -> "FileDetails":
         return cls(
-            csv_name,
-            json_name,
+            experiment.with_suffix(".csv").name,
+            experiment.with_suffix(".json").name,
             datetime.now().astimezone().isoformat(),
             getpass.getuser(),
             software_version(),
@@ -106,11 +106,9 @@ class RecordingDocument:
         return document
 
     @classmethod
-    def from_dict(cls, data: dict, row_count: int | None = None) -> "RecordingDocument":
+    def from_dict(cls, data: dict) -> "RecordingDocument":
         check_version(data)
         recording = RecordingMetadata(**data["recording"])
-        if row_count is not None and recording.total_samples != row_count:
-            raise ValueError("Sample count does not match the loaded recording.")
         return cls(
             FileDetails(**data["file"]),
             recording,

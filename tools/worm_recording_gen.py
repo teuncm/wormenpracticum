@@ -1,4 +1,4 @@
-"""Generate synthetic CSV/JSON recordings in the current NI-DAQ save format.
+"""Generate synthetic experiments in the current NI-DAQ save format.
 
 Run from the project root: uv run python -m tools.worm_recording_gen
 Stimuli follow each other down rows; the 16 physical pins have separate columns.
@@ -95,9 +95,13 @@ def gen_dummy_recording(
     return pd.DataFrame(data), payload
 
 
-def write_simulation(csv_path: Path, data: pd.DataFrame, payload: dict, generator: str) -> tuple[Path, Path]:
-    """Publish every synthetic example through the same schema and paired writer."""
-    json_path = csv_path.with_suffix(".json")
+def write_simulation(
+    path: Path, data: pd.DataFrame, payload: dict, generator: str
+) -> Path:
+    """Save each example through the same experiment writer as the application."""
+    if path.suffix.lower() != ".worm":
+        raise ValueError("The output filename must end in .worm.")
+
     metadata = payload["metadata"].copy()
     simulation = {"generator": generator, **metadata.get("simulation", {})}
     for key in ("propagation", "stimulation_artifact", "io_stimulus"):
@@ -107,33 +111,30 @@ def write_simulation(csv_path: Path, data: pd.DataFrame, payload: dict, generato
     metadata["pin_spacing_mm"] = DEFAULT_PIN_SPACING_MM
     layout = RecordingLayout.from_recording(data, metadata, payload["experiment_config"])
     document = RecordingDocument.capture(
-        FileDetails.current(csv_path.name, json_path.name), metadata, layout,
+        FileDetails.current(path), metadata, layout,
         AnalysisSettings(), len(data), layout.rate,
     )
-    csv_path.parent.mkdir(parents=True, exist_ok=True)
-    if error := data_io.write_recording(csv_path, data, document.to_dict()):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if error := data_io.write_experiment(path, data, document):
         raise OSError(error)
-    return csv_path, json_path
+    return path
 
 
 def write_dummy_recording(
-    output_path: Path | str = "data/test_recording.csv",
+    output_path: Path | str = "data/test_recording.worm",
     duration_s: float = 0.5,
     stimulus_count: int = 10,
     sample_rate_divider: int = 1,
-) -> tuple[Path, Path]:
-    """Write a CSV and its same-named JSON sidecar using the app's writers."""
-    csv_path = Path(output_path)
-    if csv_path.suffix.lower() != ".csv":
-        raise ValueError("output_path must end in .csv")
+) -> Path:
+    """Write a synthetic .worm experiment."""
     data, payload = gen_dummy_recording(duration_s, stimulus_count, sample_rate_divider)
-    return write_simulation(csv_path, data, payload, "worm_recording_gen")
+    return write_simulation(Path(output_path), data, payload, "worm_recording_gen")
 
 
 def main() -> None:
     """Generate a configurable recording for loading through the app UI."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, default=Path("data/test_recording.csv"))
+    parser.add_argument("--output", type=Path, default=Path("data/test_recording.worm"))
     parser.add_argument(
         "--duration", type=float, default=0.5, help="Seconds per stimulus"
     )
@@ -141,12 +142,12 @@ def main() -> None:
     parser.add_argument("--divider", type=int, choices=SAMPLE_RATE_DIVIDERS, default=1)
     args = parser.parse_args()
     try:
-        csv_path, json_path = write_dummy_recording(
+        path = write_dummy_recording(
             args.output, args.duration, args.stimuli, args.divider
         )
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
-    print(f"Wrote {csv_path} and {json_path}")
+    print(f"Wrote {path}")
 
 
 if __name__ == "__main__":

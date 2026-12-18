@@ -1,4 +1,4 @@
-"""Exercise the actual sidecar writer, load operation and deferred analysis plots."""
+"""Exercise the actual experiment writer, load operation and deferred analysis plots."""
 
 import os
 from dataclasses import replace
@@ -23,8 +23,8 @@ from tools.worm_recording_gen import gen_dummy_recording, write_dummy_recording
 
 def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
     app = QApplication.instance() or QApplication([])
-    csv = tmp_path / "run.csv"
-    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(csv))
+    path = tmp_path / "run.worm"
+    monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(path))
     monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.StandardButton.Ok)
     controller = AppController()
     model = controller.app_model
@@ -53,8 +53,9 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         # A preset change does not replace the filters already applied to the traces.
         model.import_state({"filter_config": vars(FilterConfig(0, False, False))})
         controller.save_experiment_data()
-        saved = data_io.read_metadata(csv.with_suffix(".json"))
-        assert isinstance(saved, dict)
+        result = data_io.read_experiment(path)
+        assert not isinstance(result, str), result
+        saved = result[1].to_dict()
         assert saved["analysis"]["filters"]["median_correction"]
         assert saved["analysis"]["detection"]["speed"]["start_ms"] == 1.234567
         assert saved["recording"]["stimulus_peak_voltages_v"] == [0.09, 0.18, 0.27]
@@ -68,7 +69,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         model.analysis.select("pins", "1")
         model.analysis.set_measurement("speed", Measurement.MAXIMUM)
         set_detection_bounds(speed, 0, 5)
-        controller.load_experiment_data(str(csv))
+        controller.load_experiment_data(str(path))
         controller.app_view.set_current_tab(speed)
         assert speed.measurement_selector.measurement == Measurement.MINIMUM
         assert speed._detection_region_ms == (1.234567, 15)
@@ -87,10 +88,10 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
 
 
 def test_restore_filter_failure_is_atomic(tmp_path):
-    csv, json = write_dummy_recording(tmp_path / "run.csv", 0.02, 3, 4)
-    raw = data_io.read_data(csv)
-    document = data_io.read_recording_metadata(json)
-    assert isinstance(raw, pd.DataFrame)
+    path = write_dummy_recording(tmp_path / "run.worm", 0.02, 3, 4)
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str), result
+    raw, document = result
     assert isinstance(document, RecordingDocument)
     invalid = replace(document.analysis, filters=FilterConfig(50000, False))
     model = AppModel()

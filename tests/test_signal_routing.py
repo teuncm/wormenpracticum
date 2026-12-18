@@ -82,7 +82,7 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
     model.update_recording(raw, {}, {})
     filtered = filter_recording(raw, settings, model.recording_rate_hz)
     model.update_filtered_data(filtered, applied_config=settings)
-    model.mark_recording_saved({"data_file": "saved.csv"})
+    model.mark_recording_saved({"experiment_file": "saved.worm"})
     assert [spy.count() for spy in (recording, layout, samples, details)] == [
         1,
         0,
@@ -198,8 +198,8 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     plot = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", plot)
 
-    model.mark_recording_saved(saved["metadata"] | {"data_file": "saved.csv"})
-    assert "saved.csv" in preview.ui.recordingMetadataTextEdit.toPlainText()
+    model.mark_recording_saved(saved["metadata"] | {"experiment_file": "saved.worm"})
+    assert "saved.worm" in preview.ui.recordingMetadataTextEdit.toPlainText()
     assert plot.call_count == 0
     updates = metadata_changes.count()
 
@@ -552,13 +552,13 @@ def test_save_and_filter_while_preview_hidden_refresh_metadata_once(
     activate(window.analyze_io_view)
     draw = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", draw)
-    model.mark_recording_saved({"data_file": "updated.csv"})
+    model.mark_recording_saved({"experiment_file": "updated.worm"})
     model.update_filtered_data(raw.copy())
     draw.assert_not_called()
 
     activate(preview)
     draw.assert_called_once()
-    assert "updated.csv" in preview.ui.recordingMetadataTextEdit.toPlainText()
+    assert "updated.worm" in preview.ui.recordingMetadataTextEdit.toPlainText()
 
 
 def test_model_rejects_worker_writes_without_publishing():

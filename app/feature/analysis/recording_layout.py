@@ -116,7 +116,7 @@ class RecordingLayout:
         mapping = recording_pin_channels(metadata)
         pins, physical = display_pin_numbers(channels, mapping)
 
-        # A bare CSV still supports a continuous preview and channel selection.
+        # Traces without stimulus boundaries can still be previewed continuously.
         size, count, rate = 0, 0, 0.0
         error = ""
         if channels and data is not None:

@@ -14,8 +14,8 @@ from app.feature.stimulus.signal import quantize_time_point
 from tools.propagation_data_gen import gen_propagation_recording
 from tools.worm_recording_gen import write_simulation
 
-DEFAULT_OUTPUT = Path("data/noisy_propagation.csv")
-HIGH_NOISE_OUTPUT = Path("data/noisy_propagation_2.csv")
+DEFAULT_OUTPUT = Path("data/noisy_propagation.worm")
+HIGH_NOISE_OUTPUT = Path("data/noisy_propagation_2.worm")
 DEFAULT_SEED = 42
 
 
@@ -91,12 +91,10 @@ def write_noisy_propagation(
     seed: int = DEFAULT_SEED,
     stimulus_count: int = 10,
     high_noise: bool = False,
-) -> tuple[Path, Path]:
-    """Save a matched CSV and JSON pair using the app's recording writer."""
+) -> Path:
+    """Save a noisy .worm experiment."""
     if output is None:
         output = HIGH_NOISE_OUTPUT if high_noise else DEFAULT_OUTPUT
-    if output.suffix.lower() != ".csv":
-        raise ValueError("Output must be a CSV file.")
     data, payload = gen_noisy_propagation(
         seed=seed, stimulus_count=stimulus_count, high_noise=high_noise
     )
@@ -110,7 +108,7 @@ if __name__ == "__main__":
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
     parser.add_argument("--stimuli", type=int, default=10)
     args = parser.parse_args()
-    for path in write_noisy_propagation(
+    path = write_noisy_propagation(
         args.output, seed=args.seed, stimulus_count=args.stimuli, high_noise=args.high_noise
-    ):
-        print(path)
+    )
+    print(f"Wrote {path}")
