@@ -12,7 +12,6 @@ from PySide6.QtWidgets import (
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
-    focused_display_id,
     selected_stimulus_slices,
     slice_stimulus_trace,
 )
@@ -55,7 +54,7 @@ class SinglePinAnalysisView(QWidget):
         self.ui = ui
         self.ui.setupUi(self)
         self.display_options = AnalysisDisplayOptions(self)
-        self._region_editor = DetectionRegionEditor(
+        self.region_editor = DetectionRegionEditor(
             self.ui.detectionStartLineEdit,
             self.ui.detectionEndLineEdit,
             self.ui.regionErrorLabel,
@@ -99,11 +98,10 @@ class SinglePinAnalysisView(QWidget):
         self.responses = []
         self._displayed_responses = []
         self._response_peaks: list[StimulusPeaks] = []
-        self._shared_pins = ""
+        self.focused_pin: int | None = None
         self._pin_ids: list[int] = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
         self.boundary_lines = self.guide_lines["start"]
-        self._detection_region_ms: tuple[float | None, float | None] = (None, None)
         self._data: pd.DataFrame | None = None
         self._channels: tuple[str, ...] = ()
         self._metadata = {}
@@ -113,8 +111,8 @@ class SinglePinAnalysisView(QWidget):
 
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
         self.trace_clipping.changed.connect(self.update_peak_markers)
-        self._region_editor.changed.connect(self._detection_region_changed)
-        self._region_editor.changed.connect(self.update_guide_lines)
+        self.region_editor.changed.connect(self.refresh_measurements)
+        self.region_editor.changed.connect(self.update_guide_lines)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
         self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
@@ -173,16 +171,13 @@ class SinglePinAnalysisView(QWidget):
         # Keep the same column selected when a filter refreshes the recording.
         with Blocker(self.pin_selector):
             index = self._channels.index(selected) if selected in self._channels else 0
-            if self._pin_ids and self._shared_pins:
-                pin = focused_display_id(
-                    self._shared_pins, self._pin_ids, self._pin_ids[index]
-                )
-                index = self._pin_ids.index(pin)
+            if self.focused_pin is not None and self.focused_pin in self._pin_ids:
+                index = self._pin_ids.index(self.focused_pin)
 
             self.pin_selector.clear()
-            for number, column in enumerate(self._channels, start=1):
+            for column in self._channels:
                 pin = self._pin_channels.get(column)
-                label = f"Pin {pin}" if pin else f"Channel {number:02d}"
+                label = f"Pin {pin}" if pin else f"Channel {layout.pin_numbers[column]:02d}"
                 self.pin_selector.addItem(f"{label}: {column}")
             self.pin_selector.setCurrentIndex(index)
             self.pin_selector.setEnabled(len(self._channels) > 1)
@@ -199,20 +194,25 @@ class SinglePinAnalysisView(QWidget):
         if index < 0:
             return
 
-        self._shared_pins = str(self._pin_ids[index])
-        self.display_selection_changed.emit("pins", self._shared_pins)
+        self.focused_pin = self._pin_ids[index]
+        self.display_selection_changed.emit("pins", str(self.focused_pin))
         self.plot_channel(preserve_x=True)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
-        if dimension == "pins":
-            self._shared_pins = text
-        else:
+        if dimension == "stimuli":
             self._stimulus_selection.receive(text)
 
     def _stimulus_selection_changed(self, text: str) -> None:
         self.display_selection_changed.emit("stimuli", text)
         self.plot_channel()
+
+    @property
+    def selected_pin(self) -> int | None:
+        index = self.pin_selector.currentIndex()
+        if 0 <= index < len(self._channels):
+            return self._pin_channels.get(self._channels[index])
+        return None
 
     def plot_channel(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
         """Update the same line with all samples and refresh its peak markers."""
@@ -226,6 +226,7 @@ class SinglePinAnalysisView(QWidget):
             clear_region_guides(self.plot_widget, self.guide_lines)
             self.peak_markers.clear()
             self.curve.clear()
+            self.trace_panel.stack.clear_overlay_window()
             self.trace_panel.view_box.clear_navigation()
             self._stimulus_selection.set_available(())
             set_optional_text(self.recording_status, "")
@@ -234,7 +235,7 @@ class SinglePinAnalysisView(QWidget):
             return
 
         column = self._channels[self.pin_selector.currentIndex()]
-        pin = self._pin_channels.get(column)
+        pin = self.selected_pin
         self.trace_panel.pin_label = f"Pin {pin}" if pin else column
         self.trace_clipping.set_plot_title(
             f"Complete recording — Pin {pin}"
@@ -243,6 +244,7 @@ class SinglePinAnalysisView(QWidget):
         )
 
         times = self._data["t_(s)"].to_numpy()
+        slices = [slice(None)]
         samples = self._data[column].to_numpy()
         if self._recorded_layout is not None:
             try:
@@ -263,6 +265,7 @@ class SinglePinAnalysisView(QWidget):
                 times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
                 samples = slice_stimulus_trace(samples, slices)
         self.curve.set_samples(times, samples)
+        self.trace_panel.stack.set_overlay_window(times, [column], slices)
 
         message = self._layout_error
         if self.responses and not self._displayed_responses:
@@ -270,7 +273,7 @@ class SinglePinAnalysisView(QWidget):
         set_optional_text(self.recording_status, message)
 
         self.update_guide_lines()
-        self._refresh_response_peaks(preserve_range=preserve_range or preserve_x)
+        self.refresh_measurements(preserve_range=preserve_range or preserve_x)
         if not preserve_range:
             if not preserve_x or not self.trace_panel.view_box.mouseEnabled()[0]:
                 self._fit_timeframe()
@@ -295,20 +298,12 @@ class SinglePinAnalysisView(QWidget):
         else:
             self.trace_panel.view_box.fit_data()
 
-    def _apply_detection_region(self) -> None:
-        """Validate region edits through the shared editor."""
-        self._region_editor.apply()
-
-    def _detection_region_changed(self) -> None:
-        """Refresh extrema and guides without changing trace data or zoom."""
-        self._detection_region_ms = self._region_editor.bounds_ms
-        self._refresh_response_peaks()
-
-    def _refresh_response_peaks(self, *, preserve_range: bool = False) -> None:
-        responses = self._displayed_responses if self._region_editor.can_detect else ()
+    def refresh_measurements(self, *, preserve_range: bool = False) -> None:
+        """Recompute bounded extrema and update both plots from the same measurements."""
+        responses = self._displayed_responses if self.region_editor.can_detect else ()
         self._response_peaks = [
             StimulusPeaks(
-                response, bounded_extrema(response, self._detection_region_ms)
+                response, bounded_extrema(response, self.region_editor.guide_bounds_ms)
             )
             for response in responses
         ]
@@ -327,7 +322,7 @@ class SinglePinAnalysisView(QWidget):
         return None
 
     def _set_region_from_click(self, event) -> None:
-        self._region_editor.set_bound_from_click(
+        self.region_editor.set_bound_from_click(
             event, self.plot_widget.getViewBox(), self._local_stimulus_time
         )
 
@@ -345,7 +340,7 @@ class SinglePinAnalysisView(QWidget):
             self.plot_widget,
             self.guide_lines,
             self._displayed_responses,
-            self._region_editor.guide_bounds_ms,
+            self.region_editor.guide_bounds_ms,
             show_onsets=self.display_options.stimulus_onsets.isChecked(),
             show_markers=self.display_options.detection_bounds.isChecked(),
             show_lines=self.display_options.detection_lines.isChecked(),
@@ -361,7 +356,7 @@ class SinglePinAnalysisView(QWidget):
         if not self._displayed_responses:
             return
         column = self._channels[self.pin_selector.currentIndex()]
-        pin = self._pin_channels.get(column)
+        pin = self.selected_pin
         selected = {
             "min": self.display_options.minimum.isChecked(),
             "max": self.display_options.maximum.isChecked(),

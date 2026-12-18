@@ -8,6 +8,8 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPen
 
+from app.shared.sampled_sequence import HeldSamples
+
 MIN_SAMPLE_SPACING_PX = 8
 
 
@@ -75,7 +77,7 @@ class RecordingTrace(pg.PlotDataItem):
     def set_trace_color(self, foreground: QColor) -> None:
         """Apply the theme color while retaining the opacity of overlays."""
         color = QColor(foreground)
-        color.setAlpha(self._trace_pen.color().alpha())
+        color.setAlphaF(self._trace_pen.color().alphaF())
         self._trace_pen.setColor(color)
         self.setPen(self._trace_pen)
         if self._sample_items is not None:
@@ -317,13 +319,12 @@ class RecordingTrace(pg.PlotDataItem):
 class HeldSampleTrace(RecordingTrace):
     """Draw exact held levels and recover individual samples only when zoomed in."""
 
-    def __init__(self, samples: np.ndarray, rate: float, *, pen: QPen):
+    def __init__(self, samples: HeldSamples, rate: float, *, pen: QPen):
         super().__init__(pen=pen, show_baseline=False)
-        self._sample_count = samples.size
+        self._sample_count = samples.count
         self._rate = rate
-        # Retain only the level changes, even for long sequences of constant samples.
-        self._starts = np.r_[0, np.flatnonzero(samples[1:] != samples[:-1]) + 1]
-        self._levels = samples[self._starts]
+        self._starts = samples.starts
+        self._levels = samples.levels
         edges = np.r_[self._starts, self._sample_count] / rate
         self.setData(edges, self._levels, stepMode="center")
 

@@ -115,7 +115,7 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     view.pins_selector.setText("1, 8")
     view.pins_selector.editingFinished.emit()
     view.ui.detectionStartLineEdit.setText("2")
-    view._apply_detection_region()
+    view.region_editor.apply()
     assert [label.toPlainText() for label in view.pin_labels] == ["1", "8"]
     assert view.pin_distance.text() == "Pins 1 and 8 are 21 mm apart."
     assert not view.pin_distance.isHidden()

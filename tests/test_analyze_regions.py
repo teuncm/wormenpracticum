@@ -46,7 +46,30 @@ def make_artifact_recording():
 def apply_bounds(view, lower="5", upper="8"):
     view.ui.detectionStartLineEdit.setText(lower)
     view.ui.detectionEndLineEdit.setText(upper)
-    view._apply_detection_region()
+    view.region_editor.apply()
+
+
+def test_detection_slices_match_inclusive_masks_across_the_recording():
+    rng = np.random.default_rng(42)
+    for offset in (0, 0.123456, 7200):
+        times = offset + np.arange(1000) / 100_000
+        local_ms = (times - times[0]) * 1000
+        samples = rng.normal(size=len(times))
+        samples[50:100] = np.nan
+        samples[250] = np.inf
+        response = StimulusResponse(1, times, samples, None)
+
+        for start, end in ((0, 0), (0.5, 0.99), (1, 3), (2, 2), (3.4, 8.9999), (12, 14)):
+            valid = np.isfinite(samples)
+            valid &= (local_ms >= start) | np.isclose(local_ms, start, rtol=0, atol=1e-6)
+            valid &= (local_ms <= end) | np.isclose(local_ms, end, rtol=0, atol=1e-6)
+            indices = np.flatnonzero(valid)
+            expected = {}
+            if indices.size:
+                for kind, reducer in (("min", np.argmin), ("max", np.argmax)):
+                    index = indices[reducer(samples[indices])]
+                    expected[kind] = (times[index], samples[index])
+            assert bounded_extrema(response, (start, end)) == expected
 
 
 def test_detection_bounds_round_only_the_display(qt_app):
@@ -163,8 +186,8 @@ def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
             )
             assert all(guide.currentPen.color().name() == "#ff0000" for guide in guides)
 
-        assert view._region_editor.set_bound_ms("end", 12)
-        assert view._detection_region_ms == (9, 12)
+        assert view.region_editor.set_bound_ms("end", 12)
+        assert view.region_editor.bounds_ms == (9, 12)
         assert view.peak_markers.points().size and results.points().size
         for kind in ("lower", "upper"):
             assert all(
@@ -249,11 +272,11 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         view.display_options.detection_bounds.setChecked(True)
         if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
             view.pin_selector.setCurrentIndex(0)
-            assert view._detection_region_ms == (5.0, 8.0)
+            assert view.region_editor.bounds_ms == (5.0, 8.0)
             view.pin_selector.setCurrentIndex(1)
         elif isinstance(view, AnalyzeSpeedView):
             view.ui.stimulusComboBox.setCurrentIndex(0)
-            assert view._detection_region_ms == (5.0, 8.0)
+            assert view.region_editor.bounds_ms == (5.0, 8.0)
             view.ui.stimulusComboBox.setCurrentIndex(1)
 
         before = np.array(view.plot_widget.viewRange())
@@ -268,7 +291,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
         apply_bounds(view, "5", "8")
         filtered = data.copy()
         view.set_data(filtered, metadata, payload["experiment_config"])
-        assert view._detection_region_ms == (5.0, 8.0)
+        assert view.region_editor.bounds_ms == (5.0, 8.0)
         assert {
             point.data().get("voltage_v", point.pos().y())
             for point in view.peak_markers.points()
@@ -394,18 +417,18 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
             click = Click(view, Qt.MouseButton.LeftButton, timestamp)
             view._set_region_from_click(click)
             assert view.ui.detectionStartLineEdit.text() == "6.000"
-            assert view._detection_region_ms[0] == pytest.approx(6.0)
+            assert view.region_editor.bounds_ms[0] == pytest.approx(6.0)
             assert view._local_stimulus_time(timestamp) == pytest.approx(0.006)
 
             view._set_region_from_click(Click(view, Qt.MouseButton.RightButton, timestamp))
-            assert view._detection_region_ms[1] is None
+            assert view.region_editor.bounds_ms[1] is None
 
             end_click = Click(
                 view, Qt.MouseButton.LeftButton, timestamp + 0.001, Qt.KeyboardModifier.ShiftModifier
             )
             view._set_region_from_click(end_click)
             assert view.ui.detectionEndLineEdit.text() == "7.000"
-            assert view._detection_region_ms[1] == pytest.approx(7.0)
+            assert view.region_editor.bounds_ms[1] == pytest.approx(7.0)
         finally:
             view.close()
             view.deleteLater()

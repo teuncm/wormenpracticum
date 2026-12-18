@@ -264,10 +264,6 @@ class AppController:
             return
         self.load_experiment_data(path)
 
-    def _set_recording_title(self, name: str) -> None:
-        """Name the current recording in the window title."""
-        self.app_view.set_recording_name(name)
-
     def _update_recording_title(self) -> None:
         """Clear the experiment name when recording new samples or clearing the data."""
         if self.app_model.has_unsaved_recording:
@@ -371,16 +367,12 @@ class AppController:
         """Initialize NI-DAQ connection polling."""
         self.nidaq_status_timer = QTimer(self.app_view)
         self.nidaq_status_timer.setInterval(NI_DAQ_DISCOVERY_POLL_INTERVAL_MS)
-        self.nidaq_status_timer.timeout.connect(self.discover_nidaq_device)
+        self.nidaq_status_timer.timeout.connect(self.nidaq_controller.discover)
         self.nidaq_status_timer.start()
 
     def start(self):
         """Start the application by showing the main view."""
         self.app_view.show()
-
-    def discover_nidaq_device(self):
-        """Refresh the nidaq discovery status."""
-        self.nidaq_controller.discover()
 
     def update_nidaq_label(self):
         """Update the nidaq status label in the app view."""
@@ -463,7 +455,7 @@ class AppController:
 
         model.mark_recording_saved(document.metadata | {"experiment_file": path.name})
         self._remember_recording(path)
-        self._set_recording_title(path.name)
+        self.app_view.set_recording_name(path.name)
         self._show_saved_file("Experiment saved", path)
 
     def export_raw_data(self) -> None:
@@ -480,7 +472,7 @@ class AppController:
         path = Path(filename).absolute()
         if not path.suffix:
             path = path.with_suffix(".csv")
-        error = data_io.export_raw_csv(path, raw)
+        error = data_io.export_csv(path, raw)
         if error:
             self._show_file_error("Export raw data", error, path)
             return
@@ -528,7 +520,7 @@ class AppController:
             return
 
         self._remember_recording(path)
-        self._set_recording_title(path.name)
+        self.app_view.set_recording_name(path.name)
         self.app_view.set_current_tab(self.preview_view)
 
     def save_stimulus_state(self):
@@ -545,6 +537,11 @@ class AppController:
 
     def load_protocol_state(self):
         self.load_named_state("protocol")
+
+    def _confirm(self, title: str, message: str) -> bool:
+        """Proceed only when the user explicitly confirms the operation."""
+        dialog = confirmation_box(message=message, title=title, parent=self.app_view)
+        return dialog.exec() == QMessageBox.StandardButton.Yes
 
     def _confirm_discard(
         self, title: str, message: str, *, affected: Change | None = None, always: bool = False
@@ -571,8 +568,7 @@ class AppController:
             message += "\n\nThe following unsaved changes will be lost.\n"
             message += "\n".join(f"• {name}" for name in unsaved)
 
-        dialog = confirmation_box(message=message, title=title, parent=self.app_view)
-        return dialog.exec() == QMessageBox.StandardButton.Yes
+        return self._confirm(title, message)
 
     def _confirm_close(self, event: QCloseEvent) -> None:
         # Only an explicit confirmation may allow Qt to destroy a dirty window.
@@ -599,13 +595,9 @@ class AppController:
 
     def reset_stimulus_state(self):
         """Restore the default stimulus after confirmation."""
-        if (
-            confirmation_box(
-                message="Clear the current design and restore the default design?",
-                title="Clear design",
-                parent=self.app_view,
-            ).exec()
-            != QMessageBox.StandardButton.Yes
+        if not self._confirm(
+            "Clear design",
+            "Clear the current design and restore the default design?",
         ):
             return
         self.stimulus_view.stimulus_cards.select_step(0)
@@ -613,13 +605,9 @@ class AppController:
 
     def reset_protocol_state(self):
         """Restore the default protocol and filter settings."""
-        if (
-            confirmation_box(
-                message="Clear the current protocol and restore the default protocol and filter settings?",
-                title="Clear protocol",
-                parent=self.app_view,
-            ).exec()
-            != QMessageBox.StandardButton.Yes
+        if not self._confirm(
+            "Clear protocol",
+            "Clear the current protocol and restore the default protocol and filter settings?",
         ):
             return
         self.app_model.import_state(
@@ -631,13 +619,9 @@ class AppController:
 
     def clear_experiment_data(self):
         """Clear the loaded recording only after confirmation."""
-        if (
-            confirmation_box(
-                message="Clear currently loaded data and recording metadata? Unsaved data will be lost.",
-                title="Clear data",
-                parent=self.app_view,
-            ).exec()
-            != QMessageBox.StandardButton.Yes
+        if not self._confirm(
+            "Clear data",
+            "Clear currently loaded data and recording metadata? Unsaved data will be lost.",
         ):
             return
         self.app_model.clear_experiment_data()

@@ -8,9 +8,6 @@ from PySide6.QtWidgets import (
 )
 
 from app.feature.analysis.display_options import AnalysisDisplayOptions
-from app.feature.analysis.display_selection import (
-    focused_display_id,
-)
 from app.feature.analysis.measurement_selector import MeasurementSelector
 from app.feature.analysis.range_selection_editor import (
     RangeSelectionEditor,
@@ -52,7 +49,7 @@ class AnalyzeSpeedView(QWidget):
         self.ui = Ui_AnalyzeSpeedWindow()
         self.ui.setupUi(self)
         self.display_options = AnalysisDisplayOptions(self)
-        self._region_editor = DetectionRegionEditor(
+        self.region_editor = DetectionRegionEditor(
             self.ui.detectionStartLineEdit,
             self.ui.detectionEndLineEdit,
             self.ui.regionErrorLabel,
@@ -94,6 +91,7 @@ class AnalyzeSpeedView(QWidget):
             y_label="Peak time",
             y_units="s",
             view_box=self._timing_view_box,
+            csv_data=self._timing_csv_data,
         )
         # Points use metres and seconds so the axes can pick the best SI prefix.
         self.timing_points = create_result_points(self._timing_tooltip)
@@ -117,21 +115,20 @@ class AnalyzeSpeedView(QWidget):
         self._channels = []
         self._pin_numbers: dict[str, int] = {}
         self._physical_pins: set[int] = set()
-        self._shared_stimuli = ""
+        self.focused_stimulus: int | None = None
         self._metadata = {}
         self._responses = []
         self._pin_responses: list[tuple[StimulusResponse, int, int]] = []
         self._extrema: list[PinExtremum] = []
         self.guide_lines = {"start": [], "lower": [], "upper": []}
-        self._detection_region_ms: tuple[float | None, float | None] = (None, None)
 
         self.ui.stimulusComboBox.currentIndexChanged.connect(self._stimulus_changed)
         self.trace_panel.scale_changed.connect(self.update_peak_markers)
         self.trace_panel.clipping_changed.connect(self.update_peak_markers)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
-        self._region_editor.changed.connect(self._detection_region_changed)
-        self._region_editor.changed.connect(self.update_guide_lines)
+        self.region_editor.changed.connect(self.refresh_measurements)
+        self.region_editor.changed.connect(self.update_guide_lines)
         self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
         self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
         self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
@@ -176,7 +173,7 @@ class AnalyzeSpeedView(QWidget):
         self._pin_numbers = layout.pin_numbers
         self._physical_pins = layout.physical_pins
         self.timing_plot.setToolTip(
-            "Unlabeled channels use CSV order for display. Distance requires a physical pin number."
+            "Unlabeled channels use recording order for display. Distance requires a physical pin number."
             if any(pin not in self._physical_pins for pin in self._pin_numbers.values())
             else ""
         )
@@ -196,11 +193,7 @@ class AnalyzeSpeedView(QWidget):
                     label += f" · {response.stimulus_voltage_v:g} V"
                 self.ui.stimulusComboBox.addItem(label)
             if self._responses:
-                stimulus = focused_display_id(
-                    self._shared_stimuli,
-                    range(1, len(self._responses) + 1),
-                    min(previous_index + 1, len(self._responses)),
-                )
+                stimulus = min(self.focused_stimulus or previous_index + 1, len(self._responses))
                 self.ui.stimulusComboBox.setCurrentIndex(stimulus - 1)
             self.ui.stimulusComboBox.setEnabled(bool(self._responses))
 
@@ -220,14 +213,12 @@ class AnalyzeSpeedView(QWidget):
         """Receive a selection without emitting another selection change."""
         if dimension == "pins":
             self._pin_selection.receive(text)
-        else:
-            self._shared_stimuli = text
 
     def _stimulus_changed(self, index: int) -> None:
         """Redraw when the selected stimulus changes."""
         if index >= 0:
-            self._shared_stimuli = str(index + 1)
-            self.display_selection_changed.emit("stimuli", self._shared_stimuli)
+            self.focused_stimulus = index + 1
+            self.display_selection_changed.emit("stimuli", str(self.focused_stimulus))
             self.plot_stimulus(preserve_x=True)
 
     def plot_stimulus(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
@@ -260,12 +251,14 @@ class AnalyzeSpeedView(QWidget):
 
         index = self.ui.stimulusComboBox.currentIndex()
         size = self._metadata["samples_per_stimulus"]
-        segment = data.iloc[index * size : (index + 1) * size]
+        interval = slice(index * size, (index + 1) * size)
+        segment = data.iloc[interval]
         times = segment["t_(s)"].to_numpy()
         times = times - times[0]
 
         pins = tuple(self._pin_numbers[column] for column in channels)
         self.trace_panel.stack.prepare(pins, 0)
+        self.trace_panel.stack.set_overlay_window(times, channels, [interval])
         for rank, (column, trace) in enumerate(zip(channels, self.curves, strict=True)):
             pin = self._pin_numbers[column]
             samples = segment[column].to_numpy()
@@ -300,7 +293,7 @@ class AnalyzeSpeedView(QWidget):
         )
 
     def _measure_extrema(self) -> None:
-        if not self._region_editor.can_detect:
+        if not self.region_editor.can_detect:
             self._extrema.clear()
             return
 
@@ -308,7 +301,7 @@ class AnalyzeSpeedView(QWidget):
             (response, f"Pin {pin}", rank)
             for response, pin, rank in self._pin_responses
         )
-        self._extrema = measure_pin_extrema(responses, self._detection_region_ms)
+        self._extrema = measure_pin_extrema(responses, self.region_editor.guide_bounds_ms)
 
     def update_peak_markers(self) -> None:
         """Mark selected extrema for every pin without resetting plot zoom."""
@@ -328,6 +321,17 @@ class AnalyzeSpeedView(QWidget):
     def _timing_tooltip(x: float, y: float, data: int) -> str:
         """Show the pin number, distance in millimetres, and peak time."""
         return f"Pin {data}\nDistance: {x * 1000:g} mm\nPeak time: {y * 1000:.6g} ms"
+
+    def _timing_csv_data(self) -> pd.DataFrame:
+        """Export the physical pin distances and stimulus-relative times in SI units."""
+        distances, times = self.timing_points.getData()
+        return pd.DataFrame({
+            "pin": [point.data() for point in self.timing_points.points()],
+            "stimulus": self.ui.stimulusComboBox.currentIndex() + 1,
+            "distance_from_pin_1_m": distances,
+            "peak_time_s": times,
+            "measurement": self.measurement_selector.currentText(),
+        })
 
     def _update_peak_timing(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
         """Show one timing point per usable pin at its physical distance."""
@@ -380,13 +384,8 @@ class AnalyzeSpeedView(QWidget):
                 viewport=self._timing_view_box.zoomed_range() if preserve_x else None,
             )
 
-    def _apply_detection_region(self) -> None:
-        """Validate region edits through the shared editor."""
-        self._region_editor.apply()
-
-    def _detection_region_changed(self) -> None:
+    def refresh_measurements(self) -> None:
         """Refresh extrema and guides without changing trace data or zoom."""
-        self._detection_region_ms = self._region_editor.bounds_ms
         self._measure_extrema()
         self.update_peak_markers()
         self._update_peak_timing()
@@ -402,7 +401,7 @@ class AnalyzeSpeedView(QWidget):
         return None
 
     def _set_region_from_click(self, event) -> None:
-        self._region_editor.set_bound_from_click(
+        self.region_editor.set_bound_from_click(
             event, self.plot_widget.getViewBox(), self._local_stimulus_time
         )
 
@@ -423,7 +422,7 @@ class AnalyzeSpeedView(QWidget):
             self.plot_widget,
             self.guide_lines,
             [self._responses[index]],
-            self._region_editor.guide_bounds_ms,
+            self.region_editor.guide_bounds_ms,
             show_onsets=self.display_options.stimulus_onsets.isChecked(),
             show_markers=self.display_options.detection_bounds.isChecked(),
             show_lines=self.display_options.detection_lines.isChecked(),

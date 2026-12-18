@@ -1,4 +1,4 @@
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
 
 import pandas as pd
@@ -13,12 +13,7 @@ from app.feature.filter.filter_config import (
     SmoothingMethod,
 )
 from app.feature.filter.filter_controls import FilterControls
-from app.feature.filter.filters import filter_recording
-
-# Filter jobs only receive data. Qt widgets and the model stay on the GUI thread.
-_filter_workers = ThreadPoolExecutor(
-    max_workers=1, thread_name_prefix="recording-filter"
-)
+from app.feature.filter.filters import filter_recording, filter_worker
 
 
 @dataclass(frozen=True)
@@ -162,7 +157,7 @@ class FilterController(QObject):
             return
 
         request, self._pending_request = self._pending_request, None
-        future = _filter_workers.submit(
+        future = filter_worker.submit(
             filter_recording, request.raw, request.config, request.sample_rate
         )
         self._running = request, future

@@ -42,15 +42,14 @@ class StimulusResponse:
     stimulus_voltage_v: float | None
 
     def extrema(
-        self, window: np.ndarray | None = None
+        self, window: slice = slice(None)
     ) -> dict[str, tuple[float, float]]:
         """Return the lowest and highest finite samples inside the window."""
-        samples = self.samples_v
+        samples = self.samples_v[window]
+        times = self.times_s[window]
         if not samples.size:
             return {}
         finite = np.isfinite(samples)
-        if window is not None:
-            finite &= window
 
         # Complete windows can be reduced directly without copying samples or indices.
         # NumPy argmin/argmax select the first occurrence when values are tied.
@@ -64,30 +63,30 @@ class StimulusResponse:
             low = indices[np.argmin(valid_samples)]
             high = indices[np.argmax(valid_samples)]
         return {
-            "min": (float(self.times_s[low]), float(samples[low])),
-            "max": (float(self.times_s[high]), float(samples[high])),
+            "min": (float(times[low]), float(samples[low])),
+            "max": (float(times[high]), float(samples[high])),
         }
 
 
-def stimulus_window_mask(
+def stimulus_window_slice(
     times_s: np.ndarray,
     bounds_ms: tuple[float | None, float | None],
-) -> np.ndarray:
-    """Select finite timestamps inside the inclusive stimulus-local window."""
+) -> slice:
+    """Find an inclusive stimulus-local window on the ordered recording clock."""
     if not times_s.size:
-        return np.zeros(0, dtype=bool)
-    lower_ms, upper_ms = bounds_ms
-    local_ms = (times_s - times_s[0]) * 1000
-    mask = np.isfinite(local_ms)
-    if lower_ms is not None:
-        mask &= (local_ms >= lower_ms) | np.isclose(
-            local_ms, lower_ms, rtol=0, atol=1e-6
-        )
-    if upper_ms is not None:
-        mask &= (local_ms <= upper_ms) | np.isclose(
-            local_ms, upper_ms, rtol=0, atol=1e-6
-        )
-    return mask
+        return slice(0, 0)
+
+    # Keep the original 1 ns tolerance at both boundaries. Searching the absolute
+    # timestamps avoids allocating a local time array and masks for every stimulus.
+    start = float(times_s[0])
+    lower, upper = bounds_ms
+    first = 0 if lower is None else int(
+        times_s.searchsorted(start + (lower - 1e-6) / 1000, side="left")
+    )
+    stop = len(times_s) if upper is None else int(
+        times_s.searchsorted(start + (upper + 1e-6) / 1000, side="right")
+    )
+    return slice(first, stop)
 
 
 @dataclass(frozen=True)
@@ -95,7 +94,7 @@ class RecordingLayout:
     """Channel and stimulus information shared by all views of one recording."""
 
     channels: tuple[str, ...]
-    pin_channels: dict[str, int]
+    recorded_pins: dict[str, int]
     pin_numbers: dict[str, int]
     physical_pins: set[int]
     size: int
@@ -130,8 +129,16 @@ class RecordingLayout:
                    tuple(peaks) if peaks is not None else None)
 
     @cached_property
+    def pin_channels(self) -> dict[str, int]:
+        """Recorded and inferred physical pins, excluding display-only IDs."""
+        return {
+            column: pin for column, pin in self.pin_numbers.items()
+            if pin in self.physical_pins
+        }
+
+    @cached_property
     def ordered_channels(self) -> tuple[str, ...]:
-        """Stack pins in physical order while retaining CSV order for IO."""
+        """Stack pins in physical order while retaining recording order for IO."""
         return tuple(sorted(self.channels, key=self.pin_numbers.__getitem__))
 
     @cached_property

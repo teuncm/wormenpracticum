@@ -8,9 +8,13 @@ from PySide6.QtCore import QObject, Signal
 from app.feature.analysis.analysis_settings import (
     DEFAULT_MEASUREMENTS,
     AnalysisSettings,
+    DetectionBounds,
     DetectionSettings,
 )
-from app.feature.analysis.display_selection import parse_display_selection
+from app.feature.analysis.display_selection import (
+    focused_display_id,
+    parse_display_selection,
+)
 from app.feature.analysis.stimulus_peaks import Measurement
 from app.feature.filter.filter_config import FilterConfig
 from app.shared.constants import ANALYSIS_ZOOM_STEPS, DEFAULT_PIN_SPACING_MM
@@ -25,11 +29,14 @@ class AnalysisModel(Model):
     pin_spacing_changed = Signal(float)
     zoom_changed = Signal(int)
     scale_changed = Signal()
+    bounds_changed = Signal(str, object)
     measurement_changed = Signal(str, object)
 
     def __init__(self, parent: QObject):
         super().__init__(parent)
         self._selection = {"pins": "", "stimuli": ""}
+        self._available: dict[str, tuple[int, ...] | range] = {"pins": (), "stimuli": ()}
+        self._focus: dict[str, int | None] = {"pins": None, "stimuli": None}
         self._options = {
             "detection_bounds": True,
             "detection_lines": False,
@@ -39,20 +46,34 @@ class AnalysisModel(Model):
             "clipping": False,
             "hover_cursor": True,
             "grid": False,
+            "unsmoothed": False,
         }
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
         self._zoom_position = 0
         self._manual_scale_v: float | None = None
         self._measurements = DEFAULT_MEASUREMENTS.copy()
-        self._bounds: dict[str, tuple[float | None, float | None]] = {
-            name: (None, None) for name in DEFAULT_MEASUREMENTS
-        }
+        self._bounds = {name: DetectionBounds() for name in DEFAULT_MEASUREMENTS}
+
+    def set_available(self, pins: tuple[int, ...], stimulus_count: int) -> None:
+        """Resolve saved focus before the parent publishes the new recording."""
+        self._available = {"pins": pins, "stimuli": range(1, stimulus_count + 1)}
+        for dimension, text in self._selection.items():
+            self._focus[dimension] = focused_display_id(
+                text, self._available[dimension], self._focus[dimension]
+            )
+
+    def focus(self, dimension: str) -> int | None:
+        return self._focus[dimension]
 
     @model_update
     def set_bounds(
         self, analysis: str, bounds: tuple[float | None, float | None]
     ) -> None:
-        self._bounds[analysis] = bounds
+        value = DetectionBounds(*bounds)
+        if self._bounds[analysis] != value:
+            value.validate()
+            self._bounds[analysis] = value
+            self.bounds_changed.emit(analysis, value)
 
     def snapshot(self, filters: FilterConfig) -> AnalysisSettings:
         return AnalysisSettings(
@@ -63,16 +84,19 @@ class AnalysisModel(Model):
                 name: DetectionSettings(mode, *self._bounds[name])
                 for name, mode in self._measurements.items()
             },
+            focused_pin=self.focus("pins"),
+            focused_stimulus=self.focus("stimuli"),
         )
 
     def restore(self, settings: AnalysisSettings) -> None:
         """Stage analysis choices for the parent model's single recording notification."""
         self._selection = {"pins": settings.pins, "stimuli": settings.stimuli}
+        self._focus = {"pins": settings.focused_pin, "stimuli": settings.focused_stimulus}
         for name, item in settings.detection.items():
             self._measurements[name] = item.measurement
-            self._bounds[name] = (item.start_ms, item.end_ms)
+            self._bounds[name] = DetectionBounds(item.start_ms, item.end_ms)
 
-    def bounds(self, analysis: str) -> tuple[float | None, float | None]:
+    def bounds(self, analysis: str) -> DetectionBounds:
         return self._bounds[analysis]
 
     def measurement(self, analysis: str) -> Measurement:
@@ -128,6 +152,9 @@ class AnalysisModel(Model):
         """Publish a validated range. Its editor already handles its own redraw."""
         if self._selection[dimension] != text:
             parse_display_selection(text, (), strict=False)
+            self._focus[dimension] = focused_display_id(
+                text, self._available[dimension], self._focus[dimension]
+            )
             self._selection[dimension] = text
             self.selection_changed.emit(dimension, text, origin)
 

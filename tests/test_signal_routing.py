@@ -2,6 +2,7 @@
 
 import json
 import os
+from threading import Event, get_ident
 from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -9,7 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import numpy as np
 import pandas as pd
 import pytest
-from PySide6.QtTest import QSignalSpy
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QFormLayout
 
 from app.app_controller import AppController
@@ -18,8 +19,26 @@ from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
 from app.feature.nidaq.nidaq_model import NidaqModel
+from app.feature.stimulus.stimulus import Stimulus
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from tools.worm_recording_gen import gen_dummy_recording
+
+
+def test_preset_import_cannot_replace_recorded_settings():
+    model = AppModel()
+    data, payload = gen_dummy_recording(0.02, 2, 4)
+    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    layout = model.recording_layout()
+
+    # Stale recording keys in a preset must never reassign channels or sample timing.
+    model.import_state({
+        "protocol_config": model.export_state()["protocol_config"],
+        "experiment_metadata": {"sample_rate_hz": 1},
+        "experiment_config": {},
+    })
+    assert model.recording_layout() is layout
+    assert model.experiment_metadata == payload["metadata"]
+    assert model.experiment_config == payload["experiment_config"]
 
 
 def test_import_publishes_one_consistent_state_without_mutating_input():
@@ -77,7 +96,7 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
     samples = QSignalSpy(model.filtered_data_changed)
     details = QSignalSpy(model.recording_metadata_changed)
 
-    # The clock can initially come from a CSV without a sidecar.
+    # The recording clock can initially be inferred from timestamps.
     raw = pd.DataFrame({"t_(s)": np.arange(500) / 1000, "pin1": np.arange(500) % 7})
     model.update_recording(raw, {}, {})
     filtered = filter_recording(raw, settings, model.recording_rate_hz)
@@ -296,9 +315,32 @@ def test_new_experiment_subscribers_never_observe_a_partial_reset(window):
 
     model.new_experiment()
     assert events == [
-        Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING
+        Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING | Change.ANALYSIS
     ]
     assert observed == [(expected.export_state(), {}, None, None, None)] * 4
+
+
+def test_model_bounds_and_inferred_pins_reach_the_plotted_and_exported_data(window):
+    model = window.app_model
+    data, payload = gen_dummy_recording(0.02, 3, 4)
+    metadata = payload["metadata"]
+    metadata.pop("column_to_pin")
+    model.update_recording(data[["t_(s)", "ai7_(V)"]], metadata, payload["experiment_config"])
+    layout = model.recording_layout()
+    assert layout.pin_channels == {"ai7_(V)": 8}
+    assert not layout.recorded_pins
+
+    spy = QSignalSpy(model.analysis.bounds_changed)
+    for name, view in (("io", window.analyze_io_view), ("tetanus", window.analyze_tetanus_view)):
+        model.analysis.set_bounds(name, (1.234567, 12))
+        window.app_view.set_current_tab(view)
+        assert view.ui.detectionStartLineEdit.text() == "1.235"
+        assert view.selected_pin == 8
+        assert view.response_plot._csv_data()["pin"].tolist() == [8, 8, 8]
+        model.analysis.set_bounds(name, (14, 12))
+        assert view.response_plot._csv_data().empty
+        assert view.region_editor.error_label.text()
+    assert spy.count() == 4
 
 
 def test_reentrant_slot_edits_follow_the_complete_current_notification():
@@ -326,6 +368,82 @@ def test_reentrant_slot_edits_follow_the_complete_current_notification():
         (Change.FILTER, filters, initial[1]),
         (Change.PROTOCOL, filters, protocol),
     ]
+
+
+def test_record_preview_resamples_once_per_design_and_clock(window, monkeypatch):
+    model = window.app_model
+    view = window.protocol_view
+    calls = []
+    original = Stimulus.sample
+
+    def counted(stimulus, sr_hz):
+        calls.append(sr_hz)
+        return original(stimulus, sr_hz)
+
+    monkeypatch.setattr(Stimulus, "sample", counted)
+    window.app_view.set_current_tab(view)
+    expected = [model.protocol_config.sample_rate_hz] * model.stim_config.n_steps
+    assert calls == expected
+    traces = tuple(view._sampled_stimulus_traces)
+
+    # Reversing the stimulation pair leaves the recording clock unchanged.
+    config = model.protocol_config
+    model.update_protocol_config(ProtocolConfig(
+        config.negative_channel, config.positive_channel,
+        config.selected_pins, config.sample_rate_divider,
+    ))
+    assert calls == expected
+    assert tuple(view._sampled_stimulus_traces) == traces
+    view.ui.sampleRateDividerComboBox.setCurrentIndex(2)
+    assert calls == expected + [model.protocol_config.sample_rate_hz] * model.stim_config.n_steps
+
+
+def test_overlay_worker_ignores_outdated_corrections(window, monkeypatch):
+    model = window.app_model
+    view = window.preview_view
+    stack = view.trace_panel.stack
+    data, payload = gen_dummy_recording(0.02, 2, 4)
+    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.analysis.select("pins", "3")
+    window.app_view.set_current_tab(view)
+
+    started = Event()
+    release = Event()
+    calls = []
+
+    def blocked(raw, config, rate):
+        calls.append((get_ident(), tuple(raw.columns)))
+        started.set()
+        release.wait(5)
+        return filter_recording(raw, config, rate)
+
+    def smooth(invert):
+        config = FilterConfig(0, False, True, gaussian_sigma_ms=0.1, invert_polarity=invert)
+        result = filter_recording(data, config, model.recording_rate_hz)
+        model.update_filtered_data(result, applied_config=config)
+
+    monkeypatch.setattr("app.feature.filter.unsmoothed_recording.filter_recording", blocked)
+    smooth(False)
+    try:
+        view.trace_panel.show_unsmoothed.trigger()
+        assert started.wait(2)
+        assert not stack.overlays
+        assert calls[0][0] != get_ident()
+
+        model.analysis.select("pins", "8")
+        smooth(True)
+    finally:
+        release.set()
+
+    for _ in range(500):
+        QTest.qWait(10)
+        if stack.overlays:
+            break
+
+    assert [columns for _, columns in calls] == [("t_(s)", "ai2_(V)"), ("t_(s)", "ai7_(V)")]
+    assert len(stack.overlays) == 1
+    expected = data["ai7_(V)"].median() - data["ai7_(V)"].to_numpy()
+    np.testing.assert_array_equal(stack.overlays[0].getOriginalDataset()[1], expected)
 
 
 def test_combined_import_draws_record_preview_once_using_the_new_clock(
@@ -397,7 +515,7 @@ def test_invalid_recording_or_filter_result_keeps_previous_snapshot():
 def test_filter_subscribers_observe_matching_samples_and_settings():
     model = AppModel()
     raw = pd.DataFrame({"pin": [1.0, 2.0]})
-    model.update_raw_data(raw)
+    model.update_recording(raw)
     config = FilterConfig(0, False, True)
     filtered = filter_recording(raw, config, None)
     observed = []

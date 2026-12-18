@@ -1,9 +1,11 @@
-"""Save the current plot as a PNG or PDF from its context menu."""
+"""Save plot images and export analysis points from the plot context menu."""
 
 import re
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
+import pandas as pd
 import pyqtgraph as pg
 from pyqtgraph.exporters import ImageExporter
 from pyqtgraph.exporters.Exporter import Exporter
@@ -11,14 +13,19 @@ from PySide6.QtCore import QMarginsF, QRectF, Qt
 from PySide6.QtGui import QPageSize, QPainter, QPdfWriter
 from PySide6.QtWidgets import QFileDialog, QMenu, QMessageBox, QTabWidget
 
+from app.shared.data_io import export_csv
+
 _FILE_FILTERS = {
+    "csv": "CSV Data (*.csv)",
     "png": "PNG Image (*.png)",
     "pdf": "PDF Document (*.pdf)",
 }
 _SAVE_TIMESTAMP_FORMAT = "%y%m%d-%H%M%S"
 
 
-def install_plot_save_menu(plot: pg.PlotWidget, name: str) -> None:
+def install_plot_save_menu(
+    plot: pg.PlotWidget, name: str, csv_data: Callable[[], pd.DataFrame] | None = None
+) -> None:
     """Replace pyqtgraph's menus with the app's plot save actions."""
     plot.setMenuEnabled(False)
     plot.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -29,6 +36,12 @@ def install_plot_save_menu(plot: pg.PlotWidget, name: str) -> None:
         lambda: _save_plot(plot, name, "png", scale=2)
     )
     menu.addAction("Save as PDF…").triggered.connect(lambda: _save_plot(plot, name, "pdf"))
+    if csv_data is not None:
+        menu.addSeparator()
+        menu.addAction("Export plot data as CSV…").triggered.connect(
+            lambda: _export_points(plot, name, csv_data())
+        )
+
     plot.customContextMenuRequested.connect(
         lambda position: menu.popup(plot.viewport().mapToGlobal(position))
     )
@@ -52,12 +65,23 @@ def _plot_filename_stem(plot: pg.PlotWidget, name: str) -> str:
     return plot_name
 
 
-def _save_plot(plot: pg.PlotWidget, name: str, suffix: str, *, scale: int = 1) -> None:
-    """Choose a destination and save the plot with its current axes and overlays."""
-    item = plot.getPlotItem()
-    if item is None:
+def _export_points(plot: pg.PlotWidget, name: str, data: pd.DataFrame) -> None:
+    """Snapshot all plotted points before opening the modal save dialog."""
+    if data.empty:
+        QMessageBox.information(plot, "Export Plot Data", "There are no points to export.")
         return
 
+    destination = _plot_destination(plot, name, "csv")
+    if destination is not None:
+        error = export_csv(destination, data)
+        if error:
+            QMessageBox.warning(plot, "Plot Export Failed", f"Could not export plot data.\n{error}")
+
+
+def _plot_destination(
+    plot: pg.PlotWidget, name: str, suffix: str, scale: int = 1
+) -> Path | None:
+    """Use the same timestamp and overwrite rules for plot images and data."""
     format_label = f"{suffix.upper()} (HQ)" if scale == 2 else suffix.upper()
     dialog = QFileDialog(plot, f"Save Plot as {format_label}")
     dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
@@ -69,12 +93,12 @@ def _save_plot(plot: pg.PlotWidget, name: str, suffix: str, *, scale: int = 1) -
     timestamp = datetime.now().strftime(_SAVE_TIMESTAMP_FORMAT)
     dialog.selectFile(f"{suggested_stem}_{timestamp}")
     if not dialog.exec():
-        return
+        return None
 
     selected = Path(dialog.selectedFiles()[0])
     if selected.suffix.lower() != f".{suffix}":
         QMessageBox.warning(plot, "Plot Save Failed", f"Use a .{suffix} file extension.")
-        return
+        return None
 
     stem = re.sub(r"_\d{6}-\d{6}$", "", selected.stem) or suggested_stem
     timestamp = datetime.now().strftime(_SAVE_TIMESTAMP_FORMAT)
@@ -83,6 +107,19 @@ def _save_plot(plot: pg.PlotWidget, name: str, suffix: str, *, scale: int = 1) -
         plot, "Replace Plot", f"Replace the existing file {destination.name}?",
         defaultButton=QMessageBox.StandardButton.No,
     ) != QMessageBox.StandardButton.Yes:
+        return None
+
+    return destination
+
+
+def _save_plot(plot: pg.PlotWidget, name: str, suffix: str, *, scale: int = 1) -> None:
+    """Choose a destination and save the plot with its current axes and overlays."""
+    item = plot.getPlotItem()
+    if item is None:
+        return
+
+    destination = _plot_destination(plot, name, suffix, scale)
+    if destination is None:
         return
 
     path = str(destination)

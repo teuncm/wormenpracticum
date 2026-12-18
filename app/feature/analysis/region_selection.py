@@ -8,10 +8,11 @@ import pyqtgraph as pg
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import QLabel, QLineEdit
 
+from app.feature.analysis.analysis_settings import DetectionBounds
 from app.feature.analysis.recording_layout import (
     StimulusResponse,
     StimulusWindow,
-    stimulus_window_mask,
+    stimulus_window_slice,
 )
 from app.shared.view_helpers import Blocker, active_plot_item, sync_vertical_guides
 
@@ -49,13 +50,13 @@ def measure_pin_extrema(
 ) -> list[PinExtremum]:
     """Measure extrema independently of marker visibility and pin offsets."""
     measurements = []
-    windows: dict[int, tuple[np.ndarray, np.ndarray]] = {}
+    windows: dict[int, tuple[np.ndarray, slice]] = {}
     for response, pin, rank in responses:
         # Stacked pins share the same stimulus timestamps. Test the bounds once.
         times = response.times_s
         cached = windows.get(response.number)
         if cached is None or cached[0] is not times:
-            cached = times, stimulus_window_mask(times, bounds_ms)
+            cached = times, stimulus_window_slice(times, bounds_ms)
             windows[response.number] = cached
         for kind, (time_s, voltage_v) in response.extrema(cached[1]).items():
             measurements.append(
@@ -117,6 +118,7 @@ def parse_region_bound(text: str) -> float | None:
 class DetectionRegionEditor(QObject):
     """Own and validate the two shared detection-bound text fields."""
 
+    bounds_edited = Signal(object)
     changed = Signal()
 
     def __init__(
@@ -126,14 +128,17 @@ class DetectionRegionEditor(QObject):
         self.start_edit = start_edit
         self.end_edit = end_edit
         self.error_label = error_label
-        self._bounds_ms: tuple[float | None, float | None] = (None, None)
+        self._bounds_ms = DetectionBounds()
         self.guide_bounds_ms = self._bounds_ms
-        self.can_detect = False
         start_edit.editingFinished.connect(self.apply)
         end_edit.editingFinished.connect(self.apply)
 
     @property
-    def bounds_ms(self) -> tuple[float | None, float | None]:
+    def can_detect(self) -> bool:
+        return self.guide_bounds_ms.can_detect
+
+    @property
+    def bounds_ms(self) -> DetectionBounds:
         """Return the last valid inclusive lower and upper bounds."""
         return self._bounds_ms
 
@@ -146,31 +151,31 @@ class DetectionRegionEditor(QObject):
 
     def apply(self) -> bool:
         """Publish validation changes so invalid edits also clear measured peaks."""
-        self.guide_bounds_ms = (None, None)
+        self.guide_bounds_ms = DetectionBounds()
         try:
             lower = self._read_bound(self.start_edit, self._bounds_ms[0])
             upper = self._read_bound(self.end_edit, self._bounds_ms[1])
             # Reversed times still locate the arrows, but cannot define a measurement.
-            self.guide_bounds_ms = (lower, upper)
+            self.guide_bounds_ms = DetectionBounds(lower, upper)
             if lower is not None and upper is not None and lower > upper:
                 raise ValueError("Detection start must not exceed detection end.")
         except ValueError as exc:
             self.error_label.setText(str(exc))
             self.start_edit.setStyleSheet("color: #b00020")
             self.end_edit.setStyleSheet("color: #b00020")
-            self.can_detect = False
+            self.bounds_edited.emit(self.guide_bounds_ms)
             self.changed.emit()
             return False
 
         # A single bound can be displayed while the user sets the other one.
-        self.can_detect = lower is not None and upper is not None
-        self._bounds_ms = (lower, upper)
+        self._bounds_ms = self.guide_bounds_ms
         self.error_label.clear()
         for edit, value in ((self.start_edit, lower), (self.end_edit, upper)):
             edit.setStyleSheet("")
             with Blocker(edit):
                 edit.setText("" if value is None else f"{value:.3f}")
 
+        self.bounds_edited.emit(self.guide_bounds_ms)
         self.changed.emit()
         return True
 

@@ -25,7 +25,7 @@ def test_failed_save_preserves_previous_experiment(
         raise PermissionError("simulated failure")
 
     if failed_step == "samples":
-        monkeypatch.setattr(data_io, "_write_samples", fail)
+        monkeypatch.setattr(data_io, "_write_csv_table", fail)
     else:
         monkeypatch.setattr(Path, "replace", fail)
 
@@ -45,10 +45,10 @@ def test_experiment_can_be_renamed_and_exported(tmp_path):
     raw, document = result
     assert document.file.data_file == "test.csv"
     export = tmp_path / "export.csv"
-    assert data_io.export_raw_csv(export, raw) is None
+    assert data_io.export_csv(export, raw) is None
     pd.testing.assert_frame_equal(pd.read_csv(export), raw)
     assert isinstance(data_io.read_experiment(export), str)
-    assert data_io.export_raw_csv(path, raw)
+    assert data_io.export_csv(path, raw)
     assert not isinstance(data_io.read_experiment(path), str)
 
 

@@ -5,8 +5,9 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import numpy as np
+import pandas as pd
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox
 
 from app.app_controller import AppController
 from app.app_model import AppModel
@@ -77,7 +78,7 @@ def _select_window_after_artifact(view, metadata):
     sample_ms = 1000 / metadata["sample_rate_hz"]
     view.ui.detectionStartLineEdit.setText(str(sample_ms))
     view.ui.detectionEndLineEdit.setText(str(4 * sample_ms))
-    view._apply_detection_region()
+    view.region_editor.apply()
 
 
 POSITIVE = [0.1, 0.5, 0.2]
@@ -189,6 +190,48 @@ def test_speed_times_the_selected_measurement(analysis_view, set_detection_bound
         distances_m, arrival_s = view.timing_points.getData()
         np.testing.assert_allclose(distances_m, [0, 0.021])
         np.testing.assert_allclose(arrival_s * 1000, expected[measurement])
+
+
+@pytest.mark.parametrize(
+    "analysis_view", [AnalyzeIOView, AnalyzeSpeedView, AnalyzeTetanusView], indirect=True
+)
+def test_result_menu_exports_current_points(analysis_view, monkeypatch, tmp_path):
+    model, view, _ = analysis_view
+    if isinstance(view, AnalyzeSpeedView):
+        plot = view.timing_plot
+        points = view.timing_points
+        columns = ["distance_from_pin_1_m", "peak_time_s"]
+    elif isinstance(view, AnalyzeIOView):
+        plot = view.response_plot.plot_widget
+        points = view.response_plot.response_points
+        columns = ["stimulation_voltage_v", "response_v"]
+    else:
+        plot = view.response_plot.plot_widget
+        points = view.response_plot.points
+        columns = ["stimulus", "response_v"]
+
+    path = tmp_path / "measurements.csv"
+    monkeypatch.setattr("app.shared.plot_export._plot_destination", lambda *_: path)
+    messages = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: messages.append(args[-1]))
+    menu = plot.findChild(QMenu)
+    action = next(item for item in menu.actions() if item.text() == "Export plot data as CSV…")
+    action.trigger()
+    assert messages and not path.exists()
+
+    data, metadata, config = _biphasic_recording(POSITIVE, NEGATIVE)
+    model.update_recording(data, metadata, config)
+    _select_window_after_artifact(view, metadata)
+    for index in (0, 3):
+        view.measurement_selector.setCurrentIndex(index)
+        action.trigger()
+        exported = pd.read_csv(path, converters={name: float for name in columns})
+        assert not exported.empty
+        assert exported["measurement"].eq(view.measurement_selector.currentText()).all()
+        assert exported[["pin", "stimulus"]].notna().all().all()
+        np.testing.assert_array_equal(exported[columns].to_numpy().T, points.getData())
+        if isinstance(view, AnalyzeTetanusView):
+            assert ("recording_time_s" in exported) == (index == 0)
 
 
 def test_each_tab_keeps_its_own_measurement():

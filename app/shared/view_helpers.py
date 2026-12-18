@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import numpy as np
 import pandas as pd
 import pyqtgraph as pg
@@ -51,6 +53,7 @@ def create_plot_widget(
     bottom_widget: QWidget | None = None,
     axis_items: dict[str, pg.AxisItem] | None = None,
     export_name: str | None = None,
+    csv_data: Callable[[], pd.DataFrame] | None = None,
 ) -> tuple[QFrame, ThemedPlotWidget]:
     """Create a plot frame with optional controls to the left and directly below the plot."""
     if frame is None:
@@ -68,7 +71,7 @@ def create_plot_widget(
         if orientation not in axes:
             axes[orientation] = PlotAxis(orientation)
     plot = ThemedPlotWidget(viewBox=view_box, axisItems=axes)
-    install_plot_save_menu(plot, export_name or title or "Traces")
+    install_plot_save_menu(plot, export_name or title or "Traces", csv_data)
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
     plot.setMouseEnabled(x=False, y=False)

@@ -15,6 +15,7 @@ class AnalyzeIOView(SinglePinAnalysisView):
         self.response_plot.set_peaks(
             self._response_peaks,
             mode=self.measurement_selector.measurement,
-            has_bounds=self._region_editor.can_detect,
+            pin=self.selected_pin,
+            has_bounds=self.region_editor.can_detect,
             preserve_range=preserve_range,
         )

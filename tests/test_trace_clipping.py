@@ -35,7 +35,7 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
         if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView, AnalyzeSpeedView)):
             view.ui.detectionStartLineEdit.setText("0")
             view.ui.detectionEndLineEdit.setText("6")
-            view._apply_detection_region()
+            view.region_editor.apply()
 
         curves = [view.curve] if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else view.curves
         samples = []

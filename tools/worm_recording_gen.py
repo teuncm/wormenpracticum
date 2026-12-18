@@ -110,9 +110,13 @@ def write_simulation(
     metadata["simulation"] = simulation
     metadata["pin_spacing_mm"] = DEFAULT_PIN_SPACING_MM
     layout = RecordingLayout.from_recording(data, metadata, payload["experiment_config"])
+    # Match the dropdowns on first load, including recordings that skip early pins.
+    analysis = AnalysisSettings(
+        focused_pin=layout.pin_numbers[layout.channels[0]] if layout.channels else None,
+        focused_stimulus=1 if layout.count else None,
+    )
     document = RecordingDocument.capture(
-        FileDetails.current(path), metadata, layout,
-        AnalysisSettings(), len(data), layout.rate,
+        FileDetails.current(path), metadata, layout, analysis, len(data), layout.rate,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
     if error := data_io.write_experiment(path, data, document):

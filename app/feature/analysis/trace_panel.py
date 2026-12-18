@@ -57,6 +57,7 @@ class AnalysisTracePanel(QObject):
             "Show hover cursor", self, checkable=True, checked=True
         )
         self.show_grid = QAction("Show grid", self, checkable=True)
+        self.show_unsmoothed = QAction("Show unsmoothed signal", self, checkable=True)
         self.cursor = HoverCursor(self.plot, self._nearest_sample)
         self.show_cursor.toggled.connect(self.cursor.set_enabled)
         self.scale_changed.connect(self.cursor.hide)
@@ -140,6 +141,7 @@ class AnalysisTracePanel(QObject):
         self.spacing, self.offsets = vertical_pin_layout(amplitude, count)
         if self._stacked:
             position_stacked_traces(self.stack.curves, self.stack.labels, self.offsets)
+            self.stack.position_overlays()
         self.clipping.set_pin_layout(count, self.spacing)
         # A Y-range change also updates clipping. Move markers only once, after
         # both the baselines and the final clipping bounds have settled.
@@ -153,7 +155,7 @@ class AnalysisTracePanel(QObject):
         self.scale_changed.emit()
 
     def _refresh_trace_clipping(self) -> None:
-        for trace in self.stack.curves:
+        for trace in (*self.stack.curves, *self.stack.overlays):
             trace.update_clipping()
         if not self._scaling:
             self.clipping_changed.emit()

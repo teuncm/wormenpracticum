@@ -196,11 +196,11 @@ class AppView(QMainWindow):
 
         self.ui.menuFile.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))
 
-        self.ui.actionLoad_data.triggered.connect(self.on_load_triggered)
+        self.ui.actionLoad_data.triggered.connect(self.data_load_requested.emit)
         self.ui.actionExport_raw_data.triggered.connect(self.raw_export_requested.emit)
         self.ui.actionNew.triggered.connect(self.new_experiment_requested.emit)
         self.ui.actionClear_data.triggered.connect(self.data_clear_requested.emit)
-        self.ui.actionSave_data.triggered.connect(self.on_save_triggered)
+        self.ui.actionSave_data.triggered.connect(self.data_save_requested.emit)
         self.ui.actionLoad_stimulus.triggered.connect(self.stimulus_load_requested.emit)
         self.ui.actionSave_stimulus.triggered.connect(self.stimulus_save_requested.emit)
         self.ui.actionLoad_protocol.triggered.connect(self.protocol_load_requested.emit)
@@ -319,9 +319,3 @@ class AppView(QMainWindow):
     def set_recording_name(self, name: str | None) -> None:
         """Show the recording name or unsaved status beside the application title."""
         self.setWindowTitle(f"{APP_TITLE} - {name}" if name else APP_TITLE)
-
-    def on_load_triggered(self, checked=False):
-        self.data_load_requested.emit()
-
-    def on_save_triggered(self, checked=False):
-        self.data_save_requested.emit()

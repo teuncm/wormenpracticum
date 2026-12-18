@@ -191,7 +191,7 @@ def test_analysis_plot_navigation_is_horizontal_and_bounded(window_type):
     if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
         view.ui.detectionStartLineEdit.setText("1")
         view.ui.detectionEndLineEdit.setText("15")
-        view._apply_detection_region()
+        view.region_editor.apply()
         secondary = view.response_plot.plot_widget
     else:
         secondary = view.timing_plot

@@ -1,6 +1,7 @@
 """Coordinate shared display choices and defer each tab's work as one update."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from enum import Flag, auto
 from functools import partial
 
@@ -8,12 +9,13 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel, Change
+from app.feature.analysis.analysis_settings import DetectionBounds
 from app.feature.analysis.analyze_view_io import AnalyzeIOView
 from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
 from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
 from app.feature.analysis.preview_view import PreviewView
-from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.vertical_scale import default_total_amplitude
+from app.feature.filter.unsmoothed_recording import UnsmoothedRecording
 from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.view_helpers import Blocker
 
@@ -26,12 +28,14 @@ class DrawUpdate(Flag):
     PINS = auto()
     STIMULI = auto()
     SELECTION = PINS | STIMULI
+    BOUNDS = auto()
     MARKERS = auto()
     GUIDES = auto()
     CLIPPING = auto()
     SAVE_DETAILS = auto()
     ZOOM = auto()
     DISPLAY = auto()
+    UNSMOOTHED = auto()
 
 
 class AnalysisSession:
@@ -42,6 +46,7 @@ class AnalysisSession:
         self._controllers: list[AnalysisController] = []
         self._automatic_scale_v: float | None = None
 
+        self._unsmoothed: UnsmoothedRecording | None = None
         model.state_changed.connect(self._model_changed)
         model.analysis.selection_changed.connect(self._selection_changed)
         model.analysis.option_changed.connect(self._option_changed)
@@ -57,11 +62,48 @@ class AnalysisSession:
             self._automatic_scale_v = default_total_amplitude(channels, 1) / 2
         return self._automatic_scale_v
 
+    def unsmoothed_recording(self) -> UnsmoothedRecording | None:
+        """Share corrected channels across tabs and changes to smoothing strength."""
+        config = self.model.applied_filter_config
+        if (
+            not self.model.analysis.options["unsmoothed"]
+            or config is None
+            or config.smoothing_method is None
+        ):
+            self._discard_overlay()
+            return None
+
+        correction = replace(config, gaussian_sigma_ms=0, low_pass_cutoff_hz=0)
+        if self._unsmoothed is None or self._unsmoothed.config != correction:
+            raw = self.model.raw_data_df
+            if raw is None:
+                return None
+            self._discard_overlay()
+            self._unsmoothed = UnsmoothedRecording(
+                raw, correction, self.model.recording_rate_hz, self.model
+            )
+            self._unsmoothed.ready.connect(self._overlay_ready)
+        return self._unsmoothed
+
+    def _discard_overlay(self) -> None:
+        if self._unsmoothed is not None:
+            self._unsmoothed.discard()
+            self._unsmoothed = None
+
+    def _overlay_ready(self, source: UnsmoothedRecording) -> None:
+        """Defer hidden tabs and leave already rendered channels alone."""
+        if source is self._unsmoothed:
+            for controller in self._controllers:
+                stack = controller.view.trace_panel.stack
+                if stack.source is source and not stack.overlays:
+                    controller.request(DrawUpdate.UNSMOOTHED)
+
     def _model_changed(self, changes: Change) -> None:
         if changes & Change.RECORDING:
             self._automatic_scale_v = None
 
         if changes & (Change.RECORDING | Change.LAYOUT):
+            self._discard_overlay()
             update = DrawUpdate.RECORDING
         elif changes & Change.SAMPLES:
             update = DrawUpdate.SAMPLES
@@ -77,9 +119,6 @@ class AnalysisSession:
             if changes & Change.ANALYSIS:
                 controller.restore_analysis()
             controller.request(update)
-
-    def recording_layout(self) -> RecordingLayout:
-        return self.model.recording_layout()
 
     def register(self, controller: "AnalysisController") -> None:
         self._controllers.append(controller)
@@ -99,10 +138,9 @@ class AnalysisSession:
 
         if not isinstance(view, PreviewView):
             view.measurement_selector.bind(analysis)
-            selector = view.measurement_selector
-            editor = view._region_editor
-            editor.changed.connect(
-                lambda: analysis.set_bounds(selector.analysis, editor.guide_bounds_ms)
+            analysis.bounds_changed.connect(controller.sync_bounds)
+            view.region_editor.bounds_edited.connect(
+                partial(analysis.set_bounds, view.measurement_selector.analysis)
             )
 
         if isinstance(view, AnalyzeSpeedView):
@@ -120,10 +158,12 @@ class AnalysisSession:
                 controller.request(DrawUpdate.PINS if dimension == "pins" else DrawUpdate.STIMULI)
 
     def _option_changed(self, name: str, enabled: bool) -> None:
+        if name == "unsmoothed" and not enabled:
+            self._discard_overlay()
         for controller in self._controllers:
             if name in controller.options:
                 action, update = controller.options[name]
-                if action.isChecked() != enabled:
+                if update == DrawUpdate.UNSMOOTHED or action.isChecked() != enabled:
                     controller.request(update)
 
 
@@ -162,6 +202,8 @@ class AnalysisController:
         self.options["hover_cursor"] = (view.trace_panel.show_cursor, DrawUpdate.DISPLAY)
         self.options["grid"] = (view.trace_panel.show_grid, DrawUpdate.DISPLAY)
 
+        self.options["unsmoothed"] = (view.trace_panel.show_unsmoothed, DrawUpdate.UNSMOOTHED)
+
         # Each page has one activation callback, regardless of its number of options.
         page = view.parentWidget() if tabs is not None else None
         self._draw = DeferredTabDraw(self._render, page, tabs)
@@ -177,8 +219,17 @@ class AnalysisController:
         if not isinstance(view, PreviewView):
             name = view.measurement_selector.analysis
             view.measurement_selector.restore(analysis.measurement(name))
-            view._region_editor.restore(analysis.bounds(name))
-            view._detection_region_ms = view._region_editor.bounds_ms
+            view.region_editor.restore(analysis.bounds(name))
+
+    def sync_bounds(self, analysis: str, bounds: DetectionBounds) -> None:
+        """Reflect external changes without echoing the originating editor's edit."""
+        view = self.view
+        if isinstance(view, PreviewView) or view.measurement_selector.analysis != analysis:
+            return
+
+        if view.region_editor.guide_bounds_ms != bounds:
+            view.region_editor.restore(bounds)
+            self.request(DrawUpdate.BOUNDS | DrawUpdate.GUIDES)
 
     def sync_zoom(self, position: int) -> None:
         """Mirror the slider immediately and defer hidden plots until activation."""
@@ -240,12 +291,22 @@ class AnalysisController:
         if pending & DrawUpdate.ZOOM and not refit:
             view.trace_panel.update_vertical_scale()
 
+        if full or pending & DrawUpdate.UNSMOOTHED:
+            stack = view.trace_panel.stack
+            stack.source = self.session.unsmoothed_recording()
+            if not full:
+                stack.refresh_overlays()
+
         if full:
+            if isinstance(view, AnalyzeSpeedView):
+                view.focused_stimulus = model.analysis.focus("stimuli")
+            elif not isinstance(view, PreviewView):
+                view.focused_pin = model.analysis.focus("pins")
             view.set_data(
                 model.filtered_data_df,
                 model.experiment_metadata,
                 model.experiment_config,
-                layout=self.session.recording_layout(),
+                layout=model.recording_layout(),
                 preserve_range=not refit,
                 preserve_x=bool(pending & DrawUpdate.PINS)
                 and not (pending & (DrawUpdate.STIMULI | DrawUpdate.RECORDING)),
@@ -260,5 +321,7 @@ class AnalysisController:
             if pending & DrawUpdate.GUIDES:
                 view.update_guide_lines()
             # Changing clipping already moves the markers to their displayed positions.
-            if pending & DrawUpdate.MARKERS and not clip_changed:
+            if pending & DrawUpdate.BOUNDS:
+                view.refresh_measurements()
+            elif pending & DrawUpdate.MARKERS and not clip_changed:
                 view.update_peak_markers()

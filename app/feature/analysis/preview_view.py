@@ -269,6 +269,7 @@ class PreviewView(QWidget):
         for column, trace in zip(displayed_channels, self.curves, strict=True):
             samples = slice_stimulus_trace(data[column].to_numpy(), slices)
             trace.set_samples(plot_times, samples)
+        self.trace_panel.stack.set_overlay_window(plot_times, displayed_channels, slices)
 
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
         self.update_stimulus_onsets()

@@ -42,6 +42,9 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         speed.pins_selector.setText("3, 7")
         speed.pins_selector.editingFinished.emit()
         speed.ui.stimulusComboBox.setCurrentIndex(1)
+        model.analysis.select("stimuli", "1-3")
+        model.analysis.select("pins", "7")
+        model.analysis.select("pins", "3, 7")
         config = FilterConfig(
             0, False, True, gaussian_sigma_ms=0.25, invert_polarity=True
         )
@@ -56,6 +59,8 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         result = data_io.read_experiment(path)
         assert not isinstance(result, str), result
         saved = result[1].to_dict()
+        assert saved["analysis"]["focused_stimulus"] == 2
+        assert saved["analysis"]["focused_pin"] == 7
         assert saved["analysis"]["filters"]["median_correction"]
         assert saved["analysis"]["detection"]["speed"]["start_ms"] == 1.234567
         assert saved["recording"]["stimulus_peak_voltages_v"] == [0.09, 0.18, 0.27]
@@ -64,7 +69,14 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         assert saved["design"]["pulses"][0]["amplitude_step_v"] == 0.1
         assert "experiment" not in saved
 
+        model.analysis.set_option("grid", True)
+        model.analysis.set_zoom_position(25)
         model.new_experiment()
+        assert model.analysis.options["grid"]
+        assert model.analysis.zoom_position == 25
+        assert model.analysis.selection == {"pins": "", "stimuli": ""}
+        assert model.analysis.bounds("speed") == (None, None)
+        assert model.analysis.measurement("speed") == Measurement.MAXIMUM
         model.analysis.set_pin_spacing(8)
         model.analysis.select("pins", "1")
         model.analysis.set_measurement("speed", Measurement.MAXIMUM)
@@ -72,7 +84,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         controller.load_experiment_data(str(path))
         controller.app_view.set_current_tab(speed)
         assert speed.measurement_selector.measurement == Measurement.MINIMUM
-        assert speed._detection_region_ms == (1.234567, 15)
+        assert speed.region_editor.bounds_ms == (1.234567, 15)
         assert speed.ui.stimulusComboBox.currentIndex() == 1
         assert speed.pins_selector.text() == "3, 7"
         assert model.analysis.pin_spacing_mm == 8
@@ -82,9 +94,34 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         pd.testing.assert_frame_equal(model.raw_data_df, raw)
         pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
         np.testing.assert_allclose(speed.timing_points.getData(), original)
+        for tab in (controller.analyze_io_view, controller.analyze_tetanus_view):
+            controller.app_view.set_current_tab(tab)
+            assert tab.selected_pin == 7
+        assert not model.unsaved_changes()
     finally:
         controller.app_view.close()
         app.processEvents()
+
+
+def test_older_experiment_resolves_focus_without_using_previous_dropdowns(tmp_path):
+    path = write_dummy_recording(tmp_path / "run.worm", 0.02, 3, 4)
+    result = data_io.read_experiment(path)
+    assert not isinstance(result, str)
+    raw, document = result
+    payload = document.to_dict()
+    analysis = payload["analysis"]
+    analysis.pop("focused_pin")
+    analysis.pop("focused_stimulus")
+    analysis.update(pins="4,7", stimuli="2,3")
+
+    model = AppModel()
+    model.restore_recording(raw, document)
+    model.analysis.select("pins", "7")
+    model.analysis.select("stimuli", "3")
+    model.restore_recording(raw, RecordingDocument.from_dict(payload))
+    assert model.analysis.focus("pins") == 4
+    assert model.analysis.focus("stimuli") == 2
+    assert not model.unsaved_changes()
 
 
 def test_restore_filter_failure_is_atomic(tmp_path):
@@ -95,7 +132,7 @@ def test_restore_filter_failure_is_atomic(tmp_path):
     assert isinstance(document, RecordingDocument)
     invalid = replace(document.analysis, filters=FilterConfig(50000, False))
     model = AppModel()
-    model.update_raw_data(raw.iloc[:2])
+    model.update_recording(raw.iloc[:2])
     old = model.raw_data_df
     with pytest.raises(ValueError):
         model.restore_recording(raw, replace(document, analysis=invalid))

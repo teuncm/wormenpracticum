@@ -23,13 +23,13 @@ def validate_sample_rate(value: object) -> float:
 
 
 def recording_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float:
-    """Use the recorded clock rate or infer it from uniform CSV timestamps."""
+    """Use the recorded clock rate or infer it from uniform timestamps."""
     if recorded_rate is not None:
         return validate_sample_rate(recorded_rate)
     if "t_(s)" in raw and len(raw) >= 2:
         intervals = np.diff(raw["t_(s)"].to_numpy(dtype=float))
         interval = float(np.median(intervals))
-        # CSV export rounds timestamps, so allow small differences between samples.
+        # Older recordings can have rounded timestamps, so allow small differences between samples.
         if (
             interval > 0
             and np.isfinite(interval)
@@ -37,7 +37,7 @@ def recording_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float:
         ):
             return 1 / interval
     raise ValueError(
-        "Load recording metadata or use data with evenly spaced timestamps."
+        "A recorded sample rate or evenly spaced timestamps are required."
     )
 
 
@@ -88,9 +88,9 @@ def _validate_sample_layout(metadata: dict, row_count: int | None) -> None:
         raise ValueError("Recorded samples do not match the stimulus boundaries.")
 
 
-def validate_recording_metadata(metadata: dict, row_count: int | None = None) -> None:
-    """Validate supplied fields without requiring metadata for a bare recording."""
-    _validate_sample_layout(metadata, row_count)
+def _validate_recording_metadata(metadata: dict) -> None:
+    """Check optional recording fields and physical pin assignments."""
+    _validate_sample_layout(metadata, None)
     if "column_to_pin" in metadata:
         mapping = metadata["column_to_pin"]
         if not isinstance(mapping, dict) or len(
@@ -151,7 +151,7 @@ class RecordingMetadata:
     def __post_init__(self):
         if type(self.total_samples) is not int or self.total_samples < 0:
             raise ValueError("Invalid recorded total samples.")
-        validate_recording_metadata(self.to_dict())
+        _validate_recording_metadata(self.to_dict())
         if (self.samples_per_stimulus is None) != (self.stimulus_count is None):
             raise ValueError("Provide both samples per stimulus and stimulus count.")
         if self.recorded_at is not None:

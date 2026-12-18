@@ -2,7 +2,6 @@ from collections.abc import Iterable
 from functools import partial
 from typing import ClassVar
 
-import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainterPath
@@ -37,6 +36,7 @@ from app.shared.constants import (
 from app.shared.plot_axis import PlotAxis
 from app.shared.plot_navigation import HorizontalViewBox, limit_sample_zoom
 from app.shared.plot_zoom_control import LogarithmicZoomControl
+from app.shared.sampled_sequence import HeldSamples
 from app.shared.trace_rendering import HeldSampleTrace, create_zero_baseline
 from app.shared.view_helpers import (
     Blocker,
@@ -156,7 +156,7 @@ class ProtocolView(QWidget):
 
         self.ui.pushButton.clicked.connect(self.request_run)
         self.ui.sampleRateDividerComboBox.currentIndexChanged.connect(
-            self._on_sample_rate_divider_changed
+            self.sample_rate_changed
         )
         self.setup_widgets()
         self.update_from_config(DEFAULT_PROTOCOL_CONFIG)
@@ -341,11 +341,11 @@ class ProtocolView(QWidget):
         visible_peak_v = self._sampled_stimulus_peak_v * factor
         self._sampled_stimulus_view_box.setYRange(-visible_peak_v, visible_peak_v, padding=0)
 
-    def show_sampled_stimuli(self, waveforms: Iterable[np.ndarray], rate: float) -> None:
+    def show_sampled_stimuli(self, waveforms: Iterable[HeldSamples], rate: float) -> None:
         """Cache compact traces so changing the selection never resamples stimuli."""
         pen = pg.mkPen(pg.getConfigOption("foreground"), width=1)
         self._sampled_stimulus_traces = [
-            HeldSampleTrace(samples, rate, pen=pen) if samples.size else None
+            HeldSampleTrace(samples, rate, pen=pen) if samples.count else None
             for samples in waveforms
         ]
         if not any(self._sampled_stimulus_traces):
@@ -454,10 +454,6 @@ class ProtocolView(QWidget):
         if self._sample_rate_si:
             return pg.siFormat(rate_hz, precision=6, suffix="Hz")
         return f"{rate_hz:g} Hz"
-
-    def _on_sample_rate_divider_changed(self, *_):
-        """Publish the edit so the model can refresh the rates and preview together."""
-        self.sample_rate_changed.emit()
 
     def _update_pin_bars(self) -> None:
         """Draw a solid role highlight or a thin line for an unassigned pin."""

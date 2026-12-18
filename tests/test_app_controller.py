@@ -24,6 +24,7 @@ from app.feature.acquisition.protocol_view import PinStateButton
 from app.feature.analysis.hover_cursor import HoverCursor
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filter_controls import FilterControls
+from app.feature.filter.filters import filter_recording
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared import data_dialog, data_io
@@ -250,14 +251,14 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         model.clear_experiment_data()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
         draws[-1].assert_called_with(
-            None, {}, {}, layout=controller.analysis_session.recording_layout(),
+            None, {}, {}, layout=controller.app_model.recording_layout(),
             preserve_range=False, preserve_x=False, refit_amplitude=True
         )
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
         draws[0].assert_called_with(
-            None, {}, {}, layout=controller.analysis_session.recording_layout(),
+            None, {}, {}, layout=controller.app_model.recording_layout(),
             preserve_range=False, preserve_x=False, refit_amplitude=True
         )
     finally:
@@ -289,7 +290,7 @@ def test_analysis_tabs_share_pin_and_stimulus_selections(set_detection_bounds):
         assert preview.ui.stimuliLineEdit.text() == "3"
         assert preview_changes.count() == 0
         assert not preview.curves
-        assert tetanus._shared_pins == "3, 5-6"
+        assert controller.app_model.analysis.selection["pins"] == "3, 5-6"
         assert tetanus.stimuli_selector.text() == "3"
         assert tetanus.curve.getData()[0] is None
         window.set_current_tab(preview)
@@ -380,6 +381,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             preview.show_stimulus_onsets,
             preview.trace_panel.show_cursor,
             preview.trace_panel.show_grid,
+            preview.trace_panel.show_unsmoothed,
             preview.show_all_metadata,
             view.ui.actionDebug,
         ]
@@ -389,6 +391,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             assert visible_actions() == [
                 analysis_view.trace_clipping.action, *options.actions,
                 analysis_view.trace_panel.show_cursor, analysis_view.trace_panel.show_grid,
+                analysis_view.trace_panel.show_unsmoothed,
                 view.ui.actionDebug,
             ]
             assert all(action.isCheckable() for action in options.actions)
@@ -430,6 +433,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
             preview.show_stimulus_onsets,
             preview.trace_panel.show_cursor,
             preview.trace_panel.show_grid,
+            preview.trace_panel.show_unsmoothed,
             preview.show_all_metadata,
             view.ui.actionDebug,
         ]
@@ -452,6 +456,74 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert visible_actions() == [view.ui.actionDebug]
     finally:
         view.deleteLater()
+        app.processEvents()
+
+
+def test_unsmoothed_overlay_shares_corrections_and_reuses_samples_across_sigma_changes():
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    window = controller.app_view
+    model = controller.app_model
+    preview = controller.preview_view
+    stack = preview.trace_panel.stack
+    data, payload = gen_dummy_recording(0.02, 3, 4)
+    column = next(name for name in data if name != "t_(s)")
+    data[column] += 0.3
+
+    def wait_for_overlay():
+        for _ in range(500):
+            if stack.overlays:
+                return
+            QTest.qWait(10)
+        pytest.fail("Overlay did not finish.")
+
+    def smooth(sigma):
+        config = FilterConfig(0, False, True, gaussian_sigma_ms=sigma, invert_polarity=True)
+        filtered = filter_recording(data, config, model.recording_rate_hz)
+        model.update_filtered_data(filtered, applied_config=config)
+
+    try:
+        window.set_current_tab(preview)
+        model.update_recording(data, payload["metadata"], payload["experiment_config"])
+        smooth(0.2)
+        assert not stack.overlays
+        foreground = stack.curves[0].getOriginalDataset()[1]
+        preview.trace_panel.show_unsmoothed.trigger()
+        wait_for_overlay()
+        overlay = stack.overlays[0]
+        assert overlay.zValue() < stack.curves[0].zValue()
+        assert overlay.opacity() == 1  # Avoid applying the pen alpha twice.
+        assert overlay.curve.opts["pen"].color().alphaF() == pytest.approx(0.28, abs=1e-4)
+        assert stack.curves[0].curve.opts["pen"].color().alphaF() == 1
+        assert overlay.baseline is None
+        np.testing.assert_array_equal(stack.curves[0].getOriginalDataset()[1], foreground)
+        expected = data[column].median() - data[column].to_numpy()
+        original = overlay.getOriginalDataset()[1]
+        np.testing.assert_allclose(original, expected)
+
+        smooth(0.4)
+        assert overlay.getOriginalDataset()[1] is original
+        for tab in (controller.analyze_io_view, controller.analyze_speed_view,
+                    controller.analyze_tetanus_view):
+            window.set_current_tab(tab)
+            other = tab.trace_panel.stack
+            assert other.source is stack.source
+            assert len(other.overlays) == len(other.curves) > 0
+            for back, front in zip(other.overlays, other.curves, strict=True):
+                assert back.pos() == front.pos()
+                np.testing.assert_array_equal(
+                    back.getOriginalDataset()[0], front.getOriginalDataset()[0]
+                )
+
+        window.set_current_tab(preview)
+        smooth(0)
+        assert not stack.overlays
+        smooth(0.2)
+        wait_for_overlay()
+        preview.trace_panel.show_unsmoothed.trigger()
+        assert not stack.overlays
+    finally:
+        window.deleteLater()
         app.processEvents()
 
 
@@ -596,7 +668,7 @@ def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case)
         (
             "export_raw_data",
             "show_export_dialog",
-            "export_raw_csv",
+            "export_csv",
             "Export raw data",
             "test.csv",
         ),
@@ -958,7 +1030,7 @@ def test_clear_data_preserves_settings(reset_messages):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
-    model.update_raw_data(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]}))
+    model.update_recording(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]}))
     model.update_recording_metadata({"run": 3}, {"name": "recording"})
     state = model.export_state()
     try:

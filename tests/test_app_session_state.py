@@ -46,7 +46,7 @@ def test_close_and_exit_require_explicit_discard(monkeypatch):
     view = controller.app_view
     view.show()
     raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]})
-    controller.app_model.update_raw_data(raw)
+    controller.app_model.update_recording(raw)
     closed = []
     view.closing.connect(lambda: closed.append(True))
     dialogs = []
@@ -117,7 +117,7 @@ def test_only_successful_experiment_save_protects_new_samples(tmp_path, monkeypa
     model = controller.app_model
     path = tmp_path / "run.worm"
     monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(path))
-    model.update_raw_data(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [1.0, 2.0]}))
+    model.update_recording(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [1.0, 2.0]}))
 
     with monkeypatch.context() as patch:
         patch.setattr(data_io, "write_experiment", lambda *args: "Disk full")
@@ -167,7 +167,7 @@ def test_loading_recording_confirms_before_replacing_work(tmp_path, monkeypatch,
         assert not dialogs
 
         raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [5.0, 6.0]})
-        model.update_raw_data(raw)
+        model.update_recording(raw)
         editor.auto_apply.setChecked(False)
         editor.remove_dc.setChecked(True)
         view.set_current_tab(controller.protocol_view)
@@ -204,7 +204,7 @@ def test_export_preserves_raw_samples_and_unsaved_changes(tmp_path, messages, ap
     controller = AppController()
     model = controller.app_model
     raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [1.0, 2.0]})
-    model.update_raw_data(raw)
+    model.update_recording(raw)
     editor = controller.filter_controller.controls
     editor.auto_apply.setChecked(False)
     editor.remove_dc.setChecked(True)

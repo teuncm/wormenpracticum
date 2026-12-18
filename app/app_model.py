@@ -74,7 +74,7 @@ class AppModel(Model):
     def __init__(self):
         super().__init__()
         self.analysis = AnalysisModel(self)
-        self._layout: RecordingLayout | None = None
+        self._layout = RecordingLayout.from_recording(None, {}, {})
         self._state = _Experiment(
             StimulusGenerator(copy.deepcopy(DEFAULT_STIMULUS_CONFIG)),
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
@@ -175,11 +175,7 @@ class AppModel(Model):
         return self._state.applied
 
     def recording_layout(self) -> RecordingLayout:
-        """Derive the shared analysis layout lazily from the current recording."""
-        if self._layout is None:
-            self._layout = RecordingLayout.from_recording(
-                self._state.filtered, self._state.metadata, self.experiment_config
-            )
+        """Return the layout shared by all analysis views for this recording."""
         return self._layout
 
     def _commit(self, state: _Experiment, changes: Change) -> None:
@@ -187,10 +183,20 @@ class AppModel(Model):
         if not changes:
             return
 
-        # Invalidate before the first slot runs, regardless of connection order.
+        # Resolve focus against the incoming layout before notifying any views.
         if changes & (Change.RECORDING | Change.LAYOUT):
-            self._layout = None
+            layout = RecordingLayout.from_recording(
+                state.filtered, state.metadata, copy.deepcopy(state.config)
+            )
+            pins = tuple(layout.pin_numbers[column] for column in layout.channels)
+            self.analysis.set_available(pins, layout.count)
+            self._layout = layout
+
         self._state = state
+        if changes & Change.RECORDING:
+            # Older archives omit focus. The resolved selection is the clean baseline.
+            self._saved_analysis = self.recording_settings()
+
         self.state_changed.emit(changes)
         if changes & Change.STIMULUS:
             self.stim_config_changed.emit()
@@ -225,14 +231,16 @@ class AppModel(Model):
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
             copy.deepcopy(DEFAULT_FILTER_CONFIG),
         )
+        self.analysis.restore(AnalysisSettings())
         self._reset_save_points(state)
         self._commit(
-            state, Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING
+            state,
+            Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING | Change.ANALYSIS,
         )
 
     @model_update
     def import_state(self, state: dict) -> None:
-        """Stage every section first. A failed import leaves the old snapshot intact."""
+        """Stage editable presets together. Only recording operations replace recorded settings."""
         candidate = self._state
         changes = Change(0)
         if "stim_config" in state:
@@ -255,36 +263,25 @@ class AppModel(Model):
             )
             changes |= Change.FILTER
 
-        if "experiment_config" in state or "experiment_metadata" in state:
-            candidate = self._with_layout(
-                candidate,
-                state.get("experiment_metadata", candidate.metadata),
-                state.get("experiment_config", candidate.config),
-            )
-            changes |= Change.LAYOUT
-
         self._commit(candidate, changes)
 
     def clear_experiment_data(self) -> None:
-        self.update_recording(None, {}, {})
-
-    def update_raw_data(self, df: pd.DataFrame) -> None:
-        """Replace the recording with samples that have no accompanying metadata."""
-        self.update_recording(df, {}, {})
+        self.update_recording(None)
 
     @model_update
     def update_recording(
         self,
         df: pd.DataFrame | None,
-        metadata: dict,
-        config: dict,
+        metadata: dict | None = None,
+        config: dict | None = None,
     ) -> None:
         """Replace both frames, the recorded settings and the clock in one operation."""
         raw = _frame_snapshot(df)
         state = replace(self._state, raw=raw, filtered=raw, applied=None)
-        state = self._with_layout(state, metadata, config)
+        state = self._with_layout(
+            state, {} if metadata is None else metadata, {} if config is None else config
+        )
         self._raw_unsaved = raw is not None
-        self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
         self._commit(state, Change.RECORDING)
 
     @model_update
@@ -307,7 +304,6 @@ class AppModel(Model):
         state = replace(state, filtered=filtered, filters=filters, applied=filters)
         self.analysis.restore(settings)
         self._raw_unsaved = False
-        self._saved_analysis = settings
         self._saved_filters = filters
         self._commit(state, Change.RECORDING | Change.FILTER | Change.ANALYSIS)
 

@@ -12,14 +12,6 @@ def get_logical_channel_labels():
     return [f"{channel:02d}" for channel in range(1, LOGICAL_CHANNEL_COUNT + 1)]
 
 
-def get_logical_stim_channel_labels():
-    return get_logical_channel_labels()
-
-
-def get_logical_measurement_channel_labels():
-    return get_logical_channel_labels()
-
-
 def encode_stim_channel_pair(
     positive_channel: int, negative_channel: int
 ) -> dict[str, int]:

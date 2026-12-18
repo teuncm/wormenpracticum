@@ -10,6 +10,9 @@ from scipy.signal import butter, iirnotch, sosfiltfilt, tf2sos
 from app.feature.filter.filter_config import FilterConfig, SmoothingMethod
 from app.shared.recording_metadata import recording_sample_rate
 
+# Serialize recording jobs separately from their parallel channel operations.
+filter_worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="recording-filter")
+
 # SciPy's IIR filters and NumPy's median release the GIL, so channels of a long
 # recording can be processed in parallel. Each channel is filtered on its own,
 # so splitting the channels does not change any result.

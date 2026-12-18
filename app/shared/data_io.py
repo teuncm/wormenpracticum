@@ -26,8 +26,8 @@ def _staged_file(destination: Path) -> Iterator[Path]:
         staged.unlink(missing_ok=True)
 
 
-def _write_samples(stream, data: pd.DataFrame) -> None:
-    """Use the same precision for the archived samples and the raw export."""
+def _write_csv_table(stream, data: pd.DataFrame) -> None:
+    """Preserve the same numeric precision in archives and standalone tables."""
     data.to_csv(stream, index=False, float_format="%.17g")
 
 
@@ -65,7 +65,7 @@ def write_experiment(
                 archive.open(document.file.data_file, "w", force_zip64=True) as member,
                 TextIOWrapper(member, encoding="utf-8", newline="") as stream,
             ):
-                _write_samples(stream, raw)
+                _write_csv_table(stream, raw)
     except (
         OSError,
         TypeError,
@@ -126,8 +126,8 @@ def read_experiment(
         return f"Invalid experiment data or settings. {error}"
 
 
-def export_raw_csv(file_path: str | Path, raw: pd.DataFrame) -> str | None:
-    """Export unfiltered samples without touching the experiment or its save point."""
+def export_csv(file_path: str | Path, data: pd.DataFrame) -> str | None:
+    """Write a complete recording or analysis table without changing the experiment."""
     destination = Path(file_path)
     if destination.suffix.lower() != ".csv":
         return "Choose a filename ending in .csv."
@@ -137,7 +137,7 @@ def export_raw_csv(file_path: str | Path, raw: pd.DataFrame) -> str | None:
             _staged_file(destination) as staged,
             staged.open("x", encoding="utf-8", newline="") as stream,
         ):
-            _write_samples(stream, raw)
+            _write_csv_table(stream, data)
     except (OSError, TypeError, ValueError) as error:
         return str(error)
     return None

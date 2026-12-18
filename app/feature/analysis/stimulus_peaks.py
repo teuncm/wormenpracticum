@@ -3,7 +3,10 @@
 from dataclasses import dataclass
 from enum import StrEnum
 
-from app.feature.analysis.recording_layout import StimulusResponse, stimulus_window_mask
+from app.feature.analysis.recording_layout import (
+    StimulusResponse,
+    stimulus_window_slice,
+)
 
 
 class Measurement(StrEnum):
@@ -38,7 +41,7 @@ def bounded_extrema(
     bounds_ms: tuple[float | None, float | None],
 ) -> dict[str, tuple[float, float]]:
     """Find the lowest and highest finite samples within inclusive local bounds."""
-    return response.extrema(stimulus_window_mask(response.times_s, bounds_ms))
+    return response.extrema(stimulus_window_slice(response.times_s, bounds_ms))
 
 
 @dataclass(frozen=True)

@@ -5,7 +5,9 @@ from PySide6.QtWidgets import QTabWidget
 from app.app_model import AppModel, Change
 from app.feature.acquisition.protocol_config import PinRole
 from app.feature.acquisition.protocol_view import ProtocolView
+from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared.deferred_tab_draw import DeferredTabDraw
+from app.shared.sampled_sequence import SampledStimulusSequence
 
 
 class ProtocolController:
@@ -20,6 +22,7 @@ class ProtocolController:
     ):
         self.app_model = app_model
         self.protocol_view = protocol_view
+        self._preview_key: tuple[StimulusConfig, float | None] | None = None
 
         page = protocol_view.parentWidget() if tabs is not None else None
         self._preview_draw = DeferredTabDraw(self._draw_stimulus_preview, page, tabs)
@@ -63,16 +66,24 @@ class ProtocolController:
         generator = self.app_model.stim_generator
         rate = self.app_model.protocol_config.sample_rate_hz
 
-        peak_v = generator.sampled_peak_v(rate) if rate is not None else 0.0
-        self.protocol_view.set_sampled_stimulus_range(
-            generator.config.stim.dur_s, peak_v or generator.config.limit_v, rate
-        )
+        # Pin roles can change without altering either the command or its clock.
+        key = (generator.config, rate)
+        if key == self._preview_key:
+            return
 
-        if not generator.stims:
-            self.protocol_view.clear_sampled_stimuli("no stimuli configured")
-        elif rate is None:
-            self.protocol_view.clear_sampled_stimuli("select a recording pin")
+        duration = generator.config.stim.dur_s
+        limit = generator.config.limit_v
+        if rate is None or not generator.stims:
+            self.protocol_view.set_sampled_stimulus_range(duration, limit, rate)
+            reason = "select a recording pin" if generator.stims else "no stimuli configured"
+            self.protocol_view.clear_sampled_stimuli(reason)
         else:
-            self.protocol_view.show_sampled_stimuli(
-                generator.iter_sampled_steps(rate), rate
+            sequence = SampledStimulusSequence.from_waveforms(
+                generator.iter_sampled_steps(rate), rate, duration
             )
+            self.protocol_view.set_sampled_stimulus_range(
+                sequence.duration_s, sequence.peak_v or limit, sequence.rate_hz
+            )
+            self.protocol_view.show_sampled_stimuli(sequence.steps, sequence.rate_hz)
+
+        self._preview_key = key

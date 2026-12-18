@@ -156,7 +156,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
 
     view.ui.detectionStartLineEdit.setText(str(sample_ms))
     view.ui.detectionEndLineEdit.setText(str(4 * sample_ms))
-    view._apply_detection_region()
+    view.region_editor.apply()
 
     assert trend.plot_widget.getAxis("bottom").labelText == "Stimulus number"
     assert trend.plot_widget.listDataItems() == [trend.points]
@@ -208,7 +208,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
 
     view.ui.detectionStartLineEdit.setText("30")
     view.ui.detectionEndLineEdit.clear()
-    view._apply_detection_region()
+    view.region_editor.apply()
     assert not trend.points.points().size
 
 

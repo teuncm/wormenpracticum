@@ -1,8 +1,6 @@
 from app.feature.acquisition.protocol_mapping import (
     encode_stim_channel_pair,
     get_logical_channel_labels,
-    get_logical_measurement_channel_labels,
-    get_logical_stim_channel_labels,
 )
 
 
@@ -28,8 +26,6 @@ def test_get_logical_channel_labels():
     ]
 
     assert get_logical_channel_labels() == expected_labels
-    assert get_logical_stim_channel_labels() == expected_labels
-    assert get_logical_measurement_channel_labels() == expected_labels
 
 
 def test_encode_stim_channel_pair_matches_matlab_default():

@@ -1,6 +1,7 @@
 """Analysis choices that determine the results of a recording."""
 
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from app.feature.analysis.display_selection import parse_display_selection
 from app.feature.analysis.stimulus_peaks import Measurement
@@ -15,6 +16,27 @@ DEFAULT_MEASUREMENTS = {
 }
 
 
+class DetectionBounds(NamedTuple):
+    """Stimulus-local times in milliseconds, including incomplete or reversed edits."""
+
+    start_ms: float | None = None
+    end_ms: float | None = None
+
+    def validate(self) -> None:
+        # Reversed bounds intentionally reproduce a peakless plot.
+        for value in self:
+            if value is not None:
+                number(value, "Detection bound", minimum=0)
+
+    @property
+    def can_detect(self) -> bool:
+        return (
+            self.start_ms is not None
+            and self.end_ms is not None
+            and self.start_ms <= self.end_ms
+        )
+
+
 @dataclass(frozen=True)
 class DetectionSettings:
     measurement: Measurement
@@ -22,10 +44,7 @@ class DetectionSettings:
     end_ms: float | None = None
 
     def __post_init__(self):
-        # Reversed bounds intentionally reproduce a peakless plot.
-        for value in (self.start_ms, self.end_ms):
-            if value is not None:
-                number(value, "Detection bound", minimum=0)
+        DetectionBounds(self.start_ms, self.end_ms).validate()
 
 
 @dataclass(frozen=True)
@@ -39,11 +58,21 @@ class AnalysisSettings:
         }
     )
 
+    focused_pin: int | None = None
+    focused_stimulus: int | None = None
+
+    def __post_init__(self):
+        for value in (self.focused_pin, self.focused_stimulus):
+            if value is not None and (type(value) is not int or value < 1):
+                raise ValueError("Focused pin and stimulus numbers must be positive integers.")
+
     def to_dict(self) -> dict:
         return {
             "filters": encode_filters(self.filters),
             "pins": self.pins,
             "stimuli": self.stimuli,
+            "focused_pin": self.focused_pin,
+            "focused_stimulus": self.focused_stimulus,
             "detection": {
                 key: {
                     "measurement": item.measurement.name.lower(),
@@ -67,5 +96,6 @@ class AnalysisSettings:
             mode = Measurement[str(item["measurement"]).upper()]
             detection[name] = DetectionSettings(mode, item["start_ms"], item["end_ms"])
         return cls(
-            decode_filters(data["filters"]), data["pins"], data["stimuli"], detection
+            decode_filters(data["filters"]), data["pins"], data["stimuli"], detection,
+            data.get("focused_pin"), data.get("focused_stimulus"),
         )

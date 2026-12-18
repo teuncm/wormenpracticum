@@ -2,6 +2,7 @@
 
 from math import isfinite
 
+import pandas as pd
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from app.feature.analysis.stimulus_peaks import Measurement, StimulusPeaks
@@ -20,6 +21,7 @@ class IOResponsePlot(QWidget):
         super().__init__()
         self._mode = Measurement.ABSOLUTE
 
+        self._pin: int | None = None
         self._view_box = HorizontalViewBox()
         frame, self.plot_widget = create_plot_widget(
             title="Input–output response",
@@ -28,6 +30,7 @@ class IOResponsePlot(QWidget):
             y_label="Response (maximum absolute)",
             y_units="V",
             view_box=self._view_box,
+            csv_data=self._csv_data,
         )
 
         self.response_points = create_result_points(self._response_tip)
@@ -46,11 +49,13 @@ class IOResponsePlot(QWidget):
         measurements: list[StimulusPeaks],
         *,
         mode: Measurement,
+        pin: int | None = None,
         has_bounds: bool,
         preserve_range: bool = False,
     ) -> None:
         """Use recorded output voltages and finite filtered samples within both bounds."""
         self._mode = mode
+        self._pin = pin
         self.plot_widget.setLabel("left", f"Response ({mode.value.lower()})", units="V")
         measured = [
             (measurement, voltage)
@@ -87,6 +92,17 @@ class IOResponsePlot(QWidget):
             self._view_box.fit_data()
 
         set_optional_text(self.status, message)
+
+    def _csv_data(self) -> pd.DataFrame:
+        """Keep repeated input voltages distinct by retaining stimulus numbers."""
+        inputs, responses = self.response_points.getData()
+        return pd.DataFrame({
+            "pin": self._pin,
+            "stimulus": [point.data() for point in self.response_points.points()],
+            "stimulation_voltage_v": inputs,
+            "response_v": responses,
+            "measurement": self._mode.value,
+        })
 
     def _response_tip(self, x: float, y: float, data: int) -> str:
         """Show the stimulus number, applied voltage, and measured response."""

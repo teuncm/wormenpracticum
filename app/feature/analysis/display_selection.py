@@ -5,6 +5,8 @@ from collections.abc import Iterable
 
 import numpy as np
 
+from app.feature.acquisition.protocol_mapping import LOGICAL_CHANNEL_COUNT
+
 _SELECTION_ITEM = re.compile(r"^(\d+)(?:\s*-\s*(\d+))?$")
 _AI_CHANNEL = re.compile(r"ai(\d+)(?:_.*)?$", re.IGNORECASE)
 
@@ -19,11 +21,15 @@ def display_pin_numbers(
     columns: Iterable[str], recorded_pins: dict[str, int]
 ) -> tuple[dict[str, int], set[int]]:
     """Use recorded pin numbers and assign unused display IDs to unlabeled columns."""
-    pins = {}
+    # Explicit wiring takes precedence over any channel name that suggests the same pin.
+    columns = tuple(columns)
+    pins = {column: recorded_pins[column] for column in columns if column in recorded_pins}
     unlabeled = []
     for column in columns:
-        pin = recorded_pins.get(column) or pin_number_from_column(column)
-        if pin is None:
+        if column in pins:
+            continue
+        pin = pin_number_from_column(column)
+        if pin is None or pin in pins.values() or pin > LOGICAL_CHANNEL_COUNT:
             unlabeled.append(column)
         else:
             pins[column] = pin
@@ -111,7 +117,16 @@ def slice_stimulus_trace(
     return np.concatenate(parts)
 
 
-def focused_display_id(text: str, available: Iterable[int], current: int) -> int:
-    """Keep the focused item when it belongs to a shared multi-selection."""
+def focused_display_id(
+    text: str, available: tuple[int, ...] | range, current: int | None
+) -> int | None:
+    """Keep the dropdown focus inside the selected range whenever possible."""
+    if not available:
+        return None
+    if current not in available:
+        current = available[0]
+    if not text:
+        return current
+
     selected = parse_display_selection(text, available, strict=False)
     return selected[0] if selected and current not in selected else current

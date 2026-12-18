@@ -38,7 +38,7 @@ def test_io_uses_filtered_sequence_and_switches_channels(io_analysis):
     model, view, _ = io_analysis
     times = np.arange(100) / 10
     raw = pd.DataFrame({"t_(s)": times, "ai0_(V)": times, "ai1_(V)": -times})
-    model.update_raw_data(raw)
+    model.update_recording(raw)
     filtered = raw.copy()
     filtered["ai0_(V)"] = np.repeat(np.arange(10), 10)
     filtered["ai1_(V)"] = filtered["ai0_(V)"] * -0.5
@@ -52,7 +52,7 @@ def test_io_uses_filtered_sequence_and_switches_channels(io_analysis):
 
     view.pin_selector.setCurrentIndex(1)
     np.testing.assert_array_equal(view.curve.getData()[1], filtered["ai1_(V)"])
-    assert view.pin_selector.currentText() == "Channel 02: ai1_(V)"
+    assert view.pin_selector.currentText() == "Pin 2: ai1_(V)"
 
     # Refreshing a filter must preserve the selected channel and update its trace.
     filtered = filtered.copy()
@@ -68,7 +68,7 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
     assert not view.pin_selector.isEnabled()
     assert view.curve.getData()[0] is None
 
-    model.update_raw_data(
+    model.update_recording(
         pd.DataFrame(
             {
                 "t_(s)": [0.0, 0.1],
@@ -78,7 +78,7 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
         )
     )
     view.pin_selector.setCurrentIndex(1)
-    model.update_raw_data(
+    model.update_recording(
         pd.DataFrame(
             {
                 "t_(s)": [0.0, 0.1],
@@ -91,7 +91,7 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
     np.testing.assert_array_equal(view.curve.getData()[1], [5.0, 6.0])
 
     for data in (pd.DataFrame(), pd.DataFrame({"ai0_(V)": [1.0]})):
-        model.update_raw_data(data)
+        model.update_recording(data)
         assert view.curve.getData()[0] is None
         assert view.pin_selector.count() == 0
 
@@ -245,7 +245,7 @@ def test_io_reuses_recorded_layout_and_shares_extrema(io_analysis, monkeypatch):
     view.ui.detectionStartLineEdit.setText("1")
     view.ui.detectionEndLineEdit.setText("9")
     measure.reset_mock()
-    view._apply_detection_region()
+    view.region_editor.apply()
     assert measure.call_count == 3
     view.display_options.minimum.setChecked(False)
     assert measure.call_count == 3
@@ -267,7 +267,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     times = data["t_(s)"].to_numpy()
     view.ui.detectionStartLineEdit.setText("1")
     view.ui.detectionEndLineEdit.setText("9")
-    view._apply_detection_region()
+    view.region_editor.apply()
 
     selector = view.stimuli_selector
     selector.setText("2, 4-5")
@@ -345,7 +345,7 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
 
     view.ui.detectionStartLineEdit.setText("1")
     view.ui.detectionEndLineEdit.setText("2")
-    view._apply_detection_region()
+    view.region_editor.apply()
     x, y = graph.response_points.getData()
     np.testing.assert_allclose(x, [0.3, 0.2, 0.1])
     np.testing.assert_allclose(y, [0.1, 0.5, 0.2])
@@ -368,7 +368,7 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
     assert graph.status.isHidden()
 
     view.ui.detectionEndLineEdit.setText("1")
-    view._apply_detection_region()
+    view.region_editor.apply()
     assert not graph.response_points.points().size
     assert "No finite responses" in graph.status.text()
 

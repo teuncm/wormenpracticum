@@ -18,7 +18,7 @@ def set_detection_bounds():
     def apply(view, start_ms=0, end_ms=20):
         view.ui.detectionStartLineEdit.setText(str(start_ms))
         view.ui.detectionEndLineEdit.setText(str(end_ms))
-        view._apply_detection_region()
+        view.region_editor.apply()
 
     return apply
 
