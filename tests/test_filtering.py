@@ -543,7 +543,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it(apply_filter):
         assert not controls.smoothing_enabled.isEnabled()
         assert not controls.suppress_50hz.isChecked()
         assert not controls.remove_dc.isChecked()
-        assert controls.remove_dc.text() == "Median correction"
+        assert controls.remove_dc.text() == "Baseline correction (median)"
         times = np.arange(2000) / 1000
         raw = pd.DataFrame(
             {

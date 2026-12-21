@@ -133,7 +133,7 @@ class FilterControls(QWidget):
         self.invert_polarity.setToolTip(
             "Reverse the voltage sign on every pin for the entire recording."
         )
-        self.remove_dc = QCheckBox("Median correction")
+        self.remove_dc = QCheckBox("Baseline correction (median)")
         self.remove_dc.setToolTip("Subtract the median voltage from each channel.")
 
         self.auto_apply = QCheckBox("Auto")
