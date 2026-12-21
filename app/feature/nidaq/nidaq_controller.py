@@ -1,3 +1,4 @@
+import getpass
 from dataclasses import asdict
 from datetime import datetime
 
@@ -11,8 +12,10 @@ from nidaqmx.task import Task
 from app.feature.nidaq.capture_plan import CapturePlan
 from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_MAX_OUTPUT_V,
+    NI_DAQ_STIMULATION_RATE_HZ,
     NI_DAQ_UNAVAILABLE_STATUS,
 )
+from app.feature.stimulus.signal import get_time_frame_s
 from app.shared.recording_metadata import build_recording_metadata
 
 
@@ -22,7 +25,7 @@ class NidaqController:
         self.app_model = app_model
 
     def execute(self):
-        """Send all stimulus steps in one buffer and record on the shared clock."""
+        """Start independent finite input and output clocks with one hardware trigger."""
         if self.nidaq_model.device_name is None:
             raise RuntimeError(NI_DAQ_UNAVAILABLE_STATUS)
 
@@ -38,14 +41,17 @@ class NidaqController:
             raise ValueError(error)
 
         recorded_pins = protocol.selected_pins
-        waveform, ts = generator.sample_all(sr_hz=sr)
 
-        waveform = np.ascontiguousarray(np.ravel(waveform), dtype=np.float64)
-        n_samples = waveform.size
-        if n_samples != plan.samples:
-            raise ValueError("Generated buffer length differs from the planned capture.")
+        # Fill the two-channel buffer directly. A separate AO timestamp array
+        # would be large and would never be used by the recorded dataframe.
+        ao_data = np.empty((2, plan.output_samples), dtype=np.float64)
+        steps = ao_data[0].reshape(plan.count, plan.output_step)
+        waveforms = generator.iter_sampled_steps(NI_DAQ_STIMULATION_RATE_HZ)
+        for step, waveform in zip(steps, waveforms, strict=True):
+            step[:] = waveform
+        np.negative(ao_data[0], out=ao_data[1])
 
-        timeout = n_samples / sr + 2.0
+        timeout = plan.samples / sr + 2.0
 
         recording_config = {
             "stim_config": generator.config.to_dict(),
@@ -54,15 +60,23 @@ class NidaqController:
         recording_metadata = build_recording_metadata(
             self.nidaq_model.device_name,
             sample_rate_hz=sr,
-            samples_per_stimulus=generator.config.stim.n_samples(sr),
+            samples_per_stimulus=plan.samples_per_stimulus,
+            stimulation_rate_hz=NI_DAQ_STIMULATION_RATE_HZ,
+            output_samples_per_stimulus=plan.output_step,
             stimulus_count=len(generator.stims),
-            total_samples=n_samples,
+            total_samples=plan.samples,
             recorded_pins=recorded_pins,
         )
 
+        # A different user may later save this recording on another laptop.
+        try:
+            recording_metadata["recorded_by"] = getpass.getuser()
+        except OSError:
+            # An unavailable account name should not prevent acquisition.
+            pass
+
         # Store the sampled command before any later change to generator behavior.
         recording_metadata["pin_spacing_mm"] = self.app_model.analysis.pin_spacing_mm
-        steps = waveform.reshape(len(generator.stims), -1)
         peaks = np.maximum(steps.max(axis=1), -steps.min(axis=1))
         if not np.isfinite(peaks).all() or peaks.max() > NI_DAQ_MAX_OUTPUT_V:
             raise ValueError(f"Stimulus must stay within ±{NI_DAQ_MAX_OUTPUT_V:g} V.")
@@ -94,25 +108,19 @@ class NidaqController:
                 max_val=NI_DAQ_MAX_OUTPUT_V,
             )
 
-            ao_data = np.zeros((2, n_samples))
-            ao_data[0, :] = waveform
-            ao_data[1, :] = -waveform
+            ai_data = np.zeros((len(recorded_pins), plan.samples))
 
-            ai_data = np.zeros((len(recorded_pins), n_samples))
-
-            # Analog output provides the clock for both tasks.
+            # Each subsystem divides the onboard timebase independently.
+            # Routing AO/SampleClock to AI would force the rates to be equal.
             ao_task.timing.cfg_samp_clk_timing(
-                rate=sr,
+                rate=NI_DAQ_STIMULATION_RATE_HZ,
                 sample_mode=AcquisitionType.FINITE,
-                samps_per_chan=n_samples,
+                samps_per_chan=plan.output_samples,
             )
-
             ai_task.timing.cfg_samp_clk_timing(
-                # NI-DAQ interprets this rate as an upper bound for an external clock.
                 rate=sr,
-                source=f"/{self.nidaq_model.device_name}/ao/SampleClock",
                 sample_mode=AcquisitionType.FINITE,
-                samps_per_chan=n_samples,
+                samps_per_chan=plan.samples,
             )
 
             ai_task.triggers.start_trigger.cfg_dig_edge_start_trig(
@@ -121,10 +129,22 @@ class NidaqController:
 
             # Reserve only on Record. Check routes, clock and buffer allocation
             # before changing the stimulation routing or starting either clock.
-            ao_task.out_stream.output_buf_size = n_samples
+            ao_task.out_stream.output_buf_size = plan.output_samples
             for mode in (TaskMode.TASK_VERIFY, TaskMode.TASK_RESERVE):
                 for task in (digital_output_task, ai_task, ao_task):
                     task.control(mode)
+
+            # Reject clock coercion before writing the routing or stimulus data.
+            for task, expected in (
+                (ai_task, sr),
+                (ao_task, NI_DAQ_STIMULATION_RATE_HZ),
+            ):
+                if not np.isclose(
+                    task.timing.samp_clk_rate, expected, rtol=1e-10, atol=0
+                ):
+                    raise ValueError(
+                        f"Device cannot generate the requested {expected:g} Hz clock."
+                    )
 
             writer = AnalogMultiChannelWriter(ao_task.out_stream)
             writer.auto_start = False
@@ -140,14 +160,14 @@ class NidaqController:
 
             reader.read_many_sample(
                 ai_data,
-                number_of_samples_per_channel=n_samples,
+                number_of_samples_per_channel=plan.samples,
                 timeout=timeout,
             )
 
             ao_task.wait_until_done(timeout=timeout)
 
         df = pd.DataFrame(ai_data.T, columns=list(recording_metadata["column_to_pin"]))
-        df.insert(0, "t_(s)", ts)
+        df.insert(0, "t_(s)", get_time_frame_s(plan.samples, sr))
         self.app_model.update_recording(df, recording_metadata, recording_config)
 
     def run(self):

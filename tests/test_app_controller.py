@@ -6,6 +6,8 @@ from zipfile import ZipFile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+import itertools
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -20,7 +22,6 @@ from PySide6.QtWidgets import (
 
 from app.app_controller import AppController
 from app.feature.acquisition.protocol_config import ProtocolConfig
-from app.feature.acquisition.protocol_view import PinStateButton
 from app.feature.analysis.hover_cursor import HoverCursor
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filter_controls import FilterControls
@@ -768,7 +769,7 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         controller.protocol_view.ui.pushButton.click()
         controller.nidaq_controller.run.assert_called_once_with()
         assert messages == ([] if error is None else [f"Recording failed: {error}"])
-        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "17.8571 kHz"
+        assert controller.protocol_view.ui.actualSampleRateLabel.text() == "15.625 kHz"
     finally:
         controller.app_view.close()
         app.processEvents()
@@ -798,6 +799,7 @@ def test_experiment_round_trip_preserves_recorded_settings(
     )
     metadata = {
         "recorded_at": "2026-12-05T13:14:15+01:00",
+        "recorded_by": "lab-user",
         "sample_rate_hz": 1000.0,
         "samples_per_stimulus": 2,
         "stimulus_count": 2,
@@ -810,7 +812,7 @@ def test_experiment_round_trip_preserves_recorded_settings(
         "protocol_config": {
             "positive_channel": 0,
             "negative_channel": 1,
-            "selected_pins": [3],
+            "selected_pins": [1, 2],
             "sample_rate_divider": 1,
         },
     }
@@ -829,6 +831,7 @@ def test_experiment_round_trip_preserves_recorded_settings(
         assert metadata_title.text() == "Recording metadata"
         assert not metadata_title.isHidden()
         assert "Total duration · 0.004 s" in metadata_editor.toPlainText()
+        assert "Recorded by · lab-user" in metadata_editor.toPlainText()
         assert "Stimulated pins · 1 (+), 2 (−)" in metadata_editor.toPlainText()
         assert "Measured pins · 1, 2" in metadata_editor.toPlainText()
         assert "Recording metadata" not in metadata_editor.toPlainText()
@@ -875,6 +878,7 @@ def test_experiment_round_trip_preserves_recorded_settings(
         np.testing.assert_array_equal(y, data["ai0_(V)"])
         summary = metadata_editor.toPlainText()
         assert "2026-12-05 13:14:15" in summary
+        assert "Recorded by · lab-user" in summary
         assert "Stimulated pins · 1 (+), 2 (−)" in summary
         assert "Measured pins · 1, 2" in summary
         assert "Pin channels" not in summary
@@ -899,6 +903,10 @@ def test_experiment_round_trip_preserves_recorded_settings(
         assert f'Saved at · {saved["file"]["saved_at"]}' in preview_text
         action.trigger()
         assert metadata_editor.toPlainText() == summary
+
+        preview.set_recording_metadata({"saved_by": "student"})
+        assert "Saved by · student" in metadata_editor.toPlainText()
+        assert "Recorded by" not in metadata_editor.toPlainText()
     finally:
         controller.app_view.deleteLater()
         app.processEvents()
@@ -1074,23 +1082,16 @@ def test_load_data_action_is_connected(monkeypatch):
     app.processEvents()
 
 
-def test_load_protocol_action_is_connected(monkeypatch):
+def test_file_menu_omits_standalone_protocol_actions():
     app = QApplication.instance() or QApplication([])
-    load_requests = []
-
-    monkeypatch.setattr(
-        AppController,
-        "load_protocol_state",
-        lambda self: load_requests.append(True),
-    )
-
     controller = AppController()
-    controller.app_view.ui.actionLoad_protocol.trigger()
-    app.processEvents()
-
-    assert load_requests == [True]
-    controller.app_view.close()
-    app.processEvents()
+    try:
+        actions = controller.app_view.ui.menuFile.actions()
+        assert not any("protocol" in action.text().lower() for action in actions)
+        assert not any(a.isSeparator() and b.isSeparator() for a, b in itertools.pairwise(actions))
+    finally:
+        controller.app_view.close()
+        app.processEvents()
 
 
 def test_state_filename_uses_typed_json_suffix():
@@ -1133,25 +1134,6 @@ def test_save_stimulus_state_writes_typed_json(monkeypatch):
     app.processEvents()
 
 
-def test_save_protocol_action_is_connected(monkeypatch):
-    app = QApplication.instance() or QApplication([])
-    save_requests = []
-
-    monkeypatch.setattr(
-        AppController,
-        "save_protocol_state",
-        lambda self: save_requests.append("protocol"),
-    )
-
-    controller = AppController()
-    controller.app_view.ui.actionSave_protocol.trigger()
-    app.processEvents()
-
-    assert save_requests == ["protocol"]
-    controller.app_view.close()
-    app.processEvents()
-
-
 def test_save_protocol_and_filter_state_write_typed_json(monkeypatch):
     app = QApplication.instance() or QApplication([])
     filenames = iter(["test.json", "test.json"])
@@ -1189,15 +1171,15 @@ def test_load_protocol_restores_settings(monkeypatch, tmp_path, draft):
     monkeypatch.setattr(data_dialog, "show_load_json_dialog", lambda: str(filename))
     state = controller.app_model.export_state()
     state["protocol_config"]["sample_rate_divider"] = 8
+    state["protocol_config"]["selected_pins"] = list(range(1, 17))
     state["filter_config"].update(gaussian_sigma_ms=0.025, invert_polarity=True)
     if draft:
         state["protocol_config"].update(positive_channel=[0, 4], negative_channel=[])
-        state["protocol_config"]["selected_pins"].remove(5)
     try:
         controller.app_model.import_state(state)
         controller.save_protocol_state()
         controller.app_model.new_experiment()
-        controller.app_view.ui.actionLoad_protocol.trigger()
+        controller.load_protocol_state()
         assert not controller.app_model.unsaved_changes()
         assert controller.app_model.export_state()["protocol_config"] == state["protocol_config"]
         assert controller.protocol_view.ui.sampleRateDividerComboBox.currentData() == 8
@@ -1302,8 +1284,8 @@ def test_reset_config_actions_restore_default_configs(reset_messages):
     )
     assert [
         index
-        for index, button in enumerate(controller.protocol_view.pinButtons, start=1)
-        if button.pin_state == PinStateButton.GREEN_STATE
+        for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
+        if button.isChecked()
     ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
     assert (
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
@@ -1327,8 +1309,8 @@ def test_reset_config_actions_restore_ui_after_ui_edits(reset_messages):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
 
-    controller.protocol_view.pinButtons[0].setChecked(True)
-    controller.protocol_view.pinButtons[-1].setChecked(False)
+    controller.protocol_view.recording_buttons[0].click()
+    controller.protocol_view.recording_buttons[-1].click()
     controller.protocol_view.ui.sampleRateDividerComboBox.setCurrentIndex(2)
     controller.filter_view.filter_controls.smoothing_enabled.setChecked(True)
     controller.filter_view.filter_controls.cutoff.setValue(123.0)
@@ -1350,8 +1332,8 @@ def test_reset_config_actions_restore_ui_after_ui_edits(reset_messages):
     )
     assert [
         index
-        for index, button in enumerate(controller.protocol_view.pinButtons, start=1)
-        if button.pin_state == PinStateButton.GREEN_STATE
+        for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
+        if button.isChecked()
     ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
     assert (
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
@@ -1389,8 +1371,8 @@ def test_reset_protocol_restores_pins_after_bulk_pin_edit(reset_messages):
 
     assert [
         index
-        for index, button in enumerate(controller.protocol_view.pinButtons, start=1)
-        if button.pin_state == PinStateButton.GREEN_STATE
+        for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
+        if button.isChecked()
     ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
 
     controller.app_view.close()
@@ -1545,6 +1527,7 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
     app = QApplication.instance() or QApplication([])
     settings = FakeSettings()
@@ -1554,12 +1537,31 @@ def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
         controller.app_view.set_current_tab(controller.protocol_view)
         combo = controller.preferences_view.plot_theme_combo
         record_plot = controller.protocol_view.sampled_stimulus_plot
+        cards = controller.stimulus_view.stimulus_cards
+        controls = [
+            cards, controller.stimulus_view.amplitude_slider.slider,
+            controller.protocol_view.sampled_stimulus_selector,
+            controller.preview_view.vertical_zoom.slider,
+            controller.analyze_speed_view.vertical_zoom.slider,
+        ]
+
+        def check_plot_controls(background):
+            foreground = record_plot.getAxis("left").textPen().color()
+            for control in controls:
+                assert control.palette().window().color().name() == background, control
+                assert control.palette().windowText().color() == foreground
+            icon = cards.model().index(1, 0).data(Qt.ItemDataRole.DecorationRole)
+            image = icon.pixmap(cards.iconSize()).toImage()
+            assert image.pixelColor(0, 0).name() == background
+
+        check_plot_controls("#ffffff")
         assert combo.currentText() == "Light"
         assert record_plot.backgroundBrush().color().name() == "#ffffff"
         time_range = record_plot.viewRange()[0]
 
         combo.setCurrentText("Dark")
         assert settings.values["ui/dark_plots"] is True
+        check_plot_controls("#000000")
         assert record_plot.backgroundBrush().color().name() == "#000000"
         assert controller.preview_view.plot_widget.backgroundBrush().color().name() == "#000000"
         assert record_plot.getAxis("left").textPen().color().lightness() > 0
@@ -1577,6 +1579,7 @@ def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
         assert combo.currentText() == "Dark"
         combo.setCurrentText("Light")
         assert settings.values["ui/dark_plots"] is False
+        check_plot_controls("#ffffff")
         assert record_plot.backgroundBrush().color().name() == "#ffffff"
     finally:
         controller.app_view.close()

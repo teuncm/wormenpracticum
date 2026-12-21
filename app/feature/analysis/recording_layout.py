@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import accumulate
 
 import numpy as np
 import pandas as pd
@@ -20,16 +21,18 @@ class StimulusWindow:
     number: int
     times_s: np.ndarray
     stimulus_voltage_v: float | None
+    interval: slice
+    onset_s: float
+    duration_s: float
 
     def response(self, samples: np.ndarray) -> "StimulusResponse":
-        """Select this interval from one complete channel without copying it."""
-        size = len(self.times_s)
-        start = (self.number - 1) * size
         return StimulusResponse(
             self.number,
             self.times_s,
-            samples[start : start + size],
+            samples[self.interval],
             self.stimulus_voltage_v,
+            self.onset_s,
+            self.duration_s,
         )
 
 
@@ -41,10 +44,14 @@ class StimulusResponse:
     times_s: np.ndarray
     samples_v: np.ndarray
     stimulus_voltage_v: float | None
+    onset_s: float | None = None
+    duration_s: float | None = None
 
-    def extrema(
-        self, window: slice = slice(None)
-    ) -> dict[str, tuple[float, float]]:
+    @property
+    def start_s(self) -> float:
+        return float(self.times_s[0]) if self.onset_s is None else self.onset_s
+
+    def extrema(self, window: slice = slice(None)) -> dict[str, tuple[float, float]]:
         """Return the lowest and highest finite samples inside the window."""
         samples = self.samples_v[window]
         times = self.times_s[window]
@@ -72,6 +79,7 @@ class StimulusResponse:
 def stimulus_window_slice(
     times_s: np.ndarray,
     bounds_ms: tuple[float | None, float | None],
+    onset_s: float | None = None,
 ) -> slice:
     """Find an inclusive stimulus-local window on the ordered recording clock."""
     if not times_s.size:
@@ -79,13 +87,17 @@ def stimulus_window_slice(
 
     # Keep the original 1 ns tolerance at both boundaries. Searching the absolute
     # timestamps avoids allocating a local time array and masks for every stimulus.
-    start = float(times_s[0])
+    start = float(times_s[0]) if onset_s is None else onset_s
     lower, upper = bounds_ms
-    first = 0 if lower is None else int(
-        times_s.searchsorted(start + (lower - 1e-6) / 1000, side="left")
+    first = (
+        0
+        if lower is None
+        else int(times_s.searchsorted(start + (lower - 1e-6) / 1000, side="left"))
     )
-    stop = len(times_s) if upper is None else int(
-        times_s.searchsorted(start + (upper + 1e-6) / 1000, side="right")
+    stop = (
+        len(times_s)
+        if upper is None
+        else int(times_s.searchsorted(start + (upper + 1e-6) / 1000, side="right"))
     )
     return slice(first, stop)
 
@@ -98,12 +110,34 @@ class RecordingLayout:
     recorded_pins: dict[str, int]
     pin_numbers: dict[str, int]
     physical_pins: set[int]
-    size: int
+    size: int | list[int]
     count: int
     rate: float
     config: dict
     error: str
     sampled_peaks: tuple[float, ...] | None = None
+    stimulation_rate: float | None = None
+    output_step: int | None = None
+
+    @cached_property
+    def boundaries(self) -> tuple[int, ...]:
+        """Half-open scan ranges for each stimulus, including the final stop."""
+        if isinstance(self.size, list):
+            return tuple(accumulate(self.size, initial=0))
+        return tuple(i * self.size for i in range(self.count + 1))
+
+    @property
+    def step_duration_s(self) -> float | None:
+        if self.output_step and self.stimulation_rate:
+            return self.output_step / self.stimulation_rate
+        return None
+
+    def onset(self, timestamps: np.ndarray, index: int) -> float:
+        """A stimulus can start between two recorded samples."""
+        duration = self.step_duration_s
+        if duration is not None:
+            return float(timestamps[0]) + index * duration
+        return float(timestamps[self.boundaries[index]])
 
     @classmethod
     def from_recording(
@@ -126,8 +160,20 @@ class RecordingLayout:
                 error = str(exc)
 
         peaks = metadata.get("stimulus_peak_voltages_v")
-        return cls(channels, mapping, pins, physical, size, count, rate, config, error,
-                   tuple(peaks) if peaks is not None else None)
+        return cls(
+            channels,
+            mapping,
+            pins,
+            physical,
+            size,
+            count,
+            rate,
+            config,
+            error,
+            tuple(peaks) if peaks is not None else None,
+            metadata.get("stimulation_rate_hz"),
+            metadata.get("output_samples_per_stimulus"),
+        )
 
     @cached_property
     def stimulation_pair(self) -> tuple[int, int] | None:
@@ -141,7 +187,8 @@ class RecordingLayout:
     def pin_channels(self) -> dict[str, int]:
         """Recorded and inferred physical pins, excluding display-only IDs."""
         return {
-            column: pin for column, pin in self.pin_numbers.items()
+            column: pin
+            for column, pin in self.pin_numbers.items()
             if pin in self.physical_pins
         }
 
@@ -162,25 +209,34 @@ class RecordingLayout:
 
         saved = StimulusConfig.from_dict(self.config["stim_config"])
         generator = StimulusGenerator(saved)
-        if (
-            len(generator.stims) != self.count
-            or saved.stim.n_samples(self.rate) != self.size
+        rate = self.stimulation_rate or self.rate
+        if len(generator.stims) != self.count or saved.stim.n_samples(rate) != (
+            self.output_step or self.size
         ):
             raise ValueError("Recorded stimulus settings do not match the recording.")
 
         return tuple(
             float(np.max(np.abs(waveform)))
-            for waveform in generator.iter_sampled_steps(self.rate)
+            for waveform in generator.iter_sampled_steps(rate)
         )
 
     def windows(self, timestamps: np.ndarray) -> list[StimulusWindow]:
         """Split the timeline without retaining samples from an arbitrary pin."""
-        return [
-            StimulusWindow(
-                step + 1, timestamps[step * self.size : (step + 1) * self.size], voltage
+        windows = []
+        for step, voltage in enumerate(self.voltages):
+            interval = slice(self.boundaries[step], self.boundaries[step + 1])
+            times = timestamps[interval]
+            windows.append(
+                StimulusWindow(
+                    step + 1,
+                    times,
+                    voltage,
+                    interval,
+                    self.onset(timestamps, step),
+                    self.step_duration_s or len(times) / self.rate,
+                )
             )
-            for step, voltage in enumerate(self.voltages)
-        ]
+        return windows
 
     def responses(
         self, timestamps: np.ndarray, samples: np.ndarray

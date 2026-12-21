@@ -60,7 +60,6 @@ class PreviewView(QWidget):
         self._layout: RecordingLayout | None = None
         self._data = None
         self._channels = []
-        self._stimulus_size = 0
         self._stimulus_ids = range(0)
         self._sample_interval_s = 0.0
         self._recording_metadata: dict = {}
@@ -110,7 +109,6 @@ class PreviewView(QWidget):
         self.set_recording_metadata(metadata if data is not None else {})
         self._channels = layout.ordered_channels
         self._physical_pins = layout.pin_numbers
-        self._stimulus_size = layout.size
         self._stimulus_ids = range(1, layout.count + 1)
         self._sample_interval_s = 1 / layout.rate if layout.rate else 0.0
 
@@ -158,9 +156,11 @@ class PreviewView(QWidget):
 
     def _render_metadata(self) -> None:
         """Show the essentials by default and keep the original fields available."""
+        metadata = self._recording_metadata
         summary_fields = {
             "experiment_file": "File",
             "recorded_at": "Recorded at",
+            "recorded_by": "Recorded by",
             "device_name": "Device",
             "sample_rate_hz": "Sample rate",
             "duration_s": "Total duration",
@@ -172,6 +172,8 @@ class PreviewView(QWidget):
             "data_file": "Raw data",
             "metadata_file": "Metadata file",
             "samples_per_stimulus": "Samples per stimulus",
+            "stimulation_rate_hz": "Stimulation rate",
+            "output_samples_per_stimulus": "Output samples per stimulus",
             "total_samples": "Samples",
             "column_to_pin": "Pin channels",
             "saved_by": "Saved by",
@@ -181,7 +183,10 @@ class PreviewView(QWidget):
             "stimulus_peak_voltages_v": "Stimulus peak voltages (V)",
             "simulation": "Simulation",
         }
-        metadata = self._recording_metadata
+        # Older files only identify the user who last saved the experiment.
+        if not metadata.get("recorded_by"):
+            summary_fields["saved_by"] = "Saved by"
+
         expanded = self.show_all_metadata.isChecked()
         labels = summary_fields | detail_fields
         keys = dict.fromkeys((*labels, *metadata)) if expanded else summary_fields
@@ -200,7 +205,7 @@ class PreviewView(QWidget):
                 except ValueError:
                     # Keep non-ISO timestamps from older files readable.
                     pass
-            elif key == "sample_rate_hz" and isinstance(value, (int, float)):
+            elif key in ("sample_rate_hz", "stimulation_rate_hz") and isinstance(value, (int, float)):
                 value = (
                     pg.siFormat(value, precision=6, suffix="Hz")
                     if self._sample_rate_si
@@ -261,19 +266,18 @@ class PreviewView(QWidget):
         times = data["t_(s)"].to_numpy()
         first_time = float(times[0])
         last_time = float(times[-1])
-        if displayed_stimuli:
-            start = (displayed_stimuli[0] - 1) * self._stimulus_size
-            end = displayed_stimuli[-1] * self._stimulus_size
-            first_time = float(times[start])
-            # Include the whole final stimulus interval, not just its last sample.
+        layout = self._layout
+        if displayed_stimuli and layout is not None:
+            first_time = layout.onset(times, displayed_stimuli[0] - 1)
+            end = layout.boundaries[displayed_stimuli[-1]]
             last_time = float(times[end - 1]) + self._sample_interval_s
+            if layout.step_duration_s is not None:
+                last_time = layout.onset(times, displayed_stimuli[-1])
 
         # All pins share the same selection and time array.
         slices = (
-            selected_stimulus_slices(
-                len(times), self._stimulus_size, displayed_stimuli
-            )
-            if self._stimulus_ids
+            selected_stimulus_slices(layout.boundaries, displayed_stimuli)
+            if self._stimulus_ids and layout is not None
             else [slice(None)]
         )
         plot_times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
@@ -308,10 +312,11 @@ class PreviewView(QWidget):
         """Draw optional guides at saved stimulus starts without changing the axes."""
         positions = []
         data = self._data
-        if data is not None and self.curves and self.show_stimulus_onsets.isChecked():
+        layout = self._layout
+        if layout is not None and data is not None and self.curves and self.show_stimulus_onsets.isChecked():
             times = data["t_(s)"].to_numpy()
             positions = [
-                float(times[(stimulus - 1) * self._stimulus_size])
+                layout.onset(times, stimulus - 1)
                 for stimulus in self._stimulus_selection.selected()
             ]
         sync_vertical_guides(

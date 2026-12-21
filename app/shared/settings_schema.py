@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from math import isfinite
 
 from app.feature.acquisition.protocol_config import SAMPLE_RATE_DIVIDERS, ProtocolConfig
+from app.feature.acquisition.protocol_mapping import LOGICAL_CHANNEL_COUNT
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
@@ -113,13 +114,17 @@ def decode_protocol(data: dict) -> ProtocolConfig:
         raise ValueError("Invalid sample rate divider.")
     if not isinstance(recorded, list):
         raise TypeError("Recording pins must be a list.")
-    pins = list(recorded)
+
+    # Polarities are mutually exclusive. Either polarity may also be measured.
+    stimulation = []
     for value in (positive, negative):
-        pins.extend(value if isinstance(value, list) else [value])
-    if any(type(pin) is not int or not 1 <= pin <= 16 for pin in pins) or len(
-        set(pins)
-    ) != len(pins):
-        raise ValueError("Protocol pins must be unique physical pins numbered 1 to 16.")
+        stimulation.extend(value if isinstance(value, list) else [value])
+    for pins in (stimulation, recorded):
+        if any(type(pin) is not int or not 1 <= pin <= LOGICAL_CHANNEL_COUNT for pin in pins):
+            raise ValueError(f"Pin numbers must be between 1 and {LOGICAL_CHANNEL_COUNT}.")
+        if len(set(pins)) != len(pins):
+            raise ValueError("A pin may appear only once in each pin group.")
+
     return ProtocolConfig(
         _shift_pins(positive, -1), _shift_pins(negative, -1), recorded, divider
     )

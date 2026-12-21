@@ -41,7 +41,7 @@ def bounded_extrema(
     bounds_ms: tuple[float | None, float | None],
 ) -> dict[str, tuple[float, float]]:
     """Find the lowest and highest finite samples within inclusive local bounds."""
-    return response.extrema(stimulus_window_slice(response.times_s, bounds_ms))
+    return response.extrema(stimulus_window_slice(response.times_s, bounds_ms, response.onset_s))
 
 
 @dataclass(frozen=True)

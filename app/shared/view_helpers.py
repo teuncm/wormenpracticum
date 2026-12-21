@@ -92,6 +92,9 @@ def create_plot_widget(
     if bottom_widget is not None:
         layout.addWidget(bottom_widget, 1, 1)
 
+    if left_widget is not None or bottom_widget is not None:
+        plot.theme_controls(frame)
+
     return frame, plot
 
 

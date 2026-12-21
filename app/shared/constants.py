@@ -1,4 +1,5 @@
 from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.acquisition.protocol_mapping import LOGICAL_CHANNEL_COUNT
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
@@ -63,7 +64,7 @@ DOUBLE_SPIN_MAX_S = 1.0
 DEFAULT_PROTOCOL_CONFIG = ProtocolConfig(
     positive_channel=0,
     negative_channel=1,
-    selected_pins=list(range(3, 17)),
+    selected_pins=list(range(1, LOGICAL_CHANNEL_COUNT + 1)),
     sample_rate_divider=1,
 )
 

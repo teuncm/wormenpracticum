@@ -1,11 +1,12 @@
 from collections.abc import Iterable
 from functools import partial
-from typing import ClassVar
 
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import (
+    QComboBox,
+    QGraphicsLineItem,
     QGraphicsPathItem,
     QGridLayout,
     QHBoxLayout,
@@ -43,36 +44,36 @@ from app.shared.view_helpers import (
     active_plot_item,
     create_plot_widget,
     setup_ui_custom,
+    style_label,
 )
 from app.ui.generated.protocol_window import Ui_ProtocolWindow
 
+# The plot includes recording markers while recording buttons show only pin numbers.
+PIN_APPEARANCE = {
+    PinRole.POSITIVE: ("Positive", "#c92a2a", "+"),
+    PinRole.NEGATIVE: ("Negative", "#1971c2", "−"),
+    PinRole.RECORD: ("Record", "#2f9e44", "R"),
+    PinRole.OFF: ("Off", "gray", ""),
+}
 
-class PinStateButton(QPushButton):
-    stateChanged = Signal(int)
+
+class RecordingPinButton(QPushButton):
+    """A numbered input toggle that highlights its pin in the plot."""
+
     hoverChanged = Signal()
 
-    DEFAULT_STATE = PinRole.OFF
-    GREEN_STATE = PinRole.RECORD
-    RED_STATE = PinRole.POSITIVE
-    BLUE_STATE = PinRole.NEGATIVE
-
-    STATE_APPEARANCE: ClassVar[dict[int, tuple[str, str, str]]] = {
-        RED_STATE: ("Stim +", "#c92a2a", "+"),
-        BLUE_STATE: ("Stim -", "#1971c2", "-"),
-        GREEN_STATE: ("Record", "#2f9e44", "R"),
-        DEFAULT_STATE: ("Off", "gray", "0"),
-    }
-
-    def __init__(self, text: str):
-        super().__init__(text)
-        self._pin_state = self.DEFAULT_STATE
-        self.setCheckable(False)
-        self.setContextMenuPolicy(Qt.ContextMenuPolicy.NoContextMenu)
-        self.clicked.connect(self._advance_role)
-        self._refresh_state_style()
-
-    def _advance_role(self) -> None:
-        self.set_pin_state(self._pin_state + 1)
+    def __init__(self, pin: int):
+        super().__init__(str(pin))
+        self.setCheckable(True)
+        self.setMinimumSize(0, 26)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setObjectName(f"recordingPinButton{pin}")
+        self.setAccessibleName(f"Recording pin {pin}")
+        green = PIN_APPEARANCE[PinRole.RECORD][1]
+        self.setStyleSheet(
+            "QPushButton { min-width: 0px; padding: 0px; }"
+            f"QPushButton:checked {{ background-color: {green}; color: white; }}"
+        )
 
     def enterEvent(self, event):
         super().enterEvent(event)
@@ -82,62 +83,15 @@ class PinStateButton(QPushButton):
         super().leaveEvent(event)
         self.hoverChanged.emit()
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.RightButton:
-            self.set_pin_state(self._pin_state - 1)
-            event.accept()
-            return
-
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.RightButton:
-            event.accept()
-            return
-
-        super().mouseReleaseEvent(event)
-
-    def setChecked(self, checked: bool):
-        self.set_pin_state(self.GREEN_STATE if checked else self.DEFAULT_STATE)
-
-    def isChecked(self) -> bool:
-        return self._pin_state != self.DEFAULT_STATE
-
-    @property
-    def pin_state(self) -> int:
-        """Return the current pin assignment."""
-        return self._pin_state
-
-    def set_pin_state(self, state: int):
-        state = PinRole(state % len(PinRole))
-        if state == self._pin_state:
-            return
-
-        self._pin_state = state
-        self._refresh_state_style()
-        self.stateChanged.emit(self._pin_state)
-
-    def pin_color(self) -> str:
-        """Return the shared color for this pin button and its plot bar."""
-        return self.STATE_APPEARANCE[self._pin_state][1]
-
-    def role_marker(self) -> str:
-        """Return the short role label displayed under the pin number."""
-        return self.STATE_APPEARANCE[self._pin_state][2]
-
-    def _refresh_state_style(self):
-        self.setAccessibleDescription(self.STATE_APPEARANCE[self._pin_state][0])
-        style = "min-width: 0px; padding: 0px;"
-        if self.isChecked():
-            style += f" background-color: {self.pin_color()}; color: white;"
-        self.setStyleSheet(style)
-
 
 class ProtocolView(QWidget):
     run_requested = Signal()
-    pin_role_requested = Signal(int, int)
+    stimulation_requested = Signal(int, int)
+    recording_requested = Signal(int, bool)
     record_all_requested = Signal(bool)
+    record_free_requested = Signal()
     sample_rate_changed = Signal()
+    stimulus_preview_enabled = False
     _sampled_stimulus_title = "All sampled stimuli"
 
     def __init__(self):
@@ -164,7 +118,8 @@ class ProtocolView(QWidget):
 
     def setup_widgets(self):
         """Set up the sampled waveforms, pin diagram, and pin controls."""
-        self._setup_stimulus_preview()
+        if self.stimulus_preview_enabled:
+            self._setup_stimulus_preview()
 
         pin_axis = PlotAxis("bottom", tick_rows=2)
         # Leave space for the bottom of the hover outline above the pin numbers.
@@ -185,6 +140,9 @@ class ProtocolView(QWidget):
 
         frame.setMinimumHeight(100)
         self.ui.rightLayout.addWidget(frame, 1)
+        if not self.stimulus_preview_enabled:
+            # Match the equal plot heights on the analysis tabs.
+            self.ui.rightLayout.addStretch(1)
         self.plotWidget = plot
         # Leave room for the hover outline at the top while pins meet the baseline.
         margin = LOGICAL_CHANNEL_COUNT * PLOT_HORIZONTAL_PADDING
@@ -203,50 +161,45 @@ class ProtocolView(QWidget):
         self._pin_outline.hide()
         plot.colors_changed.connect(self._update_pin_colors)
 
-        # Create a grid of 16 buttons that cycle through the pin colors.
+        # A green lower half identifies a pin that is also recording.
+        self._recording_segments = []
+        pen = pg.mkPen(PIN_APPEARANCE[PinRole.RECORD][1], width=PLOT_PIN_HIGHLIGHT_WIDTH)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        for pin in pin_numbers:
+            segment = QGraphicsLineItem(pin, 0, pin, 0.5)
+            segment.setPen(pen)
+            segment.setZValue(1)
+            segment.hide()
+            plot.addItem(segment, ignoreBounds=True)
+            self._recording_segments.append(segment)
+
         pins_container = QWidget()
+        pins_container.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         pins_container_layout = QVBoxLayout(pins_container)
         pins_container_layout.setContentsMargins(0, 0, 0, 0)
         pins_container_layout.setSpacing(4)
 
-        pins_layout = QGridLayout()
-        pins_layout.setContentsMargins(0, 0, 0, 0)
-        pins_layout.setSpacing(4)
-        pins_container_layout.addLayout(pins_layout)
-
-        # Keep columns even while letting pin buttons follow the available width.
-        button_h = 26
-        columns = 8
-        for col in range(columns):
-            pins_layout.setColumnMinimumWidth(col, 0)
-            pins_layout.setColumnStretch(col, 1)
-
-        # Keep the container from expanding vertically too much
-        pins_container.setSizePolicy(
-            QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
-        )
-
-        self.pinButtons = []
-        for index, pin in enumerate(pin_numbers):
-            btn = PinStateButton(str(pin))
-            btn.setObjectName(f"pinButton{pin}")
-            btn.setMinimumSize(0, button_h)
-            btn.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-            row, col = divmod(index, columns)
-            pins_layout.addWidget(btn, row, col)
-            btn.stateChanged.connect(partial(self.pin_role_requested.emit, pin))
-            btn.hoverChanged.connect(self._update_pin_outline)
-            self.pinButtons.append(btn)
+        pins_container_layout.addWidget(style_label(QLabel("Stimulation"), bold=True))
+        selectors = QHBoxLayout()
+        pins_container_layout.addLayout(selectors)
+        self.positive_pin = self._add_polarity_selector(selectors, PinRole.POSITIVE)
+        selectors.addSpacing(10)
+        self.negative_pin = self._add_polarity_selector(selectors, PinRole.NEGATIVE)
+        pins_container_layout.addSpacing(6)
+        self.recording_buttons = self._add_recording_grid(pins_container_layout)
 
         plot.getViewBox().sigResized.connect(self._update_pin_outline)
 
-        # Add Select All / Deselect All buttons below the pin grid
         select_all_btn = QPushButton("Select All")
+        select_free_btn = QPushButton("Select Free")
+        select_free_btn.setToolTip("Record only pins without a stimulation assignment")
         deselect_all_btn = QPushButton("Deselect All")
         select_all_btn.setObjectName("selectAllPinsButton")
+        select_free_btn.setObjectName("selectFreePinsButton")
         deselect_all_btn.setObjectName("deselectAllPinsButton")
 
         select_all_btn.clicked.connect(lambda: self.record_all_requested.emit(True))
+        select_free_btn.clicked.connect(self.record_free_requested)
         deselect_all_btn.clicked.connect(lambda: self.record_all_requested.emit(False))
 
         # Keep the action buttons out of the pin grid so they do not widen columns.
@@ -255,17 +208,51 @@ class ProtocolView(QWidget):
         pin_actions_layout.setSpacing(4)
         pin_actions_layout.addStretch()
         pin_actions_layout.addWidget(select_all_btn)
+        pin_actions_layout.addWidget(select_free_btn)
         pin_actions_layout.addWidget(deselect_all_btn)
         pin_actions_layout.addStretch()
         pins_container_layout.addLayout(pin_actions_layout)
 
-        # Keep the pin grid at the top of the left controls column.
-        title_index = self.ui.leftLayout.indexOf(self.ui.title_controls)
+        self.ui.leftLayout.insertWidget(1, pins_container)
 
-        if title_index == -1:
-            self.ui.leftLayout.addWidget(pins_container)
-        else:
-            self.ui.leftLayout.insertWidget(title_index + 1, pins_container)
+    def _add_polarity_selector(self, row: QHBoxLayout, role: PinRole) -> QComboBox:
+        """Keep both electrodes available so either selector can swap the pair."""
+        name, _, sign = PIN_APPEARANCE[role]
+        label = QLabel(f"{name} ({sign})")
+        combo = QComboBox()
+        combo.setObjectName(f"{name.lower()}PinComboBox")
+        combo.setAccessibleName(f"{name} stimulation pin")
+        combo.setPlaceholderText("Select")
+        combo.setToolTip("Choosing the other electrode swaps the two pins.")
+        for pin in range(1, LOGICAL_CHANNEL_COUNT + 1):
+            combo.addItem(str(pin), pin)
+        combo.currentIndexChanged.connect(
+            lambda index: self.stimulation_requested.emit(combo.itemData(index), role)
+        )
+        label.setBuddy(combo)
+        row.addWidget(label)
+        row.addWidget(combo, 1)
+        return combo
+
+    def _add_recording_grid(self, layout: QVBoxLayout) -> list[RecordingPinButton]:
+        """Arrange recording inputs in two rows of eight physical pins."""
+        layout.addWidget(style_label(QLabel("Recording"), bold=True))
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        layout.addLayout(grid)
+
+        columns = 8
+        for column in range(columns):
+            grid.setColumnStretch(column, 1)
+
+        buttons = []
+        for pin in range(1, LOGICAL_CHANNEL_COUNT + 1):
+            button = RecordingPinButton(pin)
+            button.hoverChanged.connect(self._update_pin_outline)
+            button.clicked[bool].connect(partial(self.recording_requested.emit, pin))
+            grid.addWidget(button, *divmod(pin - 1, columns))
+            buttons.append(button)
+        return buttons
 
     def _setup_stimulus_preview(self) -> None:
         """Create the sampled waveform plot and its zoom and selection controls."""
@@ -402,22 +389,27 @@ class ProtocolView(QWidget):
     def update_from_config(self, protocol_config: ProtocolConfig):
         """Update protocol controls from a config object."""
         self._protocol_config = protocol_config
-        with Blocker(
-            self.ui.sampleRateDividerComboBox,
-            *self.pinButtons,
-        ):
-            combo = self.ui.sampleRateDividerComboBox
+        combo = self.ui.sampleRateDividerComboBox
+        # Refresh both selectors atomically. Incomplete saved drafts have no
+        # single channel to display and keep the placeholder until corrected.
+        with Blocker(combo, self.positive_pin, self.negative_pin):
             combo.setCurrentIndex(combo.findData(protocol_config.sample_rate_divider))
-            for index, button in enumerate(self.pinButtons, start=1):
-                button.set_pin_state(protocol_config.pin_role(index))
+            for selector, channel in (
+                (self.positive_pin, protocol_config.positive_channel),
+                (self.negative_pin, protocol_config.negative_channel),
+            ):
+                selector.setCurrentIndex(channel if isinstance(channel, int) else -1)
+
+        labels = []
+        for pin, button in enumerate(self.recording_buttons, start=1):
+            button.setChecked(pin in protocol_config.selected_pins)
+            marker = PIN_APPEARANCE[protocol_config.stimulation_role(pin)][2]
+            if button.isChecked():
+                marker += PIN_APPEARANCE[PinRole.RECORD][2]
+            labels.append((pin, f"{pin}\n{marker or '0'}"))
 
         self._update_sample_rate_labels()
         self._update_record_button()
-
-        labels = [
-            (pin, f"{pin}\n{button.role_marker()}")
-            for pin, button in enumerate(self.pinButtons, start=1)
-        ]
         self.plotWidget.getAxis("bottom").setTicks([labels])
         self._update_pin_bars()
 
@@ -456,10 +448,16 @@ class ProtocolView(QWidget):
     def _update_pin_bars(self) -> None:
         """Draw a solid role highlight or a thin line for an unassigned pin."""
         line_color = self.plotWidget.getAxis("bottom").pen().color()
-        for button, bar in zip(self.pinButtons, self._pin_bars):
-            assigned = button.isChecked()
-            color = button.pin_color() if assigned else line_color
-            width = PLOT_PIN_HIGHLIGHT_WIDTH if assigned else 1
+        for pin, (bar, segment) in enumerate(
+            zip(self._pin_bars, self._recording_segments, strict=True), start=1
+        ):
+            role = self._protocol_config.stimulation_role(pin)
+            recording = pin in self._protocol_config.selected_pins
+            segment.setVisible(role != PinRole.OFF and recording)
+            if role == PinRole.OFF and recording:
+                role = PinRole.RECORD
+            color = PIN_APPEARANCE[role][1] if role != PinRole.OFF else line_color
+            width = PLOT_PIN_HIGHLIGHT_WIDTH if role != PinRole.OFF else 1
             pen = pg.mkPen(color, width=width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             bar.setPen(pen)
@@ -471,7 +469,7 @@ class ProtocolView(QWidget):
 
     def _update_pin_outline(self) -> None:
         """Outline the hovered bar with a small gap around its visible stroke."""
-        for button, bar in zip(self.pinButtons, self._pin_bars):
+        for button, bar in zip(self.recording_buttons, self._pin_bars, strict=True):
             if not button.underMouse():
                 continue
 

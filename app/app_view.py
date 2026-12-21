@@ -157,8 +157,6 @@ class AppView(QMainWindow):
     data_save_requested = Signal()
     stimulus_load_requested = Signal()
     stimulus_save_requested = Signal()
-    protocol_load_requested = Signal()
-    protocol_save_requested = Signal()
     stimulus_reset_requested = Signal()
     protocol_reset_requested = Signal()
     debug_requested = Signal()
@@ -203,8 +201,6 @@ class AppView(QMainWindow):
         self.ui.actionSave_data.triggered.connect(self.data_save_requested.emit)
         self.ui.actionLoad_stimulus.triggered.connect(self.stimulus_load_requested.emit)
         self.ui.actionSave_stimulus.triggered.connect(self.stimulus_save_requested.emit)
-        self.ui.actionLoad_protocol.triggered.connect(self.protocol_load_requested.emit)
-        self.ui.actionSave_protocol.triggered.connect(self.protocol_save_requested.emit)
         self.ui.actionReset_stimulus.triggered.connect(
             self.stimulus_reset_requested.emit
         )

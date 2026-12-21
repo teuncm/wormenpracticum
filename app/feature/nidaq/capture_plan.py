@@ -3,8 +3,13 @@
 import ctypes
 import os
 from dataclasses import dataclass
+from itertools import pairwise
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.nidaq.nidaq_constants import (
+    NI_DAQ_AGGREGATE_SAMPLE_RATE_HZ,
+    NI_DAQ_STIMULATION_RATE_HZ,
+)
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 
 
@@ -50,66 +55,112 @@ class DeviceLimits:
 
 @dataclass(frozen=True)
 class CapturePlan:
-    """Both output channels and every input share one clock and sample count."""
+    """Plan a continuous stimulus train and the scans that cover its duration."""
 
     pins: int
     rate: float
-    samples: int
+    output_step: int
+    count: int
+    ticks_per_scan: int
 
     @classmethod
     def from_config(cls, protocol: ProtocolConfig, generator: StimulusGenerator):
-        rate = protocol.sample_rate_hz or 0.0
-        # The generator quantizes each step independently before concatenation.
-        count = (
-            generator.config.stim.n_samples(rate) * len(generator.stims) if rate else 0
+        pins = len(protocol.selected_pins)
+        # Both NI clocks divide the same timebase. Keep scan edges in integer
+        # output ticks so a fractional scan per step never accumulates drift.
+        ticks = NI_DAQ_STIMULATION_RATE_HZ // NI_DAQ_AGGREGATE_SAMPLE_RATE_HZ
+        return cls(
+            pins,
+            protocol.sample_rate_hz or 0.0,
+            generator.config.stim.n_samples(NI_DAQ_STIMULATION_RATE_HZ),
+            len(generator.stims),
+            ticks * pins * protocol.sample_rate_divider,
         )
-        return cls(len(protocol.selected_pins), rate, count)
+
+    @property
+    def output_samples(self) -> int:
+        return self.output_step * self.count
+
+    def _scan_boundary(self, step: int) -> int:
+        """Index of the first scan at or after this stimulus boundary."""
+        if not self.ticks_per_scan:
+            return 0
+        return -(-step * self.output_step // self.ticks_per_scan)
+
+    @property
+    def samples(self) -> int:
+        return self._scan_boundary(self.count)
+
+    @property
+    def samples_per_stimulus(self) -> int | list[int]:
+        """Keep the original scalar representation for equally sized windows."""
+        if not self.ticks_per_scan or not self.count:
+            return 0
+        if self.output_step % self.ticks_per_scan == 0:
+            return self.output_step // self.ticks_per_scan
+        edges = [self._scan_boundary(i) for i in range(self.count + 1)]
+        sizes = [end - start for start, end in pairwise(edges)]
+        return sizes[0] if len(set(sizes)) == 1 else sizes
 
     @property
     def buffer_bytes(self) -> int:
-        # Minimum float64 storage for timestamps, waveform, two outputs and inputs.
-        return 8 * self.samples * (4 + self.pins)
+        # Float64 input channels and timestamps, plus two independent AO arrays.
+        return 8 * (self.samples * (1 + self.pins) + 2 * self.output_samples)
 
-    def capacity_error(self) -> str | None:
-        """Check host transfer limits. The onboard FIFO streams during capture."""
+    def capacity_error(self, *, output_only: bool = False) -> str | None:
+        """Check the command alone for previews and both buffers for capture."""
         # DAQmx uses signed int32 samples/channel and uint32 input array length.
-        if self.samples >= 2**31 or self.samples * self.pins >= 2**32:
-            return "Buffer exceeds DAQmx transfer limits. Shorten the design or increase the divider."
+        if self.output_samples >= 2**31:
+            return "Stimulus buffer exceeds DAQmx transfer limits. Shorten the design."
+        if not output_only and (
+            self.samples >= 2**31 or self.samples * self.pins >= 2**32
+        ):
+            return "Input buffer exceeds DAQmx transfer limits. Increase the divider."
 
+        required = 2 * 8 * self.output_samples if output_only else self.buffer_bytes
         available = available_memory()
-        if available is not None and self.buffer_bytes > available:
-            return f"Buffer too large for available RAM ({available / 2**20:.1f} MiB). Shorten the design or increase the divider."
+        if available is not None and required > available:
+            return f"Buffer too large for available RAM ({available / 2**20:.1f} MiB). Shorten the design."
         return None
 
     def error(self, limits: DeviceLimits | None) -> str | None:
         if not self.pins:
             return "Select at least one recording pin."
         if limits:
-            maximum = limits.input_limit(self.pins)
-            if self.rate > maximum or self.rate > limits.ao_max:
-                source = "input" if maximum <= limits.ao_max else "output"
-                return f"Sample rate exceeds the {source} limit. Increase the divider."
-            if self.rate < max(limits.ai_min, limits.ao_min):
-                return "Sample rate too low. Decrease the divider."
-        if not self.samples:
-            return "The stimulus buffer must contain samples. Increase the duration or rate."
-        if self.samples < 2:
-            return "Buffered output needs at least two samples. Increase the duration or rate."
+            if self.rate > limits.input_limit(self.pins):
+                return "Sample rate exceeds the input limit. Increase the divider."
+            if self.rate < limits.ai_min:
+                return "Input sample rate too low. Decrease the divider."
+            if not limits.ao_min <= NI_DAQ_STIMULATION_RATE_HZ <= limits.ao_max:
+                return "Device output limits do not support 500 kHz stimulation."
 
+        if not self.output_samples:
+            return "The stimulus buffer must contain samples. Increase the duration."
+        if self.samples < 2:
+            return "Recording needs at least two samples. Increase duration or decrease the divider."
+        # For equal-length stimuli the scan counts differ by at most one.
+        # A short train can still cover every step even below one scan per step on average.
+        if self.samples < self.count:
+            return (
+                f"Only {self.samples} recorded samples per pin for {self.count} stimuli. "
+                "Decrease the recording divider to capture every stimulus."
+            )
         return self.capacity_error()
 
     def details(self, limits: DeviceLimits | None) -> str:
-        """Show per-pin rates and total memory in the recording panel."""
-        if not self.pins:
-            return ""
-        lines = [f"{self.pins} inputs · {self.rate:,.2f} S/s per pin"]
-        if limits:
+        """Show separate input and output rates and host buffer requirements."""
+        lines = []
+        if self.pins:
+            lines.append(f"{self.pins} inputs · {self.rate:,.2f} S/s per pin")
+            if limits:
+                lines.append(
+                    f"Max input {limits.input_limit(self.pins):,.2f} S/s per pin"
+                )
             lines.append(
-                f"Max input {limits.input_limit(self.pins):,.2f} S/s per pin"
-                f" · output {limits.ao_max:,.2f} S/s"
+                f"{self.samples:,} samples/channel · {self.samples / self.rate:.4g} s"
             )
         lines.append(
-            f"{self.samples:,} samples/channel · {self.samples / self.rate:.4g} s"
+            f"Stimulation · fixed {NI_DAQ_STIMULATION_RATE_HZ / 1000:g} kHz · {self.output_samples:,} samples"
         )
         lines.append(f"Buffer ≥ {self.buffer_bytes / 2**20:,.2f} MiB")
         return "\n".join(lines)

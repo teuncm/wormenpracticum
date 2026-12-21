@@ -349,6 +349,8 @@ class AppModel(Model):
         layout_keys = (
             "stimulus_count",
             "samples_per_stimulus",
+            "output_samples_per_stimulus",
+            "stimulation_rate_hz",
             "column_to_pin",
         )
         if any(

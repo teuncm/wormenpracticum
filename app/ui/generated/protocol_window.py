@@ -102,11 +102,11 @@ class Ui_ProtocolWindow(object):
     def retranslateUi(self, ProtocolWindow):
         ProtocolWindow.setWindowTitle(QCoreApplication.translate("ProtocolWindow", u"Protocol Editor", None))
         self.title_controls.setText(QCoreApplication.translate("ProtocolWindow", u"Recording protocol", None))
-        self.sampleRateLabel.setText(QCoreApplication.translate("ProtocolWindow", u"Sample rate:", None))
+        self.sampleRateLabel.setText(QCoreApplication.translate("ProtocolWindow", u"Recording rate:", None))
         self.maxSampleRateLabel.setText(QCoreApplication.translate("ProtocolWindow", u"0 Hz", None))
         self.sampleRateDivisionLabel.setText(QCoreApplication.translate("ProtocolWindow", u"\u00f7", None))
 #if QT_CONFIG(accessibility)
-        self.sampleRateDividerComboBox.setAccessibleName(QCoreApplication.translate("ProtocolWindow", u"Sample rate divider", None))
+        self.sampleRateDividerComboBox.setAccessibleName(QCoreApplication.translate("ProtocolWindow", u"Recording rate divider", None))
 #endif // QT_CONFIG(accessibility)
         self.sampleRateEqualsLabel.setText(QCoreApplication.translate("ProtocolWindow", u"=", None))
         self.actualSampleRateLabel.setText(QCoreApplication.translate("ProtocolWindow", u"0 Hz", None))

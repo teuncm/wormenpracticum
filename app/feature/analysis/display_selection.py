@@ -83,13 +83,12 @@ def parse_display_selection(
 
 
 def selected_stimulus_slices(
-    sample_count: int, size: int, selected: Iterable[int]
+    boundaries: tuple[int, ...], selected: Iterable[int]
 ) -> list[slice]:
     """Combine consecutive selected stimuli into one slice per visible run."""
     slices = []
     for number in selected:
-        start = (number - 1) * size
-        end = min(start + size, sample_count)
+        start, end = boundaries[number - 1], boundaries[number]
         if end <= start:
             continue
         if slices and slices[-1].stop == start:

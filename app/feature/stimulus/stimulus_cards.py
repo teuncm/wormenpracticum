@@ -12,7 +12,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QApplication, QFrame, QListView, QSizePolicy
+from PySide6.QtWidgets import QFrame, QListView, QSizePolicy
 
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import TARGET_N_SAMPLES_PULSE_PLOT
@@ -27,11 +27,20 @@ class _StimulusCardModel(QAbstractListModel):
 
     thumbnail_size = QSize(82, 34)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent: QListView):
         super().__init__(parent)
+        self._view = parent
         self._generator: StimulusGenerator | None = None
         self._thumbnails: dict[int, QIcon] = {}
         self._peak_v: float | None = None
+
+    def refresh_colors(self) -> None:
+        """Invalidate only the cached icons, preserving selection and scale."""
+        self._thumbnails.clear()
+        if self.rowCount():
+            self.dataChanged.emit(
+                self.index(0), self.index(self.rowCount() - 1), [Qt.ItemDataRole.DecorationRole]
+            )
 
     def set_sequence(self, generator: StimulusGenerator) -> None:
         if generator is self._generator:
@@ -96,7 +105,7 @@ class _StimulusCardModel(QAbstractListModel):
         steps = sorted({0, last // 2, last}) if step == ALL_STEPS else [step]
 
         pixmap = QPixmap(self.thumbnail_size)
-        palette = QApplication.palette()
+        palette = self._view.palette()
         pixmap.fill(palette.base().color())
         ink = palette.text().color()
 
@@ -177,6 +186,8 @@ class StimulusCards(QListView):
         super().changeEvent(event)
         if event.type() == QEvent.Type.FontChange:
             self._update_card_size()
+        elif event.type() == QEvent.Type.PaletteChange and hasattr(self, "_cards"):
+            self._cards.refresh_colors()
 
     def _update_card_size(self) -> None:
         font = self.fontMetrics()

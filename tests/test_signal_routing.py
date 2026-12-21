@@ -371,7 +371,8 @@ def test_reentrant_slot_edits_follow_the_complete_current_notification():
     ]
 
 
-def test_record_preview_resamples_once_per_design_and_clock(window, monkeypatch):
+@pytest.mark.usefixtures("enable_record_preview")
+def test_record_preview_samples_once_per_design_independent_of_input_clock(window, monkeypatch):
     model = window.app_model
     view = window.protocol_view
     calls = []
@@ -383,7 +384,7 @@ def test_record_preview_resamples_once_per_design_and_clock(window, monkeypatch)
 
     monkeypatch.setattr(Stimulus, "sample", counted)
     window.app_view.set_current_tab(view)
-    expected = [model.protocol_config.sample_rate_hz] * model.stim_config.n_steps
+    expected = [500_000] * model.stim_config.n_steps
     assert calls == expected
     traces = tuple(view._sampled_stimulus_traces)
 
@@ -396,7 +397,7 @@ def test_record_preview_resamples_once_per_design_and_clock(window, monkeypatch)
     assert calls == expected
     assert tuple(view._sampled_stimulus_traces) == traces
     view.ui.sampleRateDividerComboBox.setCurrentIndex(2)
-    assert calls == expected + [model.protocol_config.sample_rate_hz] * model.stim_config.n_steps
+    assert calls == expected
 
 
 def test_overlay_worker_ignores_outdated_corrections(window, monkeypatch):
@@ -447,7 +448,8 @@ def test_overlay_worker_ignores_outdated_corrections(window, monkeypatch):
     np.testing.assert_array_equal(stack.overlays[0].getOriginalDataset()[1], expected)
 
 
-def test_combined_import_draws_record_preview_once_using_the_new_clock(
+@pytest.mark.usefixtures("enable_record_preview")
+def test_combined_import_draws_record_preview_once_using_the_output_clock(
     window, monkeypatch
 ):
     model = window.app_model
@@ -461,7 +463,7 @@ def test_combined_import_draws_record_preview_once_using_the_new_clock(
     model.import_state(state)
 
     draw.assert_called_once()
-    assert draw.call_args.args[1] == model.protocol_config.sample_rate_hz
+    assert draw.call_args.args[1] == 500_000
 
 
 def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
@@ -756,3 +758,55 @@ def test_record_status_rechecks_rate_on_divider_change(window):
     assert ui.pushButton.isEnabled()
     assert "NI-DAQ ready" in ui.nidaqStatusLabel.text()
     assert "samples/channel" in ui.nidaqStatusLabel.text()
+
+
+def test_all_views_use_real_onsets_between_input_scans(window):
+    # Three 2.5 ms stimuli at 1 kHz occupy 3, 2 and 3 input scans.
+    data = pd.DataFrame({"t_(s)": np.arange(8) / 1000, "ai2_(V)": np.arange(8) / 10})
+    metadata = {
+        "sample_rate_hz": 1000,
+        "stimulation_rate_hz": 500_000,
+        "output_samples_per_stimulus": 1250,
+        "samples_per_stimulus": [3, 2, 3],
+        "stimulus_count": 3,
+        "stimulus_peak_voltages_v": [0.1, 0.2, 0.3],
+        "column_to_pin": {"ai2_(V)": 3},
+    }
+    window.app_model.update_recording(data, metadata, {})
+    activate = window.app_view.set_current_tab
+    preview = window.preview_view
+    activate(preview)
+    preview.ui.stimuliLineEdit.setText("2")
+    preview.ui.stimuliLineEdit.editingFinished.emit()
+    np.testing.assert_allclose(preview.curves[0].getOriginalDataset()[1], [0.3, 0.4])
+
+    for view in (window.analyze_io_view, window.analyze_tetanus_view):
+        activate(view)
+        np.testing.assert_allclose(view.curve.getOriginalDataset()[1], [0.3, 0.4])
+        assert view._local_stimulus_time(0.003) == pytest.approx(0.0005)
+
+    speed = window.analyze_speed_view
+    activate(speed)
+    speed.ui.stimulusComboBox.setCurrentIndex(1)
+    times, samples = speed.curves[0].getOriginalDataset()
+    np.testing.assert_allclose(times, [0.0005, 0.0015])
+    np.testing.assert_allclose(samples, [0.3, 0.4])
+
+
+def test_record_tab_reserves_lower_half_without_sampling(window, monkeypatch):
+    view = window.protocol_view
+    sample = Mock()
+    monkeypatch.setattr(StimulusGenerator, "iter_sampled_steps", sample)
+    window.app_view.set_current_tab(view)
+    view.resize(1000, 600)
+    view.layout().activate()
+    layout = view.ui.rightLayout
+    frame = layout.itemAt(0).widget()
+    assert frame is view.plotWidget.parentWidget()
+    assert frame.height() == pytest.approx(layout.geometry().height() / 2, abs=1)
+    assert layout.itemAt(1).spacerItem() is not None
+
+    state = window.app_model.export_state()
+    state["stim_config"]["n_steps"] = 2
+    window.app_model.import_state(state)
+    sample.assert_not_called()

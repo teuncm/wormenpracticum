@@ -6,7 +6,7 @@ from app.app_model import AppModel, Change
 from app.feature.acquisition.protocol_config import PinRole
 from app.feature.acquisition.protocol_view import ProtocolView
 from app.feature.nidaq.capture_plan import CapturePlan
-from app.feature.stimulus.stimulus_config import StimulusConfig
+from app.feature.nidaq.nidaq_constants import NI_DAQ_STIMULATION_RATE_HZ
 from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.sampled_sequence import SampledStimulusSequence
 
@@ -23,33 +23,46 @@ class ProtocolController:
     ):
         self.app_model = app_model
         self.protocol_view = protocol_view
-        self._preview_key: tuple[StimulusConfig, float | None] | None = None
 
-        page = protocol_view.parentWidget() if tabs is not None else None
-        self._preview_draw = DeferredTabDraw(self._draw_stimulus_preview, page, tabs)
+        self._preview_draw = None
+        if protocol_view.stimulus_preview_enabled:
+            page = protocol_view.parentWidget() if tabs is not None else None
+            self._preview_draw = DeferredTabDraw(self._draw_stimulus_preview, page, tabs)
 
-        protocol_view.pin_role_requested.connect(self._change_pin_role)
+        protocol_view.stimulation_requested.connect(self._change_stimulation)
+        protocol_view.recording_requested.connect(self._change_recording)
         protocol_view.record_all_requested.connect(self._set_all_recording_pins)
+        protocol_view.record_free_requested.connect(self._select_free_pins)
         protocol_view.sample_rate_changed.connect(self._change_sample_rate)
         app_model.state_changed.connect(self._model_changed)
 
         self.update_ui_from_model()
-
-    def _model_changed(self, changes: Change) -> None:
-        """A combined import needs only one preview, at the committed clock rate."""
-        if changes & Change.PROTOCOL:
-            self.update_ui_from_model()
-        elif changes & Change.STIMULUS:
+        if self._preview_draw is not None:
             self._preview_draw.request()
 
-    def _change_pin_role(self, pin: int, role: int) -> None:
-        config = self.app_model.protocol_config.with_pin_role(pin, PinRole(role))
+    def _model_changed(self, changes: Change) -> None:
+        """The output preview depends on the design alone."""
+        if changes & Change.PROTOCOL:
+            self.update_ui_from_model()
+        if self._preview_draw is not None and changes & Change.STIMULUS:
+            self._preview_draw.request()
+
+    def _change_stimulation(self, pin: int, role: int) -> None:
+        config = self.app_model.protocol_config.with_stimulation_role(pin, PinRole(role))
+        self.app_model.update_protocol_config(config)
+
+    def _change_recording(self, pin: int, enabled: bool) -> None:
+        config = self.app_model.protocol_config.with_recording_pin(pin, enabled)
         self.app_model.update_protocol_config(config)
 
     def _set_all_recording_pins(self, enabled: bool) -> None:
         self.app_model.update_protocol_config(
             self.app_model.protocol_config.with_all_recording_pins(enabled)
         )
+
+    def _select_free_pins(self) -> None:
+        config = self.app_model.protocol_config.with_free_recording_pins()
+        self.app_model.update_protocol_config(config)
 
     def _change_sample_rate(self) -> None:
         self.app_model.update_protocol_config(
@@ -61,27 +74,20 @@ class ProtocolController:
 
     def update_ui_from_model(self) -> None:
         self.protocol_view.update_from_config(self.app_model.protocol_config)
-        self._preview_draw.request()
 
     def _draw_stimulus_preview(self) -> None:
         generator = self.app_model.stim_generator
-        rate = self.app_model.protocol_config.sample_rate_hz
-
-        # Pin roles can change without altering either the command or its clock.
-        key = (generator.config, rate)
-        if key == self._preview_key:
-            return
+        rate = NI_DAQ_STIMULATION_RATE_HZ
 
         duration = generator.config.stim.dur_s
         limit = generator.config.limit_v
         plan = CapturePlan.from_config(self.app_model.protocol_config, generator)
-        # A single sample is still useful to preview even though finite output
-        # requires two. Only skip sampling when the allocation itself is unsafe.
-        if rate is None or not generator.stims or plan.capacity_error():
+
+        # Keep the output preview available even with no recording pins.
+        if not generator.stims or plan.capacity_error(output_only=True):
             self.protocol_view.set_sampled_stimulus_range(duration, limit, rate)
-            reason = "select a recording pin" if rate is None else "buffer too large"
             self.protocol_view.clear_sampled_stimuli(
-                reason if generator.stims else "no stimuli configured"
+                "buffer too large" if generator.stims else "no stimuli configured"
             )
         else:
             sequence = SampledStimulusSequence.from_waveforms(
@@ -91,5 +97,3 @@ class ProtocolController:
                 sequence.duration_s, sequence.peak_v or limit, sequence.rate_hz
             )
             self.protocol_view.show_sampled_stimuli(sequence.steps, sequence.rate_hz)
-
-        self._preview_key = key

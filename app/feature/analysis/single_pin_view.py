@@ -258,9 +258,9 @@ class SinglePinAnalysisView(QWidget):
             self._displayed_responses = [
                 response for response in self.responses if response.number in chosen_ids
             ]
-            if self._stimulus_selection.text:
+            if self._stimulus_selection.text and self._recorded_layout is not None:
                 slices = selected_stimulus_slices(
-                    len(times), len(self.responses[0].samples_v), chosen
+                    self._recorded_layout.boundaries, chosen
                 )
                 times = slice_stimulus_trace(times, slices, repeat_last_at_gap=True)
                 samples = slice_stimulus_trace(samples, slices)
@@ -284,9 +284,11 @@ class SinglePinAnalysisView(QWidget):
         if self._displayed_responses:
             first = self._displayed_responses[0]
             last = self._displayed_responses[-1]
-            start_s = float(first.times_s[0])
+            start_s = first.start_s
             end_s = float(last.times_s[-1])
-            if len(self._displayed_responses) == last.number - first.number + 1:
+            if self._recorded_layout is not None and self._recorded_layout.step_duration_s is not None:
+                end_s = last.start_s + self._recorded_layout.step_duration_s
+            elif len(self._displayed_responses) == last.number - first.number + 1:
                 # Contiguous selections include the final sample's full interval.
                 end_s += 1 / self._metadata["sample_rate_hz"]
             if isfinite(start_s) and isfinite(end_s) and start_s < end_s:
@@ -317,8 +319,8 @@ class SinglePinAnalysisView(QWidget):
     def _local_stimulus_time(self, timestamp: float) -> float | None:
         """Map a full recording timestamp to a stimulus-local time."""
         for response in self._displayed_responses:
-            if response.times_s[0] <= timestamp <= response.times_s[-1]:
-                return timestamp - float(response.times_s[0])
+            if response.start_s <= timestamp <= response.times_s[-1]:
+                return timestamp - response.start_s
         return None
 
     def _set_region_from_click(self, event) -> None:

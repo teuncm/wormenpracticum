@@ -12,6 +12,26 @@ Use **File → Export raw data as CSV** to work in R or another analysis tool.
 The CSV contains the original timestamps and unfiltered voltages. It cannot
 be opened as an experiment. Exporting leaves any unsaved changes in place.
 
+### Pin assignments
+
+Choose the positive and negative pins under **Stimulation**. Choosing the other
+electrode’s pin swaps polarities. Use **Recording** to toggle measurement
+independently, including on stimulation pins. **Select Free** selects only nonstimulated
+pins. All three selection buttons affect recording only. The pin plot marks shared pins with +R or −R.
+
+### Recording timing
+
+Stimulation runs at 500 kHz on both outputs. The recording rate per pin is
+250 kHz divided by the number of recording pins and the selected divider.
+Both tasks share a hardware start trigger. Changing the divider affects the
+recorded samples while the stimulus waveform stays the same.
+
+For new recordings, `stimulation_rate_hz` and `output_samples_per_stimulus`
+define the stimulus timeline. The CSV uses the input clock, `sample_rate_hz`.
+When an onset falls between scans, the next scan belongs to the new stimulus.
+`samples_per_stimulus` is a single integer for equal windows or a list of input
+sample counts in stimulus order when the windows differ.
+
 ### Experiment format (schema version 1)
 
 A `.worm` file is a ZIP archive containing exactly two files at its root.

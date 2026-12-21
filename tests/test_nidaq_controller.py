@@ -3,23 +3,32 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.analysis.analysis_settings import AnalysisSettings
+from app.feature.analysis.recording_layout import RecordingLayout
+from app.feature.analysis.stimulus_peaks import bounded_extrema
 from app.feature.nidaq import device_polling
 from app.feature.nidaq import nidaq_controller as module
 from app.feature.nidaq.capture_plan import CapturePlan, DeviceLimits
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
+from app.shared.constants import DEFAULT_STIMULUS_CONFIG
+from app.shared.data_io import read_experiment, write_experiment
+from app.shared.recording_metadata import build_recording_metadata
+from app.shared.recording_schema import FileDetails, RecordingDocument
 
 LIMITS = DeviceLimits(250000, 250000, 0, 833333, 0)
 
 
 @pytest.mark.parametrize("duration", [0.5, 0.0])
 @pytest.mark.parametrize("divider", [1, 4])
-@pytest.mark.parametrize("pins", [[], [2], [2, 11, 16]])
+@pytest.mark.parametrize("pins", [[], [2], [2, 11, 16], [5, 9]])
 def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
+    monkeypatch.setattr(module.getpass, "getuser", lambda: "lab-user")
     generator = StimulusGenerator(
         StimulusConfig(
             dur_s=duration,
@@ -50,6 +59,8 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     tasks = [MagicMock() for _ in range(3)]
     for task in tasks:
         task.__enter__.return_value = task
+    tasks[1].timing.samp_clk_rate = model.protocol_config.sample_rate_hz
+    tasks[2].timing.samp_clk_rate = 500_000
     task_factory = MagicMock(side_effect=tasks)
     monkeypatch.setattr(module, "Task", task_factory)
     writer = MagicMock()
@@ -69,7 +80,9 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
         events.append("read")
 
     reader.read_many_sample.side_effect = read_samples
-    controller = module.NidaqController(SimpleNamespace(device_name="Dev1", limits=LIMITS), model)
+    controller = module.NidaqController(
+        SimpleNamespace(device_name="Dev1", limits=LIMITS), model
+    )
 
     if not pins or duration == 0:
         error = "at least one recording pin" if not pins else "must contain samples"
@@ -93,24 +106,23 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     writer.write_many_sample.assert_called_once()
     output = writer.write_many_sample.call_args.args[0]
     rate = 250_000 / (len(pins) * divider)
-    step_samples = int(0.5 * rate)
-    n_samples = step_samples * 10
-    assert output.shape == (2, n_samples)
+    output_step = 250_000
+    boundaries = np.ceil(np.arange(11) * 0.5 * rate).astype(int)
+    n_samples = int(boundaries[-1])
+    assert output.shape == (2, 10 * output_step)
     timeout = n_samples / rate + 2.0
     assert writer.write_many_sample.call_args.kwargs == {"timeout": timeout}
     np.testing.assert_array_equal(output[:, [0, -1]], 0.0)
-    expected = np.repeat(0.1 * np.arange(1, 11), step_samples)
-    np.testing.assert_allclose(output[0, 1:-1], expected[1:-1])
+    for index, step in enumerate(output[0].reshape(10, -1)):
+        np.testing.assert_allclose(step[1:-1], 0.1 * (index + 1))
     np.testing.assert_array_equal(output[1], -output[0])
-    for task in (ai, ao):
+    assert ao.out_stream.output_buf_size == 10 * output_step
+    for task, clock, size in ((ai, rate, n_samples), (ao, 500_000, output_step * 10)):
         timing = task.timing.cfg_samp_clk_timing.call_args.kwargs
-        assert timing["samps_per_chan"] == n_samples
-        assert timing["rate"] == rate
+        assert timing["samps_per_chan"] == size
+        assert timing["rate"] == clock
         assert timing["sample_mode"] == module.AcquisitionType.FINITE
-    assert (
-        ai.timing.cfg_samp_clk_timing.call_args.kwargs["source"]
-        == "/Dev1/ao/SampleClock"
-    )
+        assert "source" not in timing
     ai.triggers.start_trigger.cfg_dig_edge_start_trig.assert_called_once_with(
         "/Dev1/ao/StartTrigger"
     )
@@ -130,12 +142,20 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
             data[channel], pin * 100000 + np.arange(n_samples)
         )
     assert datetime.fromisoformat(metadata.pop("recorded_at")).utcoffset() is not None
+    layout = RecordingLayout.from_recording(data, metadata, config)
+    np.testing.assert_array_equal(layout.boundaries, boundaries)
+    sizes = np.diff(boundaries).tolist()
     assert metadata == {
+        "recorded_by": "lab-user",
         "device_name": "Dev1",
         "pin_spacing_mm": 4.5,
-        "stimulus_peak_voltages_v": np.abs(output[0].reshape(10, -1)).max(axis=1).tolist(),
+        "stimulus_peak_voltages_v": np.abs(output[0].reshape(10, -1))
+        .max(axis=1)
+        .tolist(),
         "sample_rate_hz": rate,
-        "samples_per_stimulus": step_samples,
+        "samples_per_stimulus": sizes[0] if len(set(sizes)) == 1 else sizes,
+        "stimulation_rate_hz": 500_000,
+        "output_samples_per_stimulus": output_step,
         "stimulus_count": 10,
         "total_samples": n_samples,
         "duration_s": n_samples / rate,
@@ -154,7 +174,9 @@ def test_execute_rejects_invalid_stimulation_pair_before_opening_tasks(
     tasks = MagicMock()
     monkeypatch.setattr(module, "Task", tasks)
     model = SimpleNamespace(protocol_config=ProtocolConfig(positive, negative, [4]))
-    controller = module.NidaqController(SimpleNamespace(device_name="Dev1", limits=LIMITS), model)
+    controller = module.NidaqController(
+        SimpleNamespace(device_name="Dev1", limits=LIMITS), model
+    )
 
     with pytest.raises(ValueError, match="exactly one"):
         controller.execute()
@@ -165,7 +187,11 @@ def test_execute_rejects_invalid_stimulation_pair_before_opening_tasks(
 @pytest.mark.parametrize("available", [False, True])
 def test_run_requires_device_discovery(available):
     controller = module.NidaqController(
-        SimpleNamespace(device_name="Dev1" if available else None, device_status="No device available"), SimpleNamespace()
+        SimpleNamespace(
+            device_name="Dev1" if available else None,
+            device_status="No device available",
+        ),
+        SimpleNamespace(),
     )
     controller.execute = MagicMock()
 
@@ -177,30 +203,47 @@ def test_run_requires_device_discovery(available):
             controller.run()
         controller.execute.assert_not_called()
 
+
 def test_discovery_skips_simulated_and_incompatible_devices(monkeypatch):
     devices = [
         SimpleNamespace(is_simulated=True),
-        SimpleNamespace(name="Other", is_simulated=False, do_ports=[], ai_physical_chans=[]),
+        SimpleNamespace(
+            name="Other", is_simulated=False, do_ports=[], ai_physical_chans=[]
+        ),
     ]
-    monkeypatch.setattr(device_polling.System, "local", lambda: SimpleNamespace(devices=devices))
+    monkeypatch.setattr(
+        device_polling.System, "local", lambda: SimpleNamespace(devices=devices)
+    )
     assert device_polling.discover_device()[0] is None
-    devices.append(SimpleNamespace(
-        name="Dev9", product_type="USB-6221 (OEM)", is_simulated=False,
-        ai_physical_chans=range(16), ao_physical_chans=range(2),
-        do_ports=[SimpleNamespace(name=f"Dev9/port{i}") for i in (0, 2)],
-        ai_max_multi_chan_rate=250000, ai_max_single_chan_rate=250000,
-        ai_min_rate=0, ao_max_rate=833333, ao_min_rate=0, ao_voltage_rngs=[-10, 10],
-    ))
+    devices.append(
+        SimpleNamespace(
+            name="Dev9",
+            product_type="USB-6221 (OEM)",
+            is_simulated=False,
+            ai_physical_chans=range(16),
+            ao_physical_chans=range(2),
+            do_ports=[SimpleNamespace(name=f"Dev9/port{i}") for i in (0, 2)],
+            ai_max_multi_chan_rate=250000,
+            ai_max_single_chan_rate=250000,
+            ai_min_rate=0,
+            ao_max_rate=833333,
+            ao_min_rate=0,
+            ao_voltage_rngs=[-10, 10],
+        )
+    )
     name, status, limits = device_polling.discover_device()
     assert name == "Dev9"
     assert limits == LIMITS and "USB-6221" in status
 
 
 def test_discovery_reports_driver_failure(monkeypatch):
-    monkeypatch.setattr(device_polling.System, "local", MagicMock(side_effect=OSError("Not loaded")))
+    monkeypatch.setattr(
+        device_polling.System, "local", MagicMock(side_effect=OSError("Not loaded"))
+    )
     name, status, limits = device_polling.discover_device()
     assert name is None and limits is None
     assert "Not loaded" in status
+
 
 @pytest.mark.parametrize(
     ("pins", "rate", "samples", "message"),
@@ -213,13 +256,15 @@ def test_discovery_reports_driver_failure(monkeypatch):
     ],
 )
 def test_invalid_capture_needs_no_allocation(pins, rate, samples, message):
-    assert message in (CapturePlan(pins, rate, samples).error(LIMITS) or "")
+    assert message in (CapturePlan(pins, rate, samples, 1, 1).error(LIMITS) or "")
 
 
 def test_capture_checks_output_clock_and_host_memory(monkeypatch):
-    plan = CapturePlan(2, 125000, 100000)
+    plan = CapturePlan(2, 125000, 400000, 1, 4)
     assert plan.error(LIMITS) is None
-    assert "output limit" in (plan.error(DeviceLimits(250000, 250000, 0, 100000, 1)) or "")
+    assert "output limit" in (
+        plan.error(DeviceLimits(250000, 250000, 0, 100000, 1)) or ""
+    )
     monkeypatch.setattr("app.feature.nidaq.capture_plan.available_memory", lambda: 1024)
     assert "RAM" in (plan.error(LIMITS) or "")
 
@@ -240,3 +285,117 @@ def test_reservation_failure_leaves_routing_and_output_untouched(monkeypatch):
     tasks[0].write.assert_not_called()
     for task in tasks:
         task.start.assert_not_called()
+
+
+def test_fractional_scans_survive_experiment_round_trip(tmp_path):
+    generator = StimulusGenerator(DEFAULT_STIMULUS_CONFIG)
+    plan = CapturePlan.from_config(ProtocolConfig(0, 1, list(range(3, 17))), generator)
+    assert plan.output_step == 10_000
+    assert plan.samples == 3572
+    assert plan.samples_per_stimulus == [
+        358,
+        357,
+        357,
+        357,
+        357,
+        357,
+        357,
+        358,
+        357,
+        357,
+    ]
+
+    metadata = build_recording_metadata(
+        "Dev9",
+        plan.rate,
+        plan.samples_per_stimulus,
+        plan.count,
+        plan.samples,
+        recorded_pins=[3],
+        stimulation_rate_hz=500_000,
+        output_samples_per_stimulus=plan.output_step,
+    )
+    data = pd.DataFrame(
+        {
+            "t_(s)": np.arange(plan.samples) / plan.rate,
+            "ai2_(V)": np.arange(plan.samples),
+        }
+    )
+    path = tmp_path / "timing.worm"
+    layout = RecordingLayout.from_recording(
+        data, metadata, {"stim_config": generator.config.to_dict()}
+    )
+    document = RecordingDocument.capture(
+        FileDetails.current(path),
+        metadata,
+        layout,
+        AnalysisSettings(),
+        len(data),
+        plan.rate,
+    )
+    assert write_experiment(path, data, document) is None
+    loaded = read_experiment(path)
+    assert not isinstance(loaded, str)
+    raw, saved = loaded
+    restored = RecordingLayout.from_recording(raw, saved.metadata, saved.config)
+    responses = restored.responses(raw["t_(s)"].to_numpy(), raw["ai2_(V)"].to_numpy())
+    assert restored.voltages == (1.5,) * 10
+    for index, response in enumerate(responses):
+        assert response.start_s == pytest.approx(index * 0.02)
+        assert response.times_s[0] >= response.start_s - 1e-12
+        assert response.times_s[-1] < (index + 1) * 0.02
+    np.testing.assert_array_equal(
+        np.concatenate([r.samples_v for r in responses]), np.arange(plan.samples)
+    )
+
+    # The first scan of step two is 48 µs after the true 20 ms boundary.
+    assert not bounded_extrema(responses[1], (0, 0.04))
+    assert bounded_extrema(responses[1], (0.04, 0.05))["max"][1] == 358
+
+
+def test_output_capacity_is_independent_of_input_divider():
+    generator = StimulusGenerator(DEFAULT_STIMULUS_CONFIG)
+    for divider in (1, 4, 128, 256, 512, 1024):
+        protocol = ProtocolConfig(0, 1, list(range(3, 17)), divider)
+        plan = CapturePlan.from_config(protocol, generator)
+        assert plan.output_samples == 100_000
+        assert plan.buffer_bytes == 8 * (200_000 + 15 * plan.samples)
+        assert "fixed 500 kHz" in plan.details(LIMITS)
+        if divider >= 512:
+            scans = 7 if divider == 512 else 4
+            assert f"{scans} recorded samples per pin for 10 stimuli" in (plan.error(LIMITS) or "")
+        else:
+            assert plan.error(LIMITS) is None
+
+
+@pytest.mark.parametrize("clock", ["input", "output"])
+def test_changed_hardware_clock_prevents_writes(monkeypatch, clock):
+    from app.app_model import AppModel
+
+    model = AppModel()
+    tasks = [MagicMock() for _ in range(3)]
+    for task in tasks:
+        task.__enter__.return_value = task
+    digital, ai, ao = tasks
+    ai.timing.samp_clk_rate = (
+        123 if clock == "input" else model.protocol_config.sample_rate_hz
+    )
+    ao.timing.samp_clk_rate = 499_999 if clock == "output" else 500_000
+    monkeypatch.setattr(module, "Task", MagicMock(side_effect=tasks))
+    writer = MagicMock()
+    monkeypatch.setattr(module, "AnalogMultiChannelWriter", writer)
+    device = SimpleNamespace(device_name="Dev9", limits=LIMITS)
+
+    with pytest.raises(ValueError, match="clock"):
+        module.NidaqController(device, model).execute()
+
+    digital.write.assert_not_called()
+    writer.assert_not_called()
+    ai.start.assert_not_called()
+    ao.start.assert_not_called()
+
+
+def test_short_train_with_one_recorded_sample_in_each_step_is_valid():
+    plan = CapturePlan(pins=1, rate=125_000, output_step=3, count=3, ticks_per_scan=4)
+    assert plan.samples_per_stimulus == 1
+    assert plan.error(LIMITS) is None

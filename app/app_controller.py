@@ -329,8 +329,6 @@ class AppController:
         self.app_view.data_clear_requested.connect(self.clear_experiment_data)
         self.app_view.stimulus_load_requested.connect(self.load_stimulus_state)
         self.app_view.stimulus_save_requested.connect(self.save_stimulus_state)
-        self.app_view.protocol_load_requested.connect(self.load_protocol_state)
-        self.app_view.protocol_save_requested.connect(self.save_protocol_state)
         self.app_view.stimulus_reset_requested.connect(self.reset_stimulus_state)
         self.app_view.protocol_reset_requested.connect(self.reset_protocol_state)
 

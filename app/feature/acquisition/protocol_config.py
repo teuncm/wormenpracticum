@@ -49,7 +49,6 @@ class ProtocolConfig:
         self.negative_channel = _channel_selection(negative)
         self.selected_pins = sorted(
             set(selected_pins).intersection(range(1, LOGICAL_CHANNEL_COUNT + 1))
-            - {channel + 1 for channel in positive | negative}
         )
         # Keep older saved dividers within the supported powers of two.
         self.sample_rate_divider = next(
@@ -91,34 +90,57 @@ class ProtocolConfig:
             return "Select at least one recording pin."
         return None
 
-    def pin_role(self, pin: int) -> PinRole:
-        """Report the assignment of a one-based pin."""
+    def stimulation_role(self, pin: int) -> PinRole:
+        """Return the polarity independently of whether this pin is measured."""
         if pin - 1 in _channel_set(self.positive_channel):
             return PinRole.POSITIVE
         if pin - 1 in _channel_set(self.negative_channel):
             return PinRole.NEGATIVE
-        return PinRole.RECORD if pin in self.selected_pins else PinRole.OFF
+        return PinRole.OFF
 
-    def with_pin_role(self, pin: int, role: PinRole) -> "ProtocolConfig":
-        """Change only the requested pin, including when routing is incomplete."""
+    def with_stimulation_role(self, pin: int, role: PinRole) -> "ProtocolConfig":
+        """Move a polarity or swap the two electrodes in one protocol update."""
+        if not 1 <= pin <= LOGICAL_CHANNEL_COUNT:
+            raise ValueError("Invalid stimulation pin.")
+        if role not in (PinRole.POSITIVE, PinRole.NEGATIVE):
+            raise ValueError("Invalid stimulation polarity.")
+
         channel = pin - 1
-        positive = _channel_set(self.positive_channel) - {channel}
-        negative = _channel_set(self.negative_channel) - {channel}
-        recorded = set(self.selected_pins) - {pin}
+        positive = role == PinRole.POSITIVE
+        previous = self.positive_channel if positive else self.negative_channel
+        opposite = self.negative_channel if positive else self.positive_channel
 
-        if role == PinRole.POSITIVE:
-            positive.add(channel)
-        elif role == PinRole.NEGATIVE:
-            negative.add(channel)
-        elif role == PinRole.RECORD:
-            recorded.add(pin)
+        # Older drafts may have several pins of one polarity. Moving one of
+        # them should leave any remaining opposite electrode in place.
+        remaining = _channel_set(opposite)
+        if channel in remaining:
+            remaining.remove(channel)
+            if not remaining and isinstance(previous, int):
+                remaining.add(previous)
 
+        other = _channel_selection(remaining)
         return replace(
             self,
-            positive_channel=_channel_selection(positive),
-            negative_channel=_channel_selection(negative),
-            selected_pins=sorted(recorded),
+            positive_channel=channel if positive else other,
+            negative_channel=other if positive else channel,
         )
+
+    def with_recording_pin(self, pin: int, enabled: bool) -> "ProtocolConfig":
+        """Toggle an input without changing the stimulation routing."""
+        recorded = set(self.selected_pins)
+        if enabled:
+            recorded.add(pin)
+        else:
+            recorded.discard(pin)
+        return replace(self, selected_pins=sorted(recorded))
+
+    def with_free_recording_pins(self) -> "ProtocolConfig":
+        """Select the complement of the current stimulation assignments."""
+        pins = [
+            pin for pin in range(1, LOGICAL_CHANNEL_COUNT + 1)
+            if self.stimulation_role(pin) == PinRole.OFF
+        ]
+        return replace(self, selected_pins=pins)
 
     def with_all_recording_pins(self, enabled: bool) -> "ProtocolConfig":
         pins = list(range(1, LOGICAL_CHANNEL_COUNT + 1)) if enabled else []

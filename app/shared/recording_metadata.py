@@ -36,9 +36,7 @@ def recording_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float:
             and np.allclose(intervals, interval, rtol=1e-3, atol=0)
         ):
             return 1 / interval
-    raise ValueError(
-        "A recorded sample rate or evenly spaced timestamps are required."
-    )
+    raise ValueError("A recorded sample rate or evenly spaced timestamps are required.")
 
 
 def recording_duration_s(sample_count: int, sample_rate_hz: object) -> float:
@@ -64,7 +62,7 @@ def _validate_sample_layout(metadata: dict, row_count: int | None) -> None:
         validate_sample_rate(metadata["sample_rate_hz"])
 
     for key, minimum in (
-        ("samples_per_stimulus", 1),
+        ("output_samples_per_stimulus", 1),
         ("stimulus_count", 1),
         ("total_samples", 0),
     ):
@@ -79,12 +77,17 @@ def _validate_sample_layout(metadata: dict, row_count: int | None) -> None:
 
     size = metadata.get("samples_per_stimulus")
     count = metadata.get("stimulus_count")
-    if (
-        size is not None
-        and count is not None
-        and sample_count is not None
-        and size * count != sample_count
-    ):
+    if size is None:
+        return
+    if isinstance(size, list):
+        if len(size) != count or any(type(n) is not int or n < 1 for n in size):
+            raise ValueError("Invalid recorded samples per stimulus.")
+        expected = sum(size)
+    elif type(size) is int and size > 0:
+        expected = size * count if count is not None else None
+    else:
+        raise ValueError("Invalid recorded samples per stimulus.")
+    if sample_count is not None and expected is not None and expected != sample_count:
         raise ValueError("Recorded samples do not match the stimulus boundaries.")
 
 
@@ -103,7 +106,9 @@ def _validate_recording_metadata(metadata: dict) -> None:
             raise ValueError("Each recorded pin can only map to one column.")
 
 
-def stimulus_layout(metadata: dict, row_count: int) -> tuple[int, int, float]:
+def stimulus_layout(
+    metadata: dict, row_count: int
+) -> tuple[int | list[int], int, float]:
     """Return the size, count, and clock rate required to split a recording."""
     _validate_sample_layout(metadata, row_count)
     if "samples_per_stimulus" not in metadata or "stimulus_count" not in metadata:
@@ -126,11 +131,14 @@ class RecordingMetadata:
     device_name: str | None = None
     sample_rate_hz: float | None = None
     duration_s: float | None = None
-    samples_per_stimulus: int | None = None
+    samples_per_stimulus: int | list[int] | None = None
     stimulus_count: int | None = None
     pin_spacing_mm: float | None = None
     column_to_pin: dict[str, int] | None = None
     stimulus_peak_voltages_v: list[float] | None = None
+    recorded_by: str | None = None
+    stimulation_rate_hz: float | None = None
+    output_samples_per_stimulus: int | None = None
 
     def validate_frame(self, data: pd.DataFrame) -> None:
         """Check the recorded channel mapping and sample count against the table."""
@@ -154,8 +162,20 @@ class RecordingMetadata:
         _validate_recording_metadata(self.to_dict())
         if (self.samples_per_stimulus is None) != (self.stimulus_count is None):
             raise ValueError("Provide both samples per stimulus and stimulus count.")
+        if (self.stimulation_rate_hz is None) != (
+            self.output_samples_per_stimulus is None
+        ):
+            raise ValueError(
+                "Provide both stimulation rate and output samples per stimulus."
+            )
+        if self.stimulation_rate_hz is not None:
+            validate_sample_rate(self.stimulation_rate_hz)
         if self.recorded_at is not None:
             datetime.fromisoformat(self.recorded_at)
+        if self.recorded_by is not None and (
+            not isinstance(self.recorded_by, str) or not self.recorded_by.strip()
+        ):
+            raise ValueError("Invalid recording username.")
         if self.device_name is not None and not isinstance(self.device_name, str):
             raise ValueError("Invalid device name.")
         if (
@@ -182,15 +202,19 @@ class RecordingMetadata:
 def build_recording_metadata(
     device_name: str,
     sample_rate_hz: float,
-    samples_per_stimulus: int,
+    samples_per_stimulus: int | list[int],
     stimulus_count: int,
     total_samples: int,
     *,
     recorded_pins: Iterable[int] = range(1, 17),
+    stimulation_rate_hz: float | None = None,
+    output_samples_per_stimulus: int | None = None,
 ) -> dict:
     """Build metadata with the physical pin mapping in recording order."""
     return RecordingMetadata(
         device_name=device_name,
+        stimulation_rate_hz=stimulation_rate_hz,
+        output_samples_per_stimulus=output_samples_per_stimulus,
         sample_rate_hz=sample_rate_hz,
         samples_per_stimulus=samples_per_stimulus,
         stimulus_count=stimulus_count,

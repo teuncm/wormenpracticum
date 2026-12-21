@@ -56,7 +56,7 @@ def measure_pin_extrema(
         times = response.times_s
         cached = windows.get(response.number)
         if cached is None or cached[0] is not times:
-            cached = times, stimulus_window_slice(times, bounds_ms)
+            cached = times, stimulus_window_slice(times, bounds_ms, response.onset_s)
             windows[response.number] = cached
         for kind, (time_s, voltage_v) in response.extrema(cached[1]).items():
             measurements.append(
@@ -262,9 +262,11 @@ def draw_region_guides(
             for response in responses:
                 if not response.times_s.size:
                     continue
-                duration_ms = len(response.times_s) / sample_rate_hz * 1000
+                duration_ms = (response.duration_s or len(response.times_s) / sample_rate_hz) * 1000
                 if bound_ms <= duration_ms:
-                    start = 0.0 if local_timeline else float(response.times_s[0])
+                    start = 0.0 if local_timeline else response.onset_s
+                    if start is None:
+                        start = float(response.times_s[0])
                     positions.append(start + bound_ms / 1000)
         sync_vertical_guides(
             plot_widget,

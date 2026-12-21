@@ -37,3 +37,11 @@ def apply_filter():
         pytest.fail("Filter request did not finish.")
 
     return apply
+
+
+@pytest.fixture
+def enable_record_preview(monkeypatch):
+    """Keep the optional waveform preview covered while it is disabled in the app."""
+    monkeypatch.setattr(
+        "app.feature.acquisition.protocol_view.ProtocolView.stimulus_preview_enabled", True
+    )

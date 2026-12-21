@@ -7,6 +7,9 @@ NI_DAQ_DISCOVERY_TIMEOUT_MS = 5000
 # aggregate multi-channel input. The recording pins share this capacity.
 NI_DAQ_AGGREGATE_SAMPLE_RATE_HZ = 250_000
 
+# The original MATLAB protocol drives both outputs at a fixed 2 µs interval.
+NI_DAQ_STIMULATION_RATE_HZ = 500_000
+
 # Analog output range configured for each stimulation channel.
 NI_DAQ_MAX_OUTPUT_V = 5.0
 

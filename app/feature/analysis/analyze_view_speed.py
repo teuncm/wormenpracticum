@@ -250,11 +250,11 @@ class AnalyzeSpeedView(QWidget):
             return
 
         index = self.ui.stimulusComboBox.currentIndex()
-        size = self._metadata["samples_per_stimulus"]
-        interval = slice(index * size, (index + 1) * size)
+        window = self._responses[index]
+        interval = window.interval
         segment = data.iloc[interval]
         times = segment["t_(s)"].to_numpy()
-        times = times - times[0]
+        times = times - window.onset_s
 
         pins = tuple(self._pin_numbers[column] for column in channels)
         self.trace_panel.stack.prepare(pins, 0)
@@ -267,7 +267,9 @@ class AnalyzeSpeedView(QWidget):
                 index + 1,
                 times,
                 samples,
-                self._responses[index].stimulus_voltage_v,
+                window.stimulus_voltage_v,
+                onset_s=0.0,
+                duration_s=window.duration_s,
             )
             self._pin_responses.append((response, pin, rank))
 
@@ -281,6 +283,8 @@ class AnalyzeSpeedView(QWidget):
             return
 
         duration = max(float(times[-1]), 1 / self._metadata["sample_rate_hz"])
+        if self._layout is not None and self._layout.step_duration_s is not None:
+            duration = window.duration_s
         self.trace_panel.fit_timeline(0, duration, preserve_x=preserve_x)
 
     @staticmethod
@@ -395,7 +399,7 @@ class AnalyzeSpeedView(QWidget):
         if not self._responses or self.ui.stimulusComboBox.currentIndex() < 0:
             return None
         response = self._responses[self.ui.stimulusComboBox.currentIndex()]
-        duration = float(response.times_s[-1] - response.times_s[0])
+        duration = response.duration_s
         if 0 <= timestamp <= duration:
             return timestamp
         return None

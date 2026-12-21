@@ -17,7 +17,7 @@ from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
 from app.shared import data_dialog, data_io
 from app.shared.recording_schema import RecordingDocument
-from app.shared.settings_schema import decode_design, encode_design
+from app.shared.settings_schema import decode_design, decode_protocol, encode_design
 from tools.worm_recording_gen import gen_dummy_recording, write_dummy_recording
 
 
@@ -143,3 +143,15 @@ def test_restore_filter_failure_is_atomic(tmp_path):
 def test_preset_design_and_recording_share_pulse_fields():
     design = AppModel().stim_config
     assert decode_design(encode_design(design)) == design
+
+@pytest.mark.parametrize(
+    "invalid", [{"negative_pin": 1}, {"positive_pin": [1, 1]}, {"recording_pins": [2, 2]}]
+)
+def test_protocol_rejects_repeated_pins_within_each_group(invalid):
+    protocol = {
+        "positive_pin": 1, "negative_pin": 2,
+        "recording_pins": [1, 2], "sample_rate_divider": 1,
+    }
+    assert decode_protocol(protocol).selected_pins == [1, 2]
+    with pytest.raises(ValueError, match="only once"):
+        decode_protocol(protocol | invalid)

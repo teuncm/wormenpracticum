@@ -11,9 +11,9 @@ from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import QApplication, QPushButton
 
 from app.app_model import AppModel
-from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.acquisition.protocol_config import PinRole, ProtocolConfig
 from app.feature.acquisition.protocol_controller import ProtocolController
-from app.feature.acquisition.protocol_view import PinStateButton, ProtocolView
+from app.feature.acquisition.protocol_view import ProtocolView
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_cards import StimulusCards
 from app.feature.stimulus.stimulus_config import StimulusConfig
@@ -50,6 +50,7 @@ def test_sample_rate_dropdown_updates_rate_and_protocol():
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -61,31 +62,25 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
         duration = model.stim_config.stim.dur_s
         combo = view.ui.sampleRateDividerComboBox
 
-        for divider, count in ((32, 11), (128, 2)):
+        curves = plot.listDataItems()
+        assert len(curves) == model.stim_config.n_steps
+        for divider in (32, 128, 1024):
             combo.setCurrentIndex(combo.findData(divider))
-            rate = view.actual_sample_rate_hz
-            assert rate is not None
-            curves = plot.listDataItems()
-            assert len(curves) == model.stim_config.n_steps
-            for curve in curves:
-                edges, _ = curve.getOriginalDataset()
-                assert edges is not None and edges[-1] == count / rate < duration
+            assert plot.listDataItems() == curves
+            assert view.sampled_stimulus_zoom.isEnabled()
+            assert view.sampled_stimulus_selector.isEnabled()
+            edges, levels = curves[0].getOriginalDataset()
+            assert edges[-1] == duration
+            assert max(levels) == 1.5
+            assert edges[2] - edges[1] == pytest.approx(0.0001)
             assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
-
-        combo.setCurrentIndex(combo.findData(1024))
-        assert not plot.listDataItems()
-        assert not view.sampled_stimulus_zoom.isEnabled()
-        assert not view.sampled_stimulus_selector.isEnabled()
-        assert view.sampled_stimulus_selector.value() == 0
-        title = active_plot_item(plot).titleLabel
-        assert title.text == "All sampled stimuli · no samples at this rate"
-        assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
     finally:
         view.close()
         view.deleteLater()
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_record_preview_zooms_and_pans_within_stimulus_duration():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -144,6 +139,7 @@ def test_record_preview_zooms_and_pans_within_stimulus_duration():
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_record_preview_selects_all_or_one_sampled_stimulus():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -175,8 +171,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
 
         overlays = plot.listDataItems()
         assert len(overlays) == model.stim_config.n_steps
-        rate = view.actual_sample_rate_hz
-        assert rate is not None
+        rate = 500_000
         for step, curve in enumerate(overlays):
             edges, samples = curve.getOriginalDataset()
             assert edges is not None and samples is not None
@@ -203,7 +198,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         overlays = plot.listDataItems()
         assert len(overlays) == model.stim_config.n_steps
         for curve in overlays:
-            np.testing.assert_array_equal(curve.getOriginalDataset()[1], [0.0])
+            assert max(curve.getOriginalDataset()[1]) == 1.5
 
         config = model.stim_config
         selector.setValue(selector.maximum())
@@ -221,6 +216,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_record_preview_shows_individual_samples_at_the_zoom_limit():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -241,8 +237,7 @@ def test_record_preview_shows_individual_samples_at_the_zoom_limit():
 
         for divider in (1, 4):
             combo.setCurrentIndex(combo.findData(divider))
-            rate = view.actual_sample_rate_hz
-            assert rate is not None
+            rate = 500_000
             duration = model.stim_config.stim.dur_s
             box.setXRange(0, duration, padding=0)
             box.scaleBy(x=0.0001)
@@ -281,6 +276,7 @@ def test_record_preview_shows_individual_samples_at_the_zoom_limit():
         app.processEvents()
 
 
+@pytest.mark.usefixtures("enable_record_preview")
 def test_record_preview_uses_peak_of_the_sampled_sequence():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -311,18 +307,19 @@ def test_record_preview_uses_peak_of_the_sampled_sequence():
         assert plot.viewRange()[1] == pytest.approx([-0.0165, 0.0165])
         assert plot.viewRange()[0] == pytest.approx(time_range)
 
-        # At this rate the short pulse disappears, and the final negative pulse is largest.
+        # Changing the input clock leaves the short output pulse intact.
         combo = view.ui.sampleRateDividerComboBox
         combo.setCurrentIndex(combo.findData(4))
-        shared_range = [-0.55, 0.55]
-        assert plot.viewRange()[1] == pytest.approx([-0.0055, 0.0055])
+        shared_range = [-1.65, 1.65]
+        assert plot.viewRange()[1] == pytest.approx([-0.0165, 0.0165])
         zoom.slider.setValue(zoom.slider.maximum())
         assert plot.viewRange()[1] == pytest.approx(shared_range)
 
         for step, peak in ((0, -0.1), (2, -0.5)):
             samples = plot.listDataItems()[step].getOriginalDataset()[1]
             assert samples is not None
-            assert samples.min() == pytest.approx(peak)
+            assert samples.min() == pytest.approx(-1.5)
+            assert np.any(np.isclose(samples, peak))
             assert plot.viewRange()[1] == pytest.approx(shared_range)
     finally:
         view.close()
@@ -346,55 +343,84 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert len(bars) == 16
         assert all(bar.yData[0] == original_range[1, 0] for bar in bars)
         assert view.get_selected_stim_channels() == (1, 2)
-        assert view.to_config().selected_pins == list(range(3, 17))
+        assert view.to_config().selected_pins == list(range(1, 17))
+        assert all(button.isChecked() for button in view.recording_buttons)
+        assert view.actual_sample_rate_hz == 15_625
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
-        for button, bar, color in zip(view.pinButtons, bars, expected_colors):
-            assert button.pin_color() == color
+        for bar, color in zip(bars, expected_colors):
             assert bar.opts["pen"].color() == pg.mkColor(color)
 
-        # Cycle one pin through both polarities without changing the existing pair.
-        run_requests = QSignalSpy(view.run_requested)
-        extra_pin = view.pinButtons[4]
-        extra_pin.setFocus()
-        QTest.keyClick(extra_pin, Qt.Key.Key_Space)
-        assert model.protocol_config.positive_channel == [0, 4]
-        assert view.get_selected_stim_channels() is None
+        model.update_protocol_config(ProtocolConfig(0, 1, list(range(3, 17))))
+
+        # Moving + onto a recording pin frees its old location in one update.
+        changes = QSignalSpy(model.protocol_config_changed)
+        positive, negative = view.positive_pin, view.negative_pin
+        for selector in (positive, negative):
+            assert [selector.itemData(i) for i in range(selector.count())] == list(range(1, 17))
+        assert (positive.currentData(), negative.currentData()) == (1, 2)
+        positive.setCurrentText("5")
+        assert changes.count() == 1
+        assert model.protocol_config.stimulation_pair == (5, 2)
+        assert positive.currentData() == 5
+        assert view.recording_buttons[4].isChecked()
+        assert view._recording_segments[4].isVisible()
+        assert view.actual_sample_rate_hz == 250_000 / 14
         assert bars[4].opts["pen"].color() == pg.mkColor("#c92a2a")
-        assert bars[0].opts["pen"].color() == pg.mkColor("#c92a2a")
-        assert not view.ui.pushButton.isEnabled()
-        view.request_run()
-        assert run_requests.count() == 0
-
-        QTest.mouseClick(extra_pin, Qt.MouseButton.LeftButton)
-        assert model.protocol_config.positive_channel == 0
-        assert model.protocol_config.negative_channel == [1, 4]
-        assert not view.ui.pushButton.isEnabled()
-
-        QTest.mouseClick(extra_pin, Qt.MouseButton.LeftButton)
-        assert extra_pin.pin_state == PinStateButton.DEFAULT_STATE
-        assert view.get_selected_stim_channels() == (1, 2)
+        assert bars[0].opts["pen"].widthF() == 1
         assert view.ui.pushButton.isEnabled()
 
-        # Removing a stimulation pin disables Record until the pair is restored.
-        QTest.mouseClick(view.pinButtons[1], Qt.MouseButton.LeftButton)
-        assert model.protocol_config.negative_channel == []
-        assert view.pinButtons[1].pin_state == PinStateButton.DEFAULT_STATE
-        assert not view.ui.pushButton.isEnabled()
+        # Both directions exchange the polarities of an assigned pair.
+        positive.setCurrentText("2")
+        assert (positive.currentData(), negative.currentData()) == (2, 5)
+        assert changes.count() == 2
+        assert view.get_selected_stim_channels() == (2, 5)
+        assert bars[4].opts["pen"].color() == pg.mkColor("#1971c2")
+        assert bars[1].opts["pen"].color() == pg.mkColor("#c92a2a")
+        negative.setCurrentText("2")
+        assert (positive.currentData(), negative.currentData()) == (5, 2)
+        assert changes.count() == 3
+        assert view.get_selected_stim_channels() == (5, 2)
+
+        negative.setCurrentText("1")
+        assert changes.count() == 4
+        assert model.protocol_config.stimulation_pair == (5, 1)
+        assert negative.currentData() == 1
+        assert model.protocol_config.selected_pins == list(range(3, 17))
+        assert view.ui.pushButton.isEnabled()
         assert view.plotWidget.listDataItems() == bars
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
-        # Select All preserves input/output colors and fills unused pins in green.
+        view.recording_buttons[0].click()
+        assert changes.count() == 5
+        assert model.protocol_config.stimulation_pair == (5, 1)
+        assert view._recording_segments[0].isVisible()
+
+        # Select Free replaces the input selection using the current electrodes.
+        select_free = view.findChild(QPushButton, "selectFreePinsButton")
+        assert select_free is not None
+        select_free.click()
+        assert changes.count() == 6
+        assert model.protocol_config.stimulation_pair == (5, 1)
+        assert model.protocol_config.selected_pins == [2, 3, 4, *range(6, 17)]
+        assert view.actual_sample_rate_hz == 250_000 / 14
+        assert all(
+            button.text() == str(pin)
+            for pin, button in enumerate(view.recording_buttons, start=1)
+        )
+
+        # Select All includes the stimulated pins without changing their polarity.
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 1))
         select_all = view.findChild(QPushButton, "selectAllPinsButton")
         assert select_all is not None
         select_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
-        for button, bar, color in zip(view.pinButtons, bars, expected_colors):
-            assert button.pin_color() == color
+        for bar, color in zip(bars, expected_colors):
             assert bar.opts["pen"].color() == pg.mkColor(color)
-        assert model.protocol_config.selected_pins == list(range(3, 17))
-        assert view.actual_sample_rate_hz == 250_000 / 14
+        assert model.protocol_config.selected_pins == list(range(1, 17))
+        assert all(button.isChecked() for button in view.recording_buttons)
+        assert [item.isVisible() for item in view._recording_segments] == [True] * 2 + [False] * 14
+        assert view.actual_sample_rate_hz == 250_000 / 16
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
         # Deselect All clears green pins while keeping input/output assignments.
@@ -404,25 +430,25 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["gray"] * 14
         line_color = view.plotWidget.getAxis("bottom").pen().color()
-        for button, bar, color in zip(view.pinButtons, bars, expected_colors):
-            assert button.pin_color() == color
-            expected_pen_color = pg.mkColor(color) if button.isChecked() else line_color
+        assert not any(item.isVisible() for item in view._recording_segments)
+        for bar, color in zip(bars, expected_colors):
+            expected_pen_color = pg.mkColor(color) if color != "gray" else line_color
             assert bar.opts["pen"].color() == expected_pen_color
         assert model.protocol_config.selected_pins == []
         assert view.actual_sample_rate_hz is None
         assert view.ui.actualSampleRateLabel.text() == "—"
         assert not view.ui.pushButton.isEnabled()
-        assert not view.sampled_stimulus_plot.listDataItems()
+        assert view.ui.rightLayout.count() == 2
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
         # Individual clicks accumulate Record pins and recalculate the per-pin rate.
         for pin, selected, rate in ((3, [3], 250_000), (7, [3, 7], 125_000)):
-            button = view.pinButtons[pin - 1]
+            button = view.recording_buttons[pin - 1]
             assert button.isEnabled()
             QTest.mouseClick(button, Qt.MouseButton.LeftButton)
             assert model.protocol_config.selected_pins == selected
             assert all(
-                view.pinButtons[number - 1].pin_state == PinStateButton.GREEN_STATE
+                view.recording_buttons[number - 1].isChecked()
                 for number in selected
             )
             assert view.actual_sample_rate_hz == rate
@@ -460,7 +486,7 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
         assert [pen.widthF() for pen in original_pens] == [10] * 3 + [1] * 13
         assert all(bar.opts["shadowPen"] is None for bar in bars)
         original_range = view.plotWidget.viewRange()
-        protocol_changes = QSignalSpy(view.pin_role_requested)
+        protocol_changes = QSignalSpy(view.stimulation_requested)
         outline = view._pin_outline
         assert outline.pen().widthF() == 2
         plot = view.plotWidget
@@ -469,7 +495,7 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
         outline_widths = []
 
         for index in (0, 2, 3):
-            button = view.pinButtons[index]
+            button = view.recording_buttons[index]
             QTest.mouseMove(button, button.rect().center())
             assert outline.isVisible()
             bounds = outline.path().boundingRect()
@@ -506,3 +532,11 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
         view.close()
         view.deleteLater()
         app.processEvents()
+
+def test_stimulation_swap_can_repair_a_saved_draft():
+    draft = ProtocolConfig([0, 4], [], [1, 2, 5], 4)
+    restored = draft.with_stimulation_role(5, PinRole.NEGATIVE)
+    assert restored.stimulation_pair == (1, 5)
+    assert restored.selected_pins == draft.selected_pins
+    assert restored.sample_rate_divider == 4
+    assert draft.stimulation_pair is None

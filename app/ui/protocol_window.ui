@@ -28,7 +28,7 @@
        <item>
         <widget class="QLabel" name="sampleRateLabel">
          <property name="text">
-          <string>Sample rate:</string>
+          <string>Recording rate:</string>
          </property>
         </widget>
        </item>
@@ -49,7 +49,7 @@
        <item>
         <widget class="QComboBox" name="sampleRateDividerComboBox">
          <property name="accessibleName">
-          <string>Sample rate divider</string>
+          <string>Recording rate divider</string>
          </property>
         </widget>
        </item>
