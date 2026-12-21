@@ -1082,13 +1082,15 @@ def test_load_data_action_is_connected(monkeypatch):
     app.processEvents()
 
 
-def test_file_menu_omits_standalone_protocol_actions():
+def test_file_and_edit_menus_omit_standalone_protocol_actions():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     try:
-        actions = controller.app_view.ui.menuFile.actions()
-        assert not any("protocol" in action.text().lower() for action in actions)
-        assert not any(a.isSeparator() and b.isSeparator() for a, b in itertools.pairwise(actions))
+        ui = controller.app_view.ui
+        for menu in (ui.menuFile, ui.menuEdit):
+            actions = menu.actions()
+            assert not any("protocol" in action.text().lower() for action in actions)
+            assert not any(a.isSeparator() and b.isSeparator() for a, b in itertools.pairwise(actions))
     finally:
         controller.app_view.close()
         app.processEvents()

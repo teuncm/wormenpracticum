@@ -109,7 +109,6 @@ class Ui_AppWindow(object):
         self.menuEdit.addAction(self.actionFiltering)
         self.menuEdit.addSeparator()
         self.menuEdit.addAction(self.actionReset_stimulus)
-        self.menuEdit.addAction(self.actionReset_protocol)
         self.menuEdit.addAction(self.actionClear_data)
         self.menuEdit.addSeparator()
         self.menuEdit.addAction(self.actionPreferences)

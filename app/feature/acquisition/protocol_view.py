@@ -193,7 +193,7 @@ class ProtocolView(QWidget):
         select_all_btn = QPushButton("Select All")
         select_free_btn = QPushButton("Select Free")
         select_free_btn.setToolTip("Record only pins without a stimulation assignment")
-        deselect_all_btn = QPushButton("Deselect All")
+        deselect_all_btn = QPushButton("Select None")
         select_all_btn.setObjectName("selectAllPinsButton")
         select_free_btn.setObjectName("selectFreePinsButton")
         deselect_all_btn.setObjectName("deselectAllPinsButton")

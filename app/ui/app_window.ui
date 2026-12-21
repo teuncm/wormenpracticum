@@ -79,7 +79,6 @@
     <addaction name="actionFiltering"/>
     <addaction name="separator"/>
     <addaction name="actionReset_stimulus"/>
-    <addaction name="actionReset_protocol"/>
     <addaction name="actionClear_data"/>
     <addaction name="separator"/>
     <addaction name="actionPreferences"/>

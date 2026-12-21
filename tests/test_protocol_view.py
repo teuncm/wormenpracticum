@@ -423,9 +423,10 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert view.actual_sample_rate_hz == 250_000 / 16
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
-        # Deselect All clears green pins while keeping input/output assignments.
+        # Select None clears recording pins while preserving stimulation assignments.
         deselect_all = view.findChild(QPushButton, "deselectAllPinsButton")
         assert deselect_all is not None
+        assert deselect_all.text() == "Select None"
         deselect_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["gray"] * 14
