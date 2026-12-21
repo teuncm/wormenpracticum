@@ -6,6 +6,7 @@ from functools import cached_property
 import numpy as np
 import pandas as pd
 
+from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.analysis.display_selection import display_pin_numbers
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
@@ -127,6 +128,14 @@ class RecordingLayout:
         peaks = metadata.get("stimulus_peak_voltages_v")
         return cls(channels, mapping, pins, physical, size, count, rate, config, error,
                    tuple(peaks) if peaks is not None else None)
+
+    @cached_property
+    def stimulation_pair(self) -> tuple[int, int] | None:
+        """Use the protocol captured with the recording, independent of later edits."""
+        protocol = self.config.get("protocol_config")
+        if not protocol:
+            return None
+        return ProtocolConfig(**protocol).stimulation_pair
 
     @cached_property
     def pin_channels(self) -> dict[str, int]:

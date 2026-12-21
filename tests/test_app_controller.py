@@ -829,6 +829,8 @@ def test_experiment_round_trip_preserves_recorded_settings(
         assert metadata_title.text() == "Recording metadata"
         assert not metadata_title.isHidden()
         assert "Total duration · 0.004 s" in metadata_editor.toPlainText()
+        assert "Stimulated pins · 1 (+), 2 (−)" in metadata_editor.toPlainText()
+        assert "Measured pins · 1, 2" in metadata_editor.toPlainText()
         assert "Recording metadata" not in metadata_editor.toPlainText()
 
         # Changing controls must not change the settings saved with the recording.
@@ -873,6 +875,8 @@ def test_experiment_round_trip_preserves_recorded_settings(
         np.testing.assert_array_equal(y, data["ai0_(V)"])
         summary = metadata_editor.toPlainText()
         assert "2026-12-05 13:14:15" in summary
+        assert "Stimulated pins · 1 (+), 2 (−)" in summary
+        assert "Measured pins · 1, 2" in summary
         assert "Pin channels" not in summary
         assert "Pin spacing" not in summary
         assert "Saved by" not in summary

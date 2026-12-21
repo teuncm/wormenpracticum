@@ -134,6 +134,17 @@ class PreviewView(QWidget):
         if self._data is not None and not metadata.get("experiment_file"):
             self._recording_metadata["experiment_file"] = "Unsaved recording"
 
+        if self._data is not None and self._layout is not None:
+            pair = self._layout.stimulation_pair
+            if pair:
+                self._recording_metadata["stimulated_pins"] = f"{pair[0]} (+), {pair[1]} (−)"
+
+            # Include every measured pin even when only a subset is on display.
+            if self._layout.physical_pins:
+                self._recording_metadata["measured_pins"] = ", ".join(
+                    str(pin) for pin in sorted(self._layout.physical_pins)
+                )
+
         if "sample_rate_hz" in metadata and "duration_s" not in metadata:
             sample_count = metadata.get("total_samples")
             if sample_count is None and self._data is not None:
@@ -154,6 +165,8 @@ class PreviewView(QWidget):
             "sample_rate_hz": "Sample rate",
             "duration_s": "Total duration",
             "stimulus_count": "Stimuli",
+            "stimulated_pins": "Stimulated pins",
+            "measured_pins": "Measured pins",
         }
         detail_fields = {
             "data_file": "Raw data",
