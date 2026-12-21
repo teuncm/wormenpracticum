@@ -27,7 +27,7 @@ from app.feature.acquisition.protocol_mapping import (
     LOGICAL_CHANNEL_COUNT,
     encode_stim_channel_pair,
 )
-from app.feature.nidaq.nidaq_constants import NI_DAQ_UNAVAILABLE_STATUS
+from app.feature.nidaq.nidaq_constants import NI_DAQ_CHECKING_STATUS
 from app.shared.constants import (
     DEFAULT_PROTOCOL_CONFIG,
     PLOT_HORIZONTAL_PADDING,
@@ -149,7 +149,8 @@ class ProtocolView(QWidget):
 
         setup_ui_custom(self)
 
-        self.set_nidaq_status(NI_DAQ_UNAVAILABLE_STATUS)
+        self._capture_error: str | None = None
+        self.set_nidaq_status(NI_DAQ_CHECKING_STATUS)
 
         for divider in SAMPLE_RATE_DIVIDERS:
             self.ui.sampleRateDividerComboBox.addItem(str(divider), divider)
@@ -411,10 +412,7 @@ class ProtocolView(QWidget):
                 button.set_pin_state(protocol_config.pin_role(index))
 
         self._update_sample_rate_labels()
-        recording_error = protocol_config.recording_error
-        self.ui.pushButton.setEnabled(recording_error is None)
-        self.ui.pushButton.setToolTip(recording_error or "")
-        self.ui.pushButton.setAccessibleDescription(recording_error or "")
+        self._update_record_button()
 
         labels = [
             (pin, f"{pin}\n{button.role_marker()}")
@@ -495,8 +493,14 @@ class ProtocolView(QWidget):
 
         self._pin_outline.hide()
 
+    def _update_record_button(self) -> None:
+        recording_error = self._protocol_config.recording_error or self._capture_error
+        self.ui.pushButton.setEnabled(recording_error is None)
+        self.ui.pushButton.setToolTip(recording_error or "")
+        self.ui.pushButton.setAccessibleDescription(recording_error or "")
+
     def request_run(self):
-        if self._protocol_config.recording_error is None:
+        if self.ui.pushButton.isEnabled():
             self.run_requested.emit()
 
     def get_selected_stim_channels(self) -> tuple[int, int] | None:
@@ -508,6 +512,17 @@ class ProtocolView(QWidget):
             raise ValueError(STIMULATION_PAIR_REQUIRED)
         return encode_stim_channel_pair(*pair)
 
-    def set_nidaq_status(self, status: str):
-        """Set the nidaq status label in the UI."""
-        self.ui.nidaqStatusLabel.setText(f"Status: {status}")
+    def set_capture_error(self, error: str | None) -> None:
+        self._capture_error = error
+        self._update_record_button()
+
+    def set_nidaq_status(self, status: str, *, ready: bool = False) -> None:
+        """Keep the connection state legible next to Record in both system themes."""
+        label = self.ui.nidaqStatusLabel
+        label.setTextFormat(Qt.TextFormat.PlainText)
+        label.setText(status)
+        label.setAccessibleName(status)
+        label.setStyleSheet(
+            "font-weight: bold; padding: 5px; border-left: 4px solid "
+            + ("#26965c;" if ready else "#d68b21;")
+        )

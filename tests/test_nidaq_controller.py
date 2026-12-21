@@ -6,10 +6,14 @@ import numpy as np
 import pytest
 
 from app.feature.acquisition.protocol_config import ProtocolConfig
+from app.feature.nidaq import device_polling
 from app.feature.nidaq import nidaq_controller as module
+from app.feature.nidaq.capture_plan import CapturePlan, DeviceLimits
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
+
+LIMITS = DeviceLimits(250000, 250000, 0, 833333, 0)
 
 
 @pytest.mark.parametrize("duration", [0.5, 0.0])
@@ -25,7 +29,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
                 Pulse(
                     amp_v=0.1,
                     start_s=0.0,
-                    dur_s=0.25,
+                    dur_s=0.5,
                     step_amp_v=0.1,
                     is_monophasic=True,
                 )
@@ -65,7 +69,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
         events.append("read")
 
     reader.read_many_sample.side_effect = read_samples
-    controller = module.NidaqController(SimpleNamespace(device_name="Dev1"), model)
+    controller = module.NidaqController(SimpleNamespace(device_name="Dev1", limits=LIMITS), model)
 
     if not pins or duration == 0:
         error = "at least one recording pin" if not pins else "must contain samples"
@@ -90,20 +94,13 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     output = writer.write_many_sample.call_args.args[0]
     rate = 250_000 / (len(pins) * divider)
     step_samples = int(0.5 * rate)
-    pulse_samples = int(0.25 * rate)
     n_samples = step_samples * 10
     assert output.shape == (2, n_samples)
     timeout = n_samples / rate + 2.0
     assert writer.write_many_sample.call_args.kwargs == {"timeout": timeout}
-    for step in range(10):
-        np.testing.assert_allclose(
-            output[0, step * step_samples : step * step_samples + pulse_samples],
-            0.1 * (step + 1),
-        )
-        np.testing.assert_array_equal(
-            output[0, step * step_samples + pulse_samples : (step + 1) * step_samples],
-            0,
-        )
+    np.testing.assert_array_equal(output[:, [0, -1]], 0.0)
+    expected = np.repeat(0.1 * np.arange(1, 11), step_samples)
+    np.testing.assert_allclose(output[0, 1:-1], expected[1:-1])
     np.testing.assert_array_equal(output[1], -output[0])
     for task in (ai, ao):
         timing = task.timing.cfg_samp_clk_timing.call_args.kwargs
@@ -157,7 +154,7 @@ def test_execute_rejects_invalid_stimulation_pair_before_opening_tasks(
     tasks = MagicMock()
     monkeypatch.setattr(module, "Task", tasks)
     model = SimpleNamespace(protocol_config=ProtocolConfig(positive, negative, [4]))
-    controller = module.NidaqController(SimpleNamespace(device_name="Dev1"), model)
+    controller = module.NidaqController(SimpleNamespace(device_name="Dev1", limits=LIMITS), model)
 
     with pytest.raises(ValueError, match="exactly one"):
         controller.execute()
@@ -168,9 +165,8 @@ def test_execute_rejects_invalid_stimulation_pair_before_opening_tasks(
 @pytest.mark.parametrize("available", [False, True])
 def test_run_requires_device_discovery(available):
     controller = module.NidaqController(
-        SimpleNamespace(device_status="No device available"), SimpleNamespace()
+        SimpleNamespace(device_name="Dev1" if available else None, device_status="No device available"), SimpleNamespace()
     )
-    controller.discover = MagicMock(return_value=available)
     controller.execute = MagicMock()
 
     if available:
@@ -180,3 +176,67 @@ def test_run_requires_device_discovery(available):
         with pytest.raises(RuntimeError, match="No device available"):
             controller.run()
         controller.execute.assert_not_called()
+
+def test_discovery_skips_simulated_and_incompatible_devices(monkeypatch):
+    devices = [
+        SimpleNamespace(is_simulated=True),
+        SimpleNamespace(name="Other", is_simulated=False, do_ports=[], ai_physical_chans=[]),
+    ]
+    monkeypatch.setattr(device_polling.System, "local", lambda: SimpleNamespace(devices=devices))
+    assert device_polling.discover_device()[0] is None
+    devices.append(SimpleNamespace(
+        name="Dev9", product_type="USB-6221 (OEM)", is_simulated=False,
+        ai_physical_chans=range(16), ao_physical_chans=range(2),
+        do_ports=[SimpleNamespace(name=f"Dev9/port{i}") for i in (0, 2)],
+        ai_max_multi_chan_rate=250000, ai_max_single_chan_rate=250000,
+        ai_min_rate=0, ao_max_rate=833333, ao_min_rate=0, ao_voltage_rngs=[-10, 10],
+    ))
+    name, status, limits = device_polling.discover_device()
+    assert name == "Dev9"
+    assert limits == LIMITS and "USB-6221" in status
+
+
+def test_discovery_reports_driver_failure(monkeypatch):
+    monkeypatch.setattr(device_polling.System, "local", MagicMock(side_effect=OSError("Not loaded")))
+    name, status, limits = device_polling.discover_device()
+    assert name is None and limits is None
+    assert "Not loaded" in status
+
+@pytest.mark.parametrize(
+    ("pins", "rate", "samples", "message"),
+    [
+        (2, 125001, 100, "input limit"),
+        (1, 250001, 100, "input limit"),
+        (1, 1000, 1, "two samples"),
+        (1, 1000, 2**31, "DAQmx"),
+        (8, 1000, 2**29, "DAQmx"),
+    ],
+)
+def test_invalid_capture_needs_no_allocation(pins, rate, samples, message):
+    assert message in (CapturePlan(pins, rate, samples).error(LIMITS) or "")
+
+
+def test_capture_checks_output_clock_and_host_memory(monkeypatch):
+    plan = CapturePlan(2, 125000, 100000)
+    assert plan.error(LIMITS) is None
+    assert "output limit" in (plan.error(DeviceLimits(250000, 250000, 0, 100000, 1)) or "")
+    monkeypatch.setattr("app.feature.nidaq.capture_plan.available_memory", lambda: 1024)
+    assert "RAM" in (plan.error(LIMITS) or "")
+
+
+def test_reservation_failure_leaves_routing_and_output_untouched(monkeypatch):
+    from app.app_model import AppModel
+
+    tasks = [MagicMock() for _ in range(3)]
+    for task in tasks:
+        task.__enter__.return_value = task
+    monkeypatch.setattr(module, "Task", MagicMock(side_effect=tasks))
+    tasks[1].control.side_effect = [None, RuntimeError("Device busy")]
+    device = SimpleNamespace(device_name="Dev9", limits=LIMITS)
+
+    with pytest.raises(RuntimeError, match="Device busy"):
+        module.NidaqController(device, AppModel()).execute()
+
+    tasks[0].write.assert_not_called()
+    for task in tasks:
+        task.start.assert_not_called()

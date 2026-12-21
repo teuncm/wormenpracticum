@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import cast
 
 from nidaqmx.errors import Error as NidaqError
-from PySide6.QtCore import QByteArray, Qt, QTimer
+from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter
 
@@ -21,9 +21,8 @@ from app.feature.analysis.preview_view import PreviewView
 from app.feature.debug.debug_view import DebugView
 from app.feature.filter.filter_controller import FilterController
 from app.feature.filter.filter_view import FilterView
-from app.feature.nidaq.nidaq_constants import (
-    NI_DAQ_DISCOVERY_POLL_INTERVAL_MS,
-)
+from app.feature.nidaq.capture_plan import CapturePlan
+from app.feature.nidaq.device_polling import DevicePoller
 from app.feature.nidaq.nidaq_controller import NidaqController
 from app.feature.nidaq.nidaq_model import NidaqModel
 from app.feature.preferences.preferences_view import PreferencesView
@@ -75,6 +74,8 @@ class AppController:
         self.nidaq_controller = NidaqController(self.nidaq_model, self.app_model)
 
         self.app_view = AppView()
+        self.device_poller = DevicePoller(self.nidaq_model, self.app_view)
+        self.app_view.closing.connect(self.device_poller.stop)
 
         self.stimulus_view = StimulusView()
         self.protocol_view = ProtocolView()
@@ -353,30 +354,60 @@ class AppController:
 
         self.protocol_view.run_requested.connect(self.run_protocol)
         self.nidaq_model.discovery_state_changed.connect(self.update_nidaq_label)
+        self.app_model.state_changed.connect(self._capture_settings_changed)
+        self.update_nidaq_label()
+
+    def _capture_settings_changed(self, changes: Change) -> None:
+        if changes & (Change.STIMULUS | Change.PROTOCOL):
+            self.update_nidaq_label()
 
     def run_protocol(self):
         """Send the configured sequence and report recording errors to the student."""
         try:
             self.nidaq_controller.run()
-        except (NidaqError, RuntimeError, ValueError, OSError) as exc:
-            info_box(
-                message=f"Recording failed: {exc}", title="Recording failed"
-            ).exec()
-
-    def init_nidaq(self):
-        """Initialize NI-DAQ connection polling."""
-        self.nidaq_status_timer = QTimer(self.app_view)
-        self.nidaq_status_timer.setInterval(NI_DAQ_DISCOVERY_POLL_INTERVAL_MS)
-        self.nidaq_status_timer.timeout.connect(self.nidaq_controller.discover)
-        self.nidaq_status_timer.start()
+        except (NidaqError, RuntimeError, ValueError, OSError, MemoryError) as exc:
+            reason = str(exc) or "Insufficient memory. Shorten the design or increase the divider."
+            self.update_nidaq_label(failure=reason.splitlines()[0][:140])
+            info_box(message=f"Recording failed: {reason}", title="Recording failed").exec()
+        else:
+            self.update_nidaq_label()
 
     def start(self):
         """Start the application by showing the main view."""
+        self.update_nidaq_label()
         self.app_view.show()
+        self.device_poller.start()
 
-    def update_nidaq_label(self):
-        """Update the nidaq status label in the app view."""
-        self.protocol_view.set_nidaq_status(self.nidaq_model.device_status)
+    def update_nidaq_label(self, *, failure: str | None = None) -> None:
+        """Combine discovery and the current design without opening any tasks."""
+        device = self.nidaq_model
+        protocol = self.app_model.protocol_config
+        plan = CapturePlan.from_config(protocol, self.app_model.stim_generator)
+        error = protocol.recording_error or plan.error(device.limits)
+        status = device.device_status
+        if device.device_name is None:
+            headline = status
+        elif error:
+            headline = f"NI-DAQ not ready: {error}"
+        elif failure:
+            # A resource conflict can clear without a device change. Allow retry.
+            headline = f"Recording failed: {failure}"
+        else:
+            headline = f"NI-DAQ ready: {status}"
+
+        lines = [headline]
+        if device.device_name is None and error:
+            lines.append(error)
+        elif device.device_name and (error or failure):
+            lines.append(status)
+        lines.append(plan.details(device.limits))
+
+        blocked = error or (status if device.device_name is None else None)
+        self.protocol_view.set_capture_error(blocked)
+        self.protocol_view.set_nidaq_status(
+            "\n".join(filter(None, lines)), ready=not blocked and not failure
+        )
+        self.app_view.statusBar().showMessage(headline)
 
     def show_filter_view(self) -> None:
         """Open the shared filter editor alongside the current workflow tab."""

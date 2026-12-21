@@ -105,6 +105,15 @@ class StimulusGenerator:
         return samples, sgn.get_time_frame_s(len(samples), sr_hz)
 
     def iter_sampled_steps(self, sr_hz: float) -> Iterator[np.ndarray]:
-        """Yield each clipped output waveform independently on the sample grid."""
-        for stimulus in self.stims:
-            yield self.clip_samples(stimulus.sample(sr_hz))
+        """Yield the steps of one output buffer that starts and ends at 0 V."""
+        for index, stimulus in enumerate(self.stims):
+            samples = self.clip_samples(stimulus.sample(sr_hz))
+
+            # Replace only the outer samples so timing and step boundaries stay intact.
+            if samples.size:
+                if index == 0:
+                    samples[0] = 0.0
+                if index == len(self.stims) - 1:
+                    samples[-1] = 0.0
+
+            yield samples

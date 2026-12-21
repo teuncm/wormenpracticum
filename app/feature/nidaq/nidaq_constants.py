@@ -1,7 +1,10 @@
 # Base status values for NI-DAQ devices.
-NI_DAQ_UNAVAILABLE_STATUS = "NI-DAQ device not found"
+NI_DAQ_CHECKING_STATUS = "NI-DAQ: checking connection…"
+NI_DAQ_UNAVAILABLE_STATUS = "NI-DAQ disconnected"
+NI_DAQ_DISCOVERY_TIMEOUT_MS = 5000
 
-# Aggregate analog input rate used by the original MATLAB acquisition.
+# USB-6221 (OEM): NI-DAQmx reports 250 kS/s for both single-channel and
+# aggregate multi-channel input. The recording pins share this capacity.
 NI_DAQ_AGGREGATE_SAMPLE_RATE_HZ = 250_000
 
 # Analog output range configured for each stimulation channel.

@@ -5,6 +5,7 @@ from PySide6.QtWidgets import QTabWidget
 from app.app_model import AppModel, Change
 from app.feature.acquisition.protocol_config import PinRole
 from app.feature.acquisition.protocol_view import ProtocolView
+from app.feature.nidaq.capture_plan import CapturePlan
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.sampled_sequence import SampledStimulusSequence
@@ -73,10 +74,15 @@ class ProtocolController:
 
         duration = generator.config.stim.dur_s
         limit = generator.config.limit_v
-        if rate is None or not generator.stims:
+        plan = CapturePlan.from_config(self.app_model.protocol_config, generator)
+        # A single sample is still useful to preview even though finite output
+        # requires two. Only skip sampling when the allocation itself is unsafe.
+        if rate is None or not generator.stims or plan.capacity_error():
             self.protocol_view.set_sampled_stimulus_range(duration, limit, rate)
-            reason = "select a recording pin" if generator.stims else "no stimuli configured"
-            self.protocol_view.clear_sampled_stimuli(reason)
+            reason = "select a recording pin" if rate is None else "buffer too large"
+            self.protocol_view.clear_sampled_stimuli(
+                reason if generator.stims else "no stimuli configured"
+            )
         else:
             sequence = SampledStimulusSequence.from_waveforms(
                 generator.iter_sampled_steps(rate), rate, duration

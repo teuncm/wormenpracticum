@@ -18,6 +18,7 @@ from app.app_model import AppModel, Change
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
+from app.feature.nidaq.capture_plan import DeviceLimits
 from app.feature.nidaq.nidaq_model import NidaqModel
 from app.feature.stimulus.stimulus import Stimulus
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
@@ -691,3 +692,67 @@ def test_model_rejects_worker_writes_without_publishing():
             future.result(timeout=3)
     assert observed.count() == 0
     assert model.export_state() == before
+
+
+def test_live_status_polls_on_start_and_recovers_after_disconnect(window, monkeypatch):
+    ready = ("Dev9", "USB-6221 (OEM) (Dev9)", DeviceLimits(250000, 250000, 0, 833333, 0))
+    probe = Mock(return_value=ready)
+    monkeypatch.setattr("app.feature.nidaq.device_polling.discover_device", probe)
+    poller = window.device_poller
+    poller._timer.setInterval(30)
+
+    def wait_for(expected):
+        for _ in range(200):
+            if window.app_view.statusBar().currentMessage() == expected:
+                break
+            QTest.qWait(10)
+        assert window.protocol_view.ui.nidaqStatusLabel.text().startswith(expected)
+        assert window.app_view.statusBar().currentMessage() == expected
+
+    window.start()
+    wait_for(f"NI-DAQ ready: {ready[1]}")
+    probe.return_value = None, "NI-DAQ disconnected", None
+    wait_for("NI-DAQ disconnected")
+    assert not window.protocol_view.ui.pushButton.isEnabled()
+    assert window.nidaq_model.device_name is None
+    probe.return_value = ready
+    wait_for(f"NI-DAQ ready: {ready[1]}")
+    assert window.nidaq_model.device_name == "Dev9"
+    window.app_view.close()
+
+
+def test_stalled_probe_never_overlaps_or_leaves_ready_status(window, monkeypatch):
+    started, release = Event(), Event()
+
+    def blocked():
+        started.set()
+        release.wait(5)
+        return None, "NI-DAQ disconnected", None
+
+    probe = Mock(side_effect=blocked)
+    monkeypatch.setattr("app.feature.nidaq.device_polling.discover_device", probe)
+    monkeypatch.setattr("app.feature.nidaq.device_polling.NI_DAQ_DISCOVERY_TIMEOUT_MS", 0)
+    window.nidaq_model.set_discovery_state("Dev9", "Ready")
+    poller = window.device_poller
+    poller.start()
+    try:
+        assert started.wait(2)
+        poller._poll()
+        assert "not responding" in window.nidaq_model.device_status
+        assert window.nidaq_model.device_name is None
+        probe.assert_called_once()
+    finally:
+        poller.stop()
+        release.set()
+
+def test_record_status_rechecks_rate_on_divider_change(window):
+    ui = window.protocol_view.ui
+    limits = DeviceLimits(125000, 125000, 0, 833333, 0)
+    window.nidaq_model.set_discovery_state("Dev9", "USB-6221 (Dev9)", limits)
+    assert not ui.pushButton.isEnabled()
+    assert "input limit" in ui.nidaqStatusLabel.text()
+
+    ui.sampleRateDividerComboBox.setCurrentIndex(1)
+    assert ui.pushButton.isEnabled()
+    assert "NI-DAQ ready" in ui.nidaqStatusLabel.text()
+    assert "samples/channel" in ui.nidaqStatusLabel.text()

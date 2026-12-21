@@ -25,6 +25,7 @@ from app.feature.analysis.hover_cursor import HoverCursor
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filter_controls import FilterControls
 from app.feature.filter.filters import filter_recording
+from app.feature.nidaq.capture_plan import DeviceLimits
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared import data_dialog, data_io
@@ -73,7 +74,8 @@ def test_design_shortcuts_work_in_spinboxes_and_are_scoped_to_design():
         app.processEvents()
 
 
-def test_closing_main_window_destroys_owned_windows():
+def test_closing_main_window_destroys_owned_windows(monkeypatch):
+    monkeypatch.setattr("app.feature.nidaq.device_polling.System.local", lambda: MagicMock(devices=[]))
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     windows = (
@@ -760,6 +762,7 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         QMessageBox, "exec", lambda dialog: messages.append(dialog.text())
     )
     controller = AppController()
+    controller.nidaq_model.set_discovery_state("Dev9", "Dev9", DeviceLimits(250000, 250000, 0, 833333, 0))
     controller.nidaq_controller.run = MagicMock(side_effect=error)
     try:
         controller.protocol_view.ui.pushButton.click()
@@ -921,7 +924,8 @@ def test_csv_is_export_only_even_with_matching_json(monkeypatch, tmp_path, use_p
         app.processEvents()
 
 
-def test_app_starts_on_stimulus_tab():
+def test_app_starts_on_stimulus_tab(monkeypatch):
+    monkeypatch.setattr("app.feature.nidaq.device_polling.System.local", lambda: MagicMock(devices=[]))
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     try:
@@ -1194,6 +1198,7 @@ def test_load_protocol_restores_settings(monkeypatch, tmp_path, draft):
         assert controller.app_model.export_state()["protocol_config"] == state["protocol_config"]
         assert controller.protocol_view.ui.sampleRateDividerComboBox.currentData() == 8
         assert controller.filter_view.filter_controls.to_config() == FilterConfig(**state["filter_config"])
+        controller.nidaq_model.set_discovery_state("Dev9", "Dev9", DeviceLimits(250000, 250000, 0, 833333, 0))
         assert controller.protocol_view.ui.pushButton.isEnabled() == (not draft)
     finally:
         controller.app_view.close()

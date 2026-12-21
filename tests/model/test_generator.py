@@ -75,8 +75,21 @@ def test_sample_all_preserves_steps_and_clipping(n_steps):
     expected = []
     for step in range(n_steps):
         expected.extend([min(1.0 + step * 0.5, 3.0)] * 2 + [0.0] * 2)
+    expected[0] = 0.0
     np.testing.assert_array_equal(samples, expected)
     np.testing.assert_array_equal(times, np.arange(4 * n_steps) / TEST_SR_HZ)
+
+
+@pytest.mark.parametrize("size", [0, 1, 2, 4])
+def test_only_outer_buffer_samples_are_zeroed(size):
+    pulse = Pulse(amp_v=1.0, start_s=0.0, dur_s=1.0, is_monophasic=True)
+    generator = StimulusGenerator(StimulusConfig(size / TEST_SR_HZ, 3.0, [pulse], n_steps=3))
+
+    samples, times = generator.sample_all(TEST_SR_HZ)
+    expected = np.ones(3 * size)
+    expected[:1] = expected[-1:] = 0.0
+    np.testing.assert_array_equal(samples, expected)
+    np.testing.assert_array_equal(times, np.arange(3 * size) / TEST_SR_HZ)
 
 
 def test_sample_all_requires_stimuli():

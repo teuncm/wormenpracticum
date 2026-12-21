@@ -3,13 +3,12 @@ from datetime import datetime
 
 import numpy as np
 import pandas as pd
-from nidaqmx.constants import AcquisitionType, TerminalConfiguration
-from nidaqmx.errors import Error as NidaqError
+from nidaqmx.constants import AcquisitionType, TaskMode, TerminalConfiguration
 from nidaqmx.stream_readers import AnalogMultiChannelReader
 from nidaqmx.stream_writers import AnalogMultiChannelWriter
-from nidaqmx.system import System
 from nidaqmx.task import Task
 
+from app.feature.nidaq.capture_plan import CapturePlan
 from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_MAX_OUTPUT_V,
     NI_DAQ_UNAVAILABLE_STATUS,
@@ -22,24 +21,6 @@ class NidaqController:
         self.nidaq_model = nidaq_model
         self.app_model = app_model
 
-    def discover(self) -> bool:
-        """Discover NI-DAQ devices and update model state accordingly."""
-        try:
-            system = System.local()
-        except (NidaqError, OSError) as exc:
-            self.nidaq_model.set_discovery_state(None, str(exc))
-            return False
-
-        for device in system.devices:
-            if len(device.ao_physical_chans) > 0:
-                self.nidaq_model.set_discovery_state(
-                    device.name, f"NI-DAQ device ready: {device.name}"
-                )
-                return True
-
-        self.nidaq_model.set_discovery_state(None, NI_DAQ_UNAVAILABLE_STATUS)
-        return False
-
     def execute(self):
         """Send all stimulus steps in one buffer and record on the shared clock."""
         if self.nidaq_model.device_name is None:
@@ -51,17 +32,21 @@ class NidaqController:
         if pair is None or sr is None:
             raise ValueError(protocol.recording_error)
 
+        generator = self.app_model.stim_generator
+        plan = CapturePlan.from_config(protocol, generator)
+        if error := plan.error(self.nidaq_model.limits):
+            raise ValueError(error)
+
         recorded_pins = protocol.selected_pins
-        waveform, ts = self.app_model.stim_generator.sample_all(sr_hz=sr)
+        waveform, ts = generator.sample_all(sr_hz=sr)
 
         waveform = np.ascontiguousarray(np.ravel(waveform), dtype=np.float64)
         n_samples = waveform.size
-        if n_samples == 0:
-            raise ValueError("The stimulus buffer must contain samples.")
+        if n_samples != plan.samples:
+            raise ValueError("Generated buffer length differs from the planned capture.")
 
         timeout = n_samples / sr + 2.0
 
-        generator = self.app_model.stim_generator
         recording_config = {
             "stim_config": generator.config.to_dict(),
             "protocol_config": asdict(protocol),
@@ -78,9 +63,10 @@ class NidaqController:
         # Store the sampled command before any later change to generator behavior.
         recording_metadata["pin_spacing_mm"] = self.app_model.analysis.pin_spacing_mm
         steps = waveform.reshape(len(generator.stims), -1)
-        recording_metadata["stimulus_peak_voltages_v"] = np.maximum(
-            steps.max(axis=1), -steps.min(axis=1)
-        ).tolist()
+        peaks = np.maximum(steps.max(axis=1), -steps.min(axis=1))
+        if not np.isfinite(peaks).all() or peaks.max() > NI_DAQ_MAX_OUTPUT_V:
+            raise ValueError(f"Stimulus must stay within ±{NI_DAQ_MAX_OUTPUT_V:g} V.")
+        recording_metadata["stimulus_peak_voltages_v"] = peaks.tolist()
 
         routing_word, routing_flags = self.generate_routing_mask(*pair)
 
@@ -91,8 +77,6 @@ class NidaqController:
             digital_output_task.do_channels.add_do_chan(
                 f"{self.nidaq_model.device_name}/port2"
             )
-
-            digital_output_task.write([routing_word, routing_flags])
 
             # Scan only Record pins. The DAQ buffer and CSV use this same channel order.
             input_channels = ",".join(
@@ -135,11 +119,19 @@ class NidaqController:
                 f"/{self.nidaq_model.device_name}/ao/StartTrigger"
             )
 
+            # Reserve only on Record. Check routes, clock and buffer allocation
+            # before changing the stimulation routing or starting either clock.
+            ao_task.out_stream.output_buf_size = n_samples
+            for mode in (TaskMode.TASK_VERIFY, TaskMode.TASK_RESERVE):
+                for task in (digital_output_task, ai_task, ao_task):
+                    task.control(mode)
+
             writer = AnalogMultiChannelWriter(ao_task.out_stream)
             writer.auto_start = False
             reader = AnalogMultiChannelReader(ai_task.in_stream)
 
             writer.write_many_sample(ao_data, timeout=timeout)
+            digital_output_task.write([routing_word, routing_flags])
 
             # Arm the input before starting output so it catches the shared start trigger.
             ai_task.start()
@@ -159,8 +151,8 @@ class NidaqController:
         self.app_model.update_recording(df, recording_metadata, recording_config)
 
     def run(self):
-        """Discover a device, then send and record the complete stimulus sequence."""
-        if not self.discover():
+        """Use the most recent completed poll without blocking on another driver query."""
+        if self.nidaq_model.device_name is None:
             raise RuntimeError(self.nidaq_model.device_status)
         self.execute()
 
