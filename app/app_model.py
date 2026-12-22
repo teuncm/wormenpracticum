@@ -12,13 +12,13 @@ from app.feature.analysis.analysis_settings import AnalysisSettings
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
-from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import (
     DEFAULT_FILTER_CONFIG,
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
+    MAX_STIMULUS_VOLTAGE_V,
 )
 from app.shared.model_updates import Model, model_update
 from app.shared.recording_metadata import recording_sample_rate
@@ -254,7 +254,7 @@ class AppModel(Model):
         # Explicit imports restore pending editor drafts even for an unchanged preset.
         if "protocol_config" in state:
             candidate = replace(
-                candidate, protocol=ProtocolConfig(**state["protocol_config"])
+                candidate, protocol=ProtocolConfig(**state["protocol_config"]).for_recording()
             )
             changes |= Change.PROTOCOL
         if "filter_config" in state:
@@ -425,9 +425,9 @@ class AppModel(Model):
     @model_update
     def set_stimulus_voltage_limit(self, limit_v: float) -> None:
         """Apply the preference to the design and the sampled waveform together."""
-        if not 0 < limit_v <= NI_DAQ_MAX_OUTPUT_V:
+        if not 0 < limit_v <= MAX_STIMULUS_VOLTAGE_V:
             raise ValueError(
-                f"Stimulus voltage limit must be above 0 and at most {NI_DAQ_MAX_OUTPUT_V:g} V."
+                f"Stimulus voltage limit must be above 0 and at most {MAX_STIMULUS_VOLTAGE_V:g} V."
             )
         if limit_v != self.stim_config.limit_v:
             self._set_design(self.stim_config, limit_v)
@@ -451,8 +451,9 @@ class AppModel(Model):
 
     @model_update
     def update_protocol_config(self, protocol_config: ProtocolConfig) -> None:
-        if self._state.protocol != protocol_config:
-            state = replace(self._state, protocol=copy.deepcopy(protocol_config))
+        protocol = protocol_config.for_recording()
+        if self._state.protocol != protocol:
+            state = replace(self._state, protocol=protocol)
             self._commit(state, Change.PROTOCOL)
 
     @model_update

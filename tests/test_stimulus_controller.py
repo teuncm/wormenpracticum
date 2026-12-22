@@ -136,6 +136,50 @@ def test_delete_all_pulses_and_add_again(monkeypatch):
         app.processEvents()
 
 
+def test_stimulus_cards_show_hover_and_press_without_a_scrollbar():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    controller = StimulusController(model, view)
+    cards = controller.stimulus_view.stimulus_cards
+    model.update_stim_config(
+        StimulusConfig(dur_s=0.01, limit_v=1.5, n_steps=1, pulses=[Pulse(0.3, 0.001, 0.002)])
+    )
+
+    try:
+        view.resize(1000, 620)
+        view.show()
+        app.processEvents()
+        assert not cards.horizontalScrollBar().isVisible()
+        viewport = cards.viewport()
+        rect = cards.visualRect(cards.model().index(0))
+        point = rect.center()
+
+        def thumbnail():
+            return viewport.grab(rect).toImage()
+
+        QTest.mouseMove(viewport, cards.visualRect(cards.currentIndex()).center())
+        idle = thumbnail()
+        QTest.mouseMove(viewport, point)
+        assert viewport.cursor().shape() == Qt.CursorShape.PointingHandCursor
+        assert thumbnail() != idle
+        assert cards.current_step == 0
+
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=point)
+        pressed = thumbnail()
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=point)
+        assert thumbnail() != pressed
+        assert cards.current_step == -1
+
+        QTest.mouseMove(viewport, QPoint(viewport.width() - 2, point.y()))
+        assert viewport.cursor().shape() != Qt.CursorShape.PointingHandCursor
+        assert view.amplitude_slider.slider.cursor().shape() == Qt.CursorShape.PointingHandCursor
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
 def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -292,6 +336,8 @@ def test_stimulus_cards_share_the_sequence_peak_without_rescaling_the_plot():
         plot_range = view.plotWidget.viewRange()
         first_card = card_image(0)
         third_card = card_image(2)
+        times = view.plotWidget.listDataItems()[0].getOriginalDataset()[0]
+        np.testing.assert_allclose(times, np.arange(500) / 50_000)
         assert first_card != third_card
 
         # The largest waveform still fills its card. The first now looks smaller.
@@ -459,7 +505,10 @@ def test_pulse_handles_only_edit_the_first_stimulus():
         app.processEvents()
 
 
-def test_vertical_drag_keeps_the_time_of_a_quantized_pulse():
+def test_vertical_drag_keeps_the_time_of_a_quantized_pulse(monkeypatch):
+    # At 50 kHz every 0.1 ms editor step is an exact multiple of five samples.
+    # Use a non-aligned clock to exercise the drag offset.
+    monkeypatch.setattr("app.feature.stimulus.stimulus_controller.DESIGN_PREVIEW_RATE_HZ", 49_000)
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = StimulusView()
@@ -474,7 +523,7 @@ def test_vertical_drag_keeps_the_time_of_a_quantized_pulse():
             )
         )
         handle = view.start_handle
-        assert handle.pos().x() != 0.0005
+        assert handle.pos().x() == pytest.approx(24 / 49_000)
         end_before = view.end_handle.pos().x()
 
         handle.moving = True

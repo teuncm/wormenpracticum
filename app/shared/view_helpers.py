@@ -30,14 +30,14 @@ from app.shared.constants import (
 )
 from app.shared.plot_axis import PlotAxis
 from app.shared.plot_export import install_plot_save_menu
-from app.shared.plot_theme import ThemedPlotWidget
+from app.shared.plot_theme import style_plot_controls
 
 
 def set_global_plot_config() -> None:
     """Configure the plot style globally."""
     # Headless Qt platforms can paint plots without creating an OpenGL context.
     use_opengl = QApplication.platformName() not in {"minimal", "offscreen"}
-    pg.setConfigOptions(antialias=True, useOpenGL=use_opengl)
+    pg.setConfigOptions(background="w", foreground="k", antialias=True, useOpenGL=use_opengl)
 
 
 def create_plot_widget(
@@ -54,7 +54,7 @@ def create_plot_widget(
     axis_items: dict[str, pg.AxisItem] | None = None,
     export_name: str | None = None,
     csv_data: Callable[[], pd.DataFrame] | None = None,
-) -> tuple[QFrame, ThemedPlotWidget]:
+) -> tuple[QFrame, pg.PlotWidget]:
     """Create a plot frame with optional controls to the left and directly below the plot."""
     if frame is None:
         frame = QFrame()
@@ -70,7 +70,7 @@ def create_plot_widget(
     for orientation in ("bottom", "left"):
         if orientation not in axes:
             axes[orientation] = PlotAxis(orientation)
-    plot = ThemedPlotWidget(viewBox=view_box, axisItems=axes)
+    plot = pg.PlotWidget(viewBox=view_box, axisItems=axes)
     install_plot_save_menu(plot, export_name or title or "Traces", csv_data)
 
     plot.showGrid(x=True, y=True, alpha=PLOT_GRID_ALPHA_DEFAULT)
@@ -93,7 +93,7 @@ def create_plot_widget(
         layout.addWidget(bottom_widget, 1, 1)
 
     if left_widget is not None or bottom_widget is not None:
-        plot.theme_controls(frame)
+        style_plot_controls(frame)
 
     return frame, plot
 

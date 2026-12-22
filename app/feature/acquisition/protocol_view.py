@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.feature.acquisition.protocol_config import (
-    SAMPLE_RATE_DIVIDERS,
+    RECORDING_DIVIDERS,
     STIMULATION_PAIR_REQUIRED,
     PinRole,
     ProtocolConfig,
@@ -34,6 +34,7 @@ from app.shared.constants import (
     PLOT_HORIZONTAL_PADDING,
     PLOT_PIN_HIGHLIGHT_WIDTH,
 )
+from app.shared.formatting import format_sample_rate
 from app.shared.plot_axis import PlotAxis
 from app.shared.plot_navigation import HorizontalViewBox, limit_sample_zoom
 from app.shared.plot_zoom_control import LogarithmicZoomControl
@@ -97,7 +98,6 @@ class ProtocolView(QWidget):
     def __init__(self):
         super().__init__()
 
-        self._sample_rate_si = True
         self.ui = Ui_ProtocolWindow()
         self.ui.setupUi(self)
 
@@ -106,7 +106,7 @@ class ProtocolView(QWidget):
         self._capture_error: str | None = None
         self.set_nidaq_status(NI_DAQ_CHECKING_STATUS)
 
-        for divider in SAMPLE_RATE_DIVIDERS:
+        for divider in RECORDING_DIVIDERS:
             self.ui.sampleRateDividerComboBox.addItem(str(divider), divider)
 
         self.ui.pushButton.clicked.connect(self.request_run)
@@ -159,7 +159,6 @@ class ProtocolView(QWidget):
         self._pin_outline.setBrush(pg.mkBrush(None))
         self._pin_outline.setZValue(1)
         self._pin_outline.hide()
-        plot.colors_changed.connect(self._update_pin_colors)
 
         # A green lower half identifies a pin that is also recording.
         self._recording_segments = []
@@ -190,10 +189,10 @@ class ProtocolView(QWidget):
 
         plot.getViewBox().sigResized.connect(self._update_pin_outline)
 
-        select_all_btn = QPushButton("Select All")
-        select_free_btn = QPushButton("Select Free")
+        select_all_btn = QPushButton("All")
+        select_free_btn = QPushButton("Free")
         select_free_btn.setToolTip("Record only pins without a stimulation assignment")
-        deselect_all_btn = QPushButton("Select None")
+        deselect_all_btn = QPushButton("None")
         select_all_btn.setObjectName("selectAllPinsButton")
         select_free_btn.setObjectName("selectFreePinsButton")
         deselect_all_btn.setObjectName("deselectAllPinsButton")
@@ -425,25 +424,13 @@ class ProtocolView(QWidget):
     def actual_sample_rate_hz(self) -> float | None:
         return self._protocol_config.sample_rate_hz
 
-    def set_sample_rate_si(self, enabled: bool) -> None:
-        """Change the display units while keeping both rates stored in hertz."""
-        self._sample_rate_si = enabled
-        self._update_sample_rate_labels()
-
     def _update_sample_rate_labels(self) -> None:
         self.ui.maxSampleRateLabel.setText(
-            self._format_sample_rate(self._protocol_config.max_sample_rate_hz)
+            format_sample_rate(self._protocol_config.max_sample_rate_hz)
         )
         self.ui.actualSampleRateLabel.setText(
-            self._format_sample_rate(self.actual_sample_rate_hz)
+            format_sample_rate(self.actual_sample_rate_hz)
         )
-
-    def _format_sample_rate(self, rate_hz: float | None) -> str:
-        if rate_hz is None:
-            return "—"
-        if self._sample_rate_si:
-            return pg.siFormat(rate_hz, precision=6, suffix="Hz")
-        return f"{rate_hz:g} Hz"
 
     def _update_pin_bars(self) -> None:
         """Draw a solid role highlight or a thin line for an unassigned pin."""
@@ -461,11 +448,6 @@ class ProtocolView(QWidget):
             pen = pg.mkPen(color, width=width)
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             bar.setPen(pen)
-
-    def _update_pin_colors(self) -> None:
-        self._update_pin_bars()
-        color = self.plotWidget.getAxis("left").pen().color()
-        self._pin_outline.setPen(pg.mkPen(color, width=2))
 
     def _update_pin_outline(self) -> None:
         """Outline the hovered bar with a small gap around its visible stroke."""

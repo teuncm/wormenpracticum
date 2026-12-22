@@ -37,6 +37,7 @@ class _CutoffControl(QWidget):
         self.field.setSuffix(" Hz")
 
         self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self.slider.setAccessibleName(label)
         self.slider.setRange(0, 300)
 
@@ -122,6 +123,7 @@ class FilterControls(QWidget):
         self.gaussian_sigma.setValue(DEFAULT_GAUSSIAN_SIGMA_MS)
 
         self.gaussian_slider = QSlider(Qt.Orientation.Horizontal)
+        self.gaussian_slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self.gaussian_slider.setAccessibleName("Gaussian standard deviation")
         # Four equal spans cover 0.001, 0.01, 0.1, 1 and 10 ms at every sample rate.
         self.gaussian_slider.setRange(0, 4 * self._gaussian_steps_per_decade)

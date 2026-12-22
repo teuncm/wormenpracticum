@@ -38,7 +38,6 @@ from app.shared.constants import (
     DEFAULT_STIMULUS_CONFIG,
     MAX_RECENT_RECORDINGS,
 )
-from app.shared.plot_theme import set_plot_theme
 from app.shared.recording_schema import FileDetails, RecordingDocument
 from app.shared.settings import create_app_settings
 from app.shared.settings_schema import (
@@ -57,7 +56,6 @@ from app.shared.view_helpers import Blocker, confirmation_box, info_box, set_fon
 class AppController:
     def __init__(self):
         self.settings = create_app_settings()
-        set_plot_theme(self._dark_plots_preference())
 
         self.init_mvc()
         self.connect_data_signals()
@@ -145,14 +143,6 @@ class AppController:
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
         self.preferences_view.set_font_size(point_size)
         self._apply_font_size(self.preferences_view.font_size())
-        dark_plots = self._dark_plots_preference()
-        self.preferences_view.set_dark_plots(dark_plots)
-        set_plot_theme(dark_plots, root=self.app_view)
-
-        sample_rate_si = bool(self.settings.value("ui/sample_rate_si", True, bool))
-        self.preferences_view.set_sample_rate_si(sample_rate_si)
-        self.protocol_view.set_sample_rate_si(sample_rate_si)
-        self.preview_view.set_sample_rate_si(sample_rate_si)
 
         auto = bool(self.settings.value("ui/analysis_scale_auto", True, bool))
         voltage = cast(float, self.settings.value("ui/analysis_scale_v", DEFAULT_ANALYSIS_SCALE_V, float))
@@ -170,9 +160,12 @@ class AppController:
         )
         self.preferences_view.set_hardware_preferences(spacing_mm, limit_v)
         self.app_model.analysis.set_pin_spacing(self.preferences_view.pin_spacing_spin.value())
-        self.app_model.set_stimulus_voltage_limit(
-            self.preferences_view.stimulus_voltage_limit_spin.value()
-        )
+        applied_limit = self.preferences_view.stimulus_voltage_limit_spin.value()
+        self.app_model.set_stimulus_voltage_limit(applied_limit)
+
+        # Replace saved limits from versions that allowed the full DAQ range.
+        if applied_limit != limit_v:
+            self.settings.setValue("hardware/stimulus_voltage_limit_v", applied_limit)
 
     def _sync_plot_split(self, source: QSplitter, *_args) -> None:
         """Mirror the proportions even when hidden tabs have a different height."""
@@ -272,18 +265,6 @@ class AppController:
         elif self.app_model.raw_data_df is None:
             self.app_view.set_recording_name(None)
 
-    def _dark_plots_preference(self) -> bool:
-        return bool(self.settings.value("ui/dark_plots", False, bool))
-
-    def update_plot_theme_preference(self, dark: bool) -> None:
-        self.settings.setValue("ui/dark_plots", dark)
-        set_plot_theme(dark, root=self.app_view)
-
-    def update_sample_rate_si_preference(self, enabled: bool) -> None:
-        self.settings.setValue("ui/sample_rate_si", enabled)
-        self.protocol_view.set_sample_rate_si(enabled)
-        self.preview_view.set_sample_rate_si(enabled)
-
     def _show_automatic_scale(self) -> None:
         if self.app_model.analysis.manual_scale_v is None:
             voltage = self.analysis_session.automatic_scale_v or DEFAULT_ANALYSIS_SCALE_V
@@ -338,10 +319,6 @@ class AppController:
         self.app_view.preferences_requested.connect(self.show_preferences_view)
         self.preferences_view.font_size_changed.connect(
             self.update_font_size_preference
-        )
-        self.preferences_view.dark_plots_changed.connect(self.update_plot_theme_preference)
-        self.preferences_view.sample_rate_si_changed.connect(
-            self.update_sample_rate_si_preference
         )
         self.preferences_view.pin_spacing_changed.connect(self.update_pin_spacing_preference)
         self.preferences_view.analysis_scale_changed.connect(self.update_analysis_scale_preference)

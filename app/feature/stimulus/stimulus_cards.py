@@ -11,11 +11,17 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QIcon, QPainter, QPixmap, QPolygonF
-from PySide6.QtWidgets import QFrame, QListView, QSizePolicy
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import (
+    QFrame,
+    QListView,
+    QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+)
 
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
-from app.shared.constants import TARGET_N_SAMPLES_PULSE_PLOT
+from app.shared.constants import DESIGN_PREVIEW_RATE_HZ
 from app.shared.view_helpers import Blocker
 
 # Row zero is the overview. Numbered cards retain zero-based generator indices.
@@ -94,7 +100,7 @@ class _StimulusCardModel(QAbstractListModel):
         return None
 
     def _render_thumbnail(self, generator: StimulusGenerator, step: int) -> QIcon:
-        rate = TARGET_N_SAMPLES_PULSE_PLOT / generator.config.stim.dur_s
+        rate = DESIGN_PREVIEW_RATE_HZ
 
         # Fit once per sequence, including negative peaks and steps outside the strip.
         if self._peak_v is None:
@@ -155,6 +161,35 @@ class _StimulusCardModel(QAbstractListModel):
         return QIcon(pixmap)
 
 
+class _CardDelegate(QStyledItemDelegate):
+    """Tint the complete card without regenerating the cached waveform."""
+
+    def __init__(self, view: QListView):
+        super().__init__(view)
+        self.pressed = QModelIndex()
+
+    def paint(self, painter, option, index):
+        super().paint(painter, option, index)
+        hovered = option.state & QStyle.StateFlag.State_MouseOver
+        selected = option.state & QStyle.StateFlag.State_Selected
+        if not (hovered or selected):
+            return
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if index == self.pressed:
+            outline, opacity = "#002c62", 125
+        elif hovered:
+            outline, opacity = "#0074da", 68
+        else:
+            outline, opacity = "#004b99", 25
+
+        painter.setPen(QPen(QColor(outline), 2))
+        painter.setBrush(QColor(0, 126, 234, opacity))
+        painter.drawRoundedRect(option.rect.adjusted(1, 1, -2, -2), 4, 4)
+        painter.restore()
+
+
 class StimulusCards(QListView):
     """Native horizontal card selection linked to the stimulus preview."""
 
@@ -176,11 +211,30 @@ class StimulusCards(QListView):
 
         self._cards = _StimulusCardModel(self)
         self.setModel(self._cards)
+        self._delegate = _CardDelegate(self)
+        self.setItemDelegate(self._delegate)
+        self.setMouseTracking(True)
+        self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
+        self.entered.connect(lambda _: self.viewport().setCursor(Qt.CursorShape.PointingHandCursor))
+        self.viewportEntered.connect(self.viewport().unsetCursor)
         self.setIconSize(self._cards.thumbnail_size)
         self.selectionModel().currentChanged.connect(self._step_changed)
         self._cards.modelReset.connect(self._update_card_size)
         self.horizontalScrollBar().rangeChanged.connect(self._update_strip_height)
         self._update_card_size()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._delegate.pressed = self.indexAt(event.position().toPoint())
+            self.update(self._delegate.pressed)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            pressed = self._delegate.pressed
+            self._delegate.pressed = QModelIndex()
+            self.update(pressed)
+        super().mouseReleaseEvent(event)
 
     def changeEvent(self, event) -> None:
         super().changeEvent(event)

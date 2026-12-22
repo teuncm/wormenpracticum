@@ -824,7 +824,6 @@ def test_experiment_round_trip_preserves_recorded_settings(
         controller.app_model.update_recording(data, metadata, config)
         assert observed_metadata == [metadata]
         preview = controller.preview_view
-        preview.set_sample_rate_si(True)
         controller.app_view.set_current_tab(preview)
         metadata_editor = preview.ui.recordingMetadataTextEdit
         metadata_title = preview.ui.title_recording_metadata
@@ -1396,30 +1395,26 @@ class FakeSettings:
         self.values[key] = value
 
 
-def test_sample_rate_si_preference_defaults_on_and_reformats_existing_labels(monkeypatch):
+def test_sample_rates_always_use_si_prefixes(monkeypatch):
     app = QApplication.instance() or QApplication([])
     settings = FakeSettings()
+    settings.values["ui/sample_rate_si"] = False
     monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
     controller = AppController()
 
     try:
         controller.app_model.update_protocol_config(ProtocolConfig(0, 1, [3, 5, 7, 9], 4))
-        checkbox = controller.preferences_view.sample_rate_si_checkbox
         view = controller.protocol_view
-        assert checkbox.isChecked()
         assert view.ui.maxSampleRateLabel.text() == "62.5 kHz"
         assert view.ui.actualSampleRateLabel.text() == "15.625 kHz"
-
-        checkbox.setChecked(False)
-        assert settings.values["ui/sample_rate_si"] is False
-        assert view.ui.maxSampleRateLabel.text() == "62500 Hz"
-        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
         assert view.actual_sample_rate_hz == 15625
 
-        controller.preferences_view.set_sample_rate_si(True)
-        controller.restore_preferences()
-        assert not checkbox.isChecked()
-        assert view.ui.actualSampleRateLabel.text() == "15625 Hz"
+        preview = controller.preview_view
+        preview.show_all_metadata.setChecked(True)
+        preview.set_recording_metadata({"sample_rate_hz": 15625, "stimulation_rate_hz": 500000})
+        text = preview.ui.recordingMetadataTextEdit.toPlainText()
+        assert "Sample rate · 15.625 kHz" in text
+        assert "Stimulation rate · 500 kHz" in text
     finally:
         controller.app_view.deleteLater()
         app.processEvents()
@@ -1499,6 +1494,7 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         stimulus = controller.stimulus_view
         model = controller.app_model
         assert preferences.pin_spacing_spin.value() == 3.0
+        assert preferences.stimulus_voltage_limit_spin.maximum() == 1.5
         assert preferences.stimulus_voltage_limit_spin.value() == 1.5
         assert model.analysis.pin_spacing_mm == 3
 
@@ -1520,24 +1516,29 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         })
         controller.restore_preferences()
         assert preferences.pin_spacing_spin.value() == 4.0
-        assert preferences.stimulus_voltage_limit_spin.value() == 2.5
+        assert preferences.stimulus_voltage_limit_spin.value() == 1.5
+        assert settings.values["hardware/stimulus_voltage_limit_v"] == 1.5
         assert model.analysis.pin_spacing_mm == 4
-        assert model.stim_config.limit_v == 2.5
-        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-2.625, 2.625])
+        assert model.stim_config.limit_v == 1.5
+        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-1.575, 1.575])
+
+        with pytest.raises(ValueError, match="at most 1[.]5 V"):
+            model.set_stimulus_voltage_limit(1.5001)
+        assert model.stim_config.limit_v == 1.5
     finally:
         controller.app_view.close()
         app.processEvents()
 
 
 @pytest.mark.usefixtures("enable_record_preview")
-def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
+def test_plots_stay_light_with_a_saved_dark_preference(monkeypatch):
     app = QApplication.instance() or QApplication([])
     settings = FakeSettings()
+    settings.values["ui/dark_plots"] = True
     monkeypatch.setattr("app.app_controller.create_app_settings", lambda: settings)
     controller = AppController()
     try:
         controller.app_view.set_current_tab(controller.protocol_view)
-        combo = controller.preferences_view.plot_theme_combo
         record_plot = controller.protocol_view.sampled_stimulus_plot
         cards = controller.stimulus_view.stimulus_cards
         controls = [
@@ -1547,42 +1548,17 @@ def test_plot_theme_defaults_to_light_and_applies_to_open_plots(monkeypatch):
             controller.analyze_speed_view.vertical_zoom.slider,
         ]
 
-        def check_plot_controls(background):
-            foreground = record_plot.getAxis("left").textPen().color()
-            for control in controls:
-                assert control.palette().window().color().name() == background, control
-                assert control.palette().windowText().color() == foreground
-            icon = cards.model().index(1, 0).data(Qt.ItemDataRole.DecorationRole)
-            image = icon.pixmap(cards.iconSize()).toImage()
-            assert image.pixelColor(0, 0).name() == background
+        for plot in (record_plot, controller.preview_view.plot_widget):
+            assert plot.backgroundBrush().color().name() == "#ffffff"
+            assert plot.getAxis("left").textPen().color().name() == "#000000"
 
-        check_plot_controls("#ffffff")
-        assert combo.currentText() == "Light"
-        assert record_plot.backgroundBrush().color().name() == "#ffffff"
-        time_range = record_plot.viewRange()[0]
+        for control in controls:
+            assert control.palette().window().color().name() == "#ffffff"
+            assert control.palette().windowText().color().name() == "#000000"
 
-        combo.setCurrentText("Dark")
-        assert settings.values["ui/dark_plots"] is True
-        check_plot_controls("#000000")
-        assert record_plot.backgroundBrush().color().name() == "#000000"
-        assert controller.preview_view.plot_widget.backgroundBrush().color().name() == "#000000"
-        assert record_plot.getAxis("left").textPen().color().lightness() > 0
-        traces = record_plot.listDataItems()
-        assert traces
-        assert all(
-            trace.opts["pen"].color().lightness() > 0
-            and trace.opts["pen"].color().alpha() == 255
-            for trace in traces
-        )
-        assert record_plot.viewRange()[0] == time_range
-
-        controller.preferences_view.set_dark_plots(False)
-        controller.restore_preferences()
-        assert combo.currentText() == "Dark"
-        combo.setCurrentText("Light")
-        assert settings.values["ui/dark_plots"] is False
-        check_plot_controls("#ffffff")
-        assert record_plot.backgroundBrush().color().name() == "#ffffff"
+        icon = cards.model().index(1, 0).data(Qt.ItemDataRole.DecorationRole)
+        image = icon.pixmap(cards.iconSize()).toImage()
+        assert image.pixelColor(0, 0).name() == "#ffffff"
     finally:
         controller.app_view.close()
         app.processEvents()

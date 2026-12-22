@@ -1,11 +1,11 @@
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QWidget
 
-from app.feature.nidaq.nidaq_constants import NI_DAQ_MAX_OUTPUT_V
 from app.shared.constants import (
     DEFAULT_ANALYSIS_SCALE_V,
     DEFAULT_LIMIT_V,
     DEFAULT_PIN_SPACING_MM,
+    MAX_STIMULUS_VOLTAGE_V,
 )
 from app.shared.view_helpers import Blocker, double_spin_helper, setup_ui_custom
 from app.ui.generated.preferences_window import Ui_PreferencesWindow
@@ -13,8 +13,6 @@ from app.ui.generated.preferences_window import Ui_PreferencesWindow
 
 class PreferencesView(QWidget):
     font_size_changed = Signal(int)
-    dark_plots_changed = Signal(bool)
-    sample_rate_si_changed = Signal(bool)
     analysis_scale_changed = Signal(float, bool)
     pin_spacing_changed = Signal(float)
     stimulus_voltage_limit_changed = Signal(float)
@@ -24,9 +22,6 @@ class PreferencesView(QWidget):
 
         self.ui = Ui_PreferencesWindow()
         self.ui.setupUi(self)
-        self.plot_theme_combo = QComboBox()
-        self.plot_theme_combo.addItems(["Light", "Dark"])
-        self.ui.formLayout.addRow("Plot theme", self.plot_theme_combo)
 
         self.analysis_scale_spin = QDoubleSpinBox()
         double_spin_helper(
@@ -43,10 +38,6 @@ class PreferencesView(QWidget):
         scale_row.addWidget(self.analysis_scale_auto)
         self.ui.formLayout.addRow("Analysis scale", scale_row)
 
-        self.sample_rate_si_checkbox = QCheckBox("Use SI prefixes for sample rates")
-        self.sample_rate_si_checkbox.setChecked(True)
-        self.ui.formLayout.addRow(self.sample_rate_si_checkbox)
-
         self.pin_spacing_spin = QDoubleSpinBox()
         double_spin_helper(
             self.pin_spacing_spin, DEFAULT_PIN_SPACING_MM, 0.001, 1000, 0.1, decimals=3
@@ -57,7 +48,7 @@ class PreferencesView(QWidget):
 
         self.stimulus_voltage_limit_spin = QDoubleSpinBox()
         double_spin_helper(
-            self.stimulus_voltage_limit_spin, DEFAULT_LIMIT_V, 0.0001, NI_DAQ_MAX_OUTPUT_V, 0.1
+            self.stimulus_voltage_limit_spin, DEFAULT_LIMIT_V, 0.0001, MAX_STIMULUS_VOLTAGE_V, 0.1
         )
         self.stimulus_voltage_limit_spin.setSuffix(" V")
         self.stimulus_voltage_limit_spin.setKeyboardTracking(False)
@@ -66,10 +57,6 @@ class PreferencesView(QWidget):
         setup_ui_custom(self)
 
         self.ui.fontSizeSpinBox.valueChanged.connect(self.font_size_changed.emit)
-        self.plot_theme_combo.currentIndexChanged.connect(
-            lambda index: self.dark_plots_changed.emit(index == 1)
-        )
-        self.sample_rate_si_checkbox.toggled.connect(self.sample_rate_si_changed.emit)
         self.analysis_scale_spin.valueChanged.connect(self._analysis_scale_edited)
         self.analysis_scale_auto.toggled.connect(self._analysis_scale_edited)
         self.pin_spacing_spin.valueChanged.connect(self.pin_spacing_changed.emit)
@@ -88,14 +75,6 @@ class PreferencesView(QWidget):
         auto = self.analysis_scale_auto.isChecked()
         self.analysis_scale_spin.setDisabled(auto)
         self.analysis_scale_changed.emit(self.analysis_scale_spin.value(), auto)
-
-    def set_dark_plots(self, enabled: bool) -> None:
-        with Blocker(self.plot_theme_combo):
-            self.plot_theme_combo.setCurrentIndex(int(enabled))
-
-    def set_sample_rate_si(self, enabled: bool) -> None:
-        with Blocker(self.sample_rate_si_checkbox):
-            self.sample_rate_si_checkbox.setChecked(enabled)
 
     def set_hardware_preferences(self, spacing_mm: float, limit_v: float) -> None:
         with Blocker(self.pin_spacing_spin, self.stimulus_voltage_limit_spin):

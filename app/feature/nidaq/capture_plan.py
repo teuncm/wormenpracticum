@@ -11,6 +11,7 @@ from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_STIMULATION_RATE_HZ,
 )
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
+from app.shared.formatting import format_sample_rate
 
 
 def available_memory() -> int | None:
@@ -132,7 +133,8 @@ class CapturePlan:
             if self.rate < limits.ai_min:
                 return "Input sample rate too low. Decrease the divider."
             if not limits.ao_min <= NI_DAQ_STIMULATION_RATE_HZ <= limits.ao_max:
-                return "Device output limits do not support 500 kHz stimulation."
+                rate = format_sample_rate(NI_DAQ_STIMULATION_RATE_HZ)
+                return f"Device output limits do not support {rate} stimulation."
 
         if not self.output_samples:
             return "The stimulus buffer must contain samples. Increase the duration."
@@ -151,16 +153,17 @@ class CapturePlan:
         """Show separate input and output rates and host buffer requirements."""
         lines = []
         if self.pins:
-            lines.append(f"{self.pins} inputs · {self.rate:,.2f} S/s per pin")
+            lines.append(f"{self.pins} inputs · {format_sample_rate(self.rate)} per pin")
             if limits:
                 lines.append(
-                    f"Max input {limits.input_limit(self.pins):,.2f} S/s per pin"
+                    f"Max input {format_sample_rate(limits.input_limit(self.pins))} per pin"
                 )
             lines.append(
                 f"{self.samples:,} samples/channel · {self.samples / self.rate:.4g} s"
             )
         lines.append(
-            f"Stimulation · fixed {NI_DAQ_STIMULATION_RATE_HZ / 1000:g} kHz · {self.output_samples:,} samples"
+            f"Stimulation · fixed {format_sample_rate(NI_DAQ_STIMULATION_RATE_HZ)}"
+            f" · {self.output_samples:,} samples"
         )
         lines.append(f"Buffer ≥ {self.buffer_bytes / 2**20:,.2f} MiB")
         return "\n".join(lines)

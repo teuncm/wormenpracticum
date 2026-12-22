@@ -32,8 +32,9 @@ PLOT_PIN_HIGHLIGHT_WIDTH = 10
 # View title labels
 TITLE_LABEL_POINT_SIZE_INCREASE = 5
 
-# Voltage limit for stimulus generation
-DEFAULT_LIMIT_V = 1.5
+# The stimulus ceiling is independent of the DAQ output range.
+MAX_STIMULUS_VOLTAGE_V = 1.5
+DEFAULT_LIMIT_V = MAX_STIMULUS_VOLTAGE_V
 DEFAULT_DUR_S = 0.01
 
 # Adjacent pin distance used by the original MATLAB speed calculation.
@@ -49,8 +50,8 @@ DEFAULT_PULSE_GAP_S = 0.002
 DOUBLE_SPIN_NUM_DECIMALS = 4
 DOUBLE_SPIN_PARSE_ROUND_DECIMALS = 7
 
-# Resolution for pulse plot sampling
-TARGET_N_SAMPLES_PULSE_PLOT = 9001
+# The designer plot and thumbnails share a preview clock independent of the DAQ.
+DESIGN_PREVIEW_RATE_HZ = 50_000
 
 # Voltage and second magnitudes for pulse segment parameters
 DOUBLE_SPIN_STEP_S = 0.0001

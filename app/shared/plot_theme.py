@@ -1,90 +1,58 @@
-"""Apply the plot palette to open plots and to plots created later."""
+"""Light plot controls, independent of the desktop theme."""
 
-import pyqtgraph as pg
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QListView, QSlider, QWidget
 
-from app.shared.trace_rendering import RecordingTrace
 
-
-def _apply_control_palette(frame: QWidget) -> None:
-    """Include the empty corner between the two controls in the plot background."""
-    background = pg.mkColor(pg.getConfigOption("background"))
-    foreground = pg.mkColor(pg.getConfigOption("foreground"))
+def style_plot_controls(frame: QWidget) -> None:
+    """Match the plot background across the controls and their shared corner."""
     palette = frame.palette()
     role = QPalette.ColorRole
     for surface in (role.Window, role.Base, role.Button):
-        palette.setColor(surface, background)
+        palette.setColor(surface, Qt.GlobalColor.white)
     for text in (role.WindowText, role.Text, role.ButtonText):
-        palette.setColor(text, foreground)
+        palette.setColor(text, Qt.GlobalColor.black)
 
+    frame.setAutoFillBackground(True)
     frame.setPalette(palette)
 
-    # Qt caches stylesheet palette references across theme changes on Windows.
-    # Resolve the colors again when the plot preference changes.
-    track = "#666666" if background.lightness() < 128 else "#aaaaaa"
+    # The transparent border gives each 12 px dot a 24 px drag target.
     for slider in frame.findChildren(QSlider):
-        slider.setStyleSheet(f"""
-            QSlider::groove:vertical {{ width: 4px; background: {track}; }}
-            QSlider::groove:horizontal {{ height: 4px; background: {track}; }}
-            QSlider::handle {{ background: {foreground.name()}; border-radius: 6px; }}
-            QSlider::handle:vertical {{ height: 12px; margin: 0 -4px; }}
-            QSlider::handle:horizontal {{ width: 12px; margin: -4px 0; }}
-            QSlider::handle:focus {{ background: palette(highlight); }}
+        slider.setCursor(Qt.CursorShape.PointingHandCursor)
+        slider.setStyleSheet("""
+            QSlider:vertical { min-width: 24px; }
+            QSlider:horizontal { min-height: 24px; }
+            QSlider::groove { background: #aaaaaa; }
+            QSlider::groove:vertical { width: 4px; }
+            QSlider::groove:horizontal { height: 4px; }
+            QSlider::handle {
+                background-color: black; background-clip: padding;
+                border: 6px solid transparent; border-radius: 12px;
+            }
+            QSlider::handle:vertical { height: 12px; margin: 0 -10px; }
+            QSlider::handle:horizontal { width: 12px; margin: -10px 0; }
+            QSlider::handle:focus { background-color: #305274; }
+            QSlider::handle:hover {
+                background-color: #0074da; border-color: rgba(0, 126, 234, 60);
+            }
+            QSlider::handle:pressed {
+                background-color: #002c62; border-color: rgba(0, 126, 234, 120);
+            }
         """)
         slider.setPalette(palette)
 
     for strip in frame.findChildren(QListView):
         bar = strip.horizontalScrollBar()
-        bar.setStyleSheet(f"""
-            QScrollBar:horizontal {{ background: {background.name()}; height: 12px; }}
-            QScrollBar::handle:horizontal {{
-                background: {track}; min-width: 24px; margin: 2px; border-radius: 4px;
-            }}
-            QScrollBar::handle:horizontal:hover {{ background: {foreground.name()}; }}
-            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{ width: 0; }}
-            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{ background: none; }}
+        bar.setCursor(Qt.CursorShape.PointingHandCursor)
+        bar.setAttribute(Qt.WidgetAttribute.WA_Hover)
+        bar.setStyleSheet("""
+            QScrollBar:horizontal { background: white; height: 16px; }
+            QScrollBar::handle:horizontal {
+                background: #888888; min-width: 24px; margin: 3px 2px; border-radius: 5px;
+            }
+            QScrollBar::handle:horizontal:hover { background: #0074da; margin: 1px 2px; }
+            QScrollBar::handle:horizontal:pressed { background: #002c62; margin: 1px 2px; }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }
+            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }
         """)
-
-
-class ThemedPlotWidget(pg.PlotWidget):
-    """Keep plot colors in sync with the current preference."""
-
-    colors_changed = Signal()
-
-    def theme_controls(self, frame: QWidget) -> None:
-        """Style only the controls embedded in this plot, independently of the OS."""
-        frame.setAutoFillBackground(True)
-        _apply_control_palette(frame)
-        self.colors_changed.connect(lambda: _apply_control_palette(frame))
-
-    def apply_palette(self) -> None:
-        """Recolor existing plot objects without rebuilding the viewport."""
-        self.setBackground(pg.getConfigOption("background"))
-        color = pg.mkColor(pg.getConfigOption("foreground"))
-        plot = self.getPlotItem()
-        if plot is None:
-            return
-
-        for side in ("left", "bottom", "right", "top"):
-            axis = plot.getAxis(side)
-            axis.setPen(color)
-            axis.setTextPen(color)
-        plot.titleLabel.setText(plot.titleLabel.text, color=color.name())
-
-        for item in plot.items:
-            if isinstance(item, RecordingTrace):
-                item.set_trace_color(color)
-            elif isinstance(item, pg.TextItem):
-                item.setColor(color)
-
-        self.colors_changed.emit()
-
-
-def set_plot_theme(dark: bool, *, root: QWidget | None = None) -> None:
-    """Set defaults for new plots and update any plots under the supplied root."""
-    pg.setConfigOptions(background="k" if dark else "w", foreground="d" if dark else "k")
-    if root is not None:
-        for plot in root.findChildren(ThemedPlotWidget):
-            plot.apply_palette()

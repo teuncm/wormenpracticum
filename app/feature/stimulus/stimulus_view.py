@@ -86,6 +86,9 @@ class PulseHandle(pg.TargetItem):
 
     def __init__(self, cursor: Qt.CursorShape, **kwargs):
         super().__init__(**kwargs)
+        self.setHoverPen(pg.mkPen("#002c62", width=2))
+        self.setHoverBrush("#48b4ff")
+        self._pressed_brush = pg.mkBrush("#002c62")
         self.setCursor(cursor)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
 
@@ -107,7 +110,7 @@ class PulseHandle(pg.TargetItem):
         if symbol is None:
             return
         p.setPen(self.currentPen)
-        p.setBrush(self.currentBrush)
+        p.setBrush(self._pressed_brush if self.moving else self.currentBrush)
         p.drawPath(symbol)
 
     def mousePressEvent(self, event):
@@ -115,6 +118,7 @@ class PulseHandle(pg.TargetItem):
         event.accept()
         self.symbolOffset = self.pos() - self.mapToView(event.pos())
         self.moving = True
+        self.update()
         self.drag_started.emit()
 
     def mouseMoveEvent(self, event):
@@ -125,6 +129,7 @@ class PulseHandle(pg.TargetItem):
     def mouseReleaseEvent(self, event):
         if self.moving:
             self.moving = False
+            self.update()
             self.sigPositionChangeFinished.emit(self)
 
 

@@ -360,12 +360,39 @@ def test_output_capacity_is_independent_of_input_divider():
         plan = CapturePlan.from_config(protocol, generator)
         assert plan.output_samples == 100_000
         assert plan.buffer_bytes == 8 * (200_000 + 15 * plan.samples)
-        assert "fixed 500 kHz" in plan.details(LIMITS)
+        details = plan.details(LIMITS)
+        assert "fixed 500 kHz" in details
+        assert "Max input 17.8571 kHz per pin" in details
+        if divider == 4:
+            assert "14 inputs · 4.46429 kHz per pin" in details
         if divider >= 512:
             scans = 7 if divider == 512 else 4
             assert f"{scans} recorded samples per pin for 10 stimuli" in (plan.error(LIMITS) or "")
         else:
             assert plan.error(LIMITS) is None
+
+
+@pytest.mark.parametrize("voltage", [-1.5001, 1.5001])
+def test_excess_stimulus_voltage_rejected_before_opening_tasks(monkeypatch, voltage):
+    from app.app_model import AppModel
+
+    model = AppModel()
+    device = SimpleNamespace(device_name="Dev9", limits=LIMITS)
+    task = MagicMock()
+    monkeypatch.setattr(module, "Task", task)
+
+    # Simulate a faulty generator bypassing the normal waveform clipping.
+    original = StimulusGenerator.iter_sampled_steps
+
+    def over_limit(generator, rate):
+        for samples in original(generator, rate):
+            samples[1] = voltage
+            yield samples
+
+    monkeypatch.setattr(StimulusGenerator, "iter_sampled_steps", over_limit)
+    with pytest.raises(ValueError, match="±1[.]5 V"):
+        module.NidaqController(device, model).execute()
+    task.assert_not_called()
 
 
 @pytest.mark.parametrize("clock", ["input", "output"])

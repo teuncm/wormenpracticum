@@ -16,6 +16,8 @@ from app.feature.nidaq.nidaq_constants import (
     NI_DAQ_UNAVAILABLE_STATUS,
 )
 from app.feature.stimulus.signal import get_time_frame_s
+from app.shared.constants import MAX_STIMULUS_VOLTAGE_V
+from app.shared.formatting import format_sample_rate
 from app.shared.recording_metadata import build_recording_metadata
 
 
@@ -78,8 +80,8 @@ class NidaqController:
         # Store the sampled command before any later change to generator behavior.
         recording_metadata["pin_spacing_mm"] = self.app_model.analysis.pin_spacing_mm
         peaks = np.maximum(steps.max(axis=1), -steps.min(axis=1))
-        if not np.isfinite(peaks).all() or peaks.max() > NI_DAQ_MAX_OUTPUT_V:
-            raise ValueError(f"Stimulus must stay within ±{NI_DAQ_MAX_OUTPUT_V:g} V.")
+        if not np.isfinite(peaks).all() or peaks.max() > MAX_STIMULUS_VOLTAGE_V:
+            raise ValueError(f"Stimulus must stay within ±{MAX_STIMULUS_VOLTAGE_V:g} V.")
         recording_metadata["stimulus_peak_voltages_v"] = peaks.tolist()
 
         routing_word, routing_flags = self.generate_routing_mask(*pair)
@@ -143,7 +145,7 @@ class NidaqController:
                     task.timing.samp_clk_rate, expected, rtol=1e-10, atol=0
                 ):
                     raise ValueError(
-                        f"Device cannot generate the requested {expected:g} Hz clock."
+                        f"Device cannot generate the requested {format_sample_rate(expected)} clock."
                     )
 
             writer = AnalogMultiChannelWriter(ao_task.out_stream)

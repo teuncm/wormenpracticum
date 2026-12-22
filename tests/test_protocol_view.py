@@ -30,7 +30,7 @@ def test_sample_rate_dropdown_updates_rate_and_protocol():
     try:
         combo = view.ui.sampleRateDividerComboBox
         model.update_protocol_config(ProtocolConfig(0, 1, [3, 5, 7, 9], 1))
-        expected_dividers = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024]
+        expected_dividers = [1, 2, 4, 8, 16, 32, 64, 128]
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         combo.setCurrentIndex(combo.findData(4))
         assert model.protocol_config.sample_rate_divider == 4
@@ -38,9 +38,9 @@ def test_sample_rate_dropdown_updates_rate_and_protocol():
         assert view.ui.actualSampleRateLabel.text() == "15.625 kHz"
 
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 200))
-        assert combo.currentData() == 256
-        assert view.actual_sample_rate_hz == 250_000 / 256
-        assert view.ui.actualSampleRateLabel.text() == "976.562 Hz"
+        assert combo.currentData() == 128
+        assert view.actual_sample_rate_hz == 250_000 / 128
+        assert view.ui.actualSampleRateLabel.text() == "1.95312 kHz"
         assert [combo.itemData(i) for i in range(combo.count())] == expected_dividers
         controller.update_ui_from_model()
         assert view.to_config() == model.protocol_config
@@ -64,7 +64,7 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
 
         curves = plot.listDataItems()
         assert len(curves) == model.stim_config.n_steps
-        for divider in (32, 128, 1024):
+        for divider in (32, 64, 128):
             combo.setCurrentIndex(combo.findData(divider))
             assert plot.listDataItems() == curves
             assert view.sampled_stimulus_zoom.isEnabled()
@@ -395,9 +395,10 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert model.protocol_config.stimulation_pair == (5, 1)
         assert view._recording_segments[0].isVisible()
 
-        # Select Free replaces the input selection using the current electrodes.
+        # Free selects only pins without a stimulation assignment.
         select_free = view.findChild(QPushButton, "selectFreePinsButton")
         assert select_free is not None
+        assert select_free.text() == "Free"
         select_free.click()
         assert changes.count() == 6
         assert model.protocol_config.stimulation_pair == (5, 1)
@@ -408,10 +409,11 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
             for pin, button in enumerate(view.recording_buttons, start=1)
         )
 
-        # Select All includes the stimulated pins without changing their polarity.
+        # All includes the stimulated pins without changing their polarity.
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 1))
         select_all = view.findChild(QPushButton, "selectAllPinsButton")
         assert select_all is not None
+        assert select_all.text() == "All"
         select_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
@@ -423,10 +425,10 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert view.actual_sample_rate_hz == 250_000 / 16
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
 
-        # Select None clears recording pins while preserving stimulation assignments.
+        # None clears recording pins while preserving stimulation assignments.
         deselect_all = view.findChild(QPushButton, "deselectAllPinsButton")
         assert deselect_all is not None
-        assert deselect_all.text() == "Select None"
+        assert deselect_all.text() == "None"
         deselect_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["gray"] * 14

@@ -19,6 +19,7 @@ from app.feature.analysis.range_selection_editor import (
 )
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.analysis.trace_panel import AnalysisTracePanel
+from app.shared.formatting import format_sample_rate
 from app.shared.recording_metadata import recording_duration_s
 from app.shared.view_helpers import (
     plot_scene,
@@ -63,7 +64,6 @@ class PreviewView(QWidget):
         self._stimulus_ids = range(0)
         self._sample_interval_s = 0.0
         self._recording_metadata: dict = {}
-        self._sample_rate_si = True
         self._physical_pins = {}
         insert_selection_form(self.ui.leftLayout, self.ui.pinsLineEdit, self.ui.stimuliLineEdit)
         self._pin_selection = RangeSelectionEditor(self.ui.pinsLineEdit)
@@ -120,11 +120,6 @@ class PreviewView(QWidget):
         self._pin_selection.set_available(self._physical_pins.values())
         self._stimulus_selection.set_available(self._stimulus_ids)
         self.plot_recording(preserve_x=preserve_x, preserve_range=preserve_range)
-
-    def set_sample_rate_si(self, enabled: bool) -> None:
-        """Use the app's sample-rate display preference in the metadata summary."""
-        self._sample_rate_si = enabled
-        self._render_metadata()
 
     def set_recording_metadata(self, metadata: dict) -> None:
         """Display available recording details without rebuilding the plot."""
@@ -206,11 +201,7 @@ class PreviewView(QWidget):
                     # Keep non-ISO timestamps from older files readable.
                     pass
             elif key in ("sample_rate_hz", "stimulation_rate_hz") and isinstance(value, (int, float)):
-                value = (
-                    pg.siFormat(value, precision=6, suffix="Hz")
-                    if self._sample_rate_si
-                    else f"{value:g} Hz"
-                )
+                value = format_sample_rate(value)
             elif key == "duration_s" and isinstance(value, (int, float)):
                 value = f"{value:g} s"
             elif isinstance(value, (dict, list)):

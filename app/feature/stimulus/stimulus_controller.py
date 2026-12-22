@@ -8,8 +8,8 @@ from app.feature.stimulus.stimulus_cards import ALL_STEPS
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.constants import (
+    DESIGN_PREVIEW_RATE_HZ,
     PLOT_HORIZONTAL_PADDING,
-    TARGET_N_SAMPLES_PULSE_PLOT,
 )
 from app.shared.view_helpers import Blocker
 
@@ -39,7 +39,6 @@ class StimulusController:
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
         self.stimulus_view.stimulus_selection_changed.connect(self.update_plot)
         self.stimulus_view.pulse_selection_changed.connect(self.update_plot)
-        self.stimulus_view.plotWidget.colors_changed.connect(self.update_plot)
         self.stimulus_view.previewPulseClicked.connect(
             self.stimulus_view.ui.segmentTabWidget.setCurrentIndex
         )
@@ -178,7 +177,7 @@ class StimulusController:
         self.stimulus_view.draw_voltage_limit(config.limit_v)
 
         target_dur = config.stim.dur_s
-        train_plot_sr = TARGET_N_SAMPLES_PULSE_PLOT / target_dur
+        rate_hz = DESIGN_PREVIEW_RATE_HZ
 
         cur_step = self.stimulus_view.stimulus_cards.current_step
         plot = self.stimulus_view.plotWidget
@@ -188,20 +187,20 @@ class StimulusController:
             self.stimulus_view.preview_view_box.pulse_intervals = []
             plot.setTitle("All stimuli")
             for step in range(config.n_steps):
-                y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, step)
+                y, t = self.app_model.stim_generator.sample_at_idx(rate_hz, step)
                 self.stimulus_view.update_train_plot((t, y), color=color, width=1)
             return
 
         plot.setTitle(
             f"Stimulus {cur_step + 1}/{config.n_steps}"
         )
-        y, t = self.app_model.stim_generator.sample_at_idx(train_plot_sr, cur_step)
+        y, t = self.app_model.stim_generator.sample_at_idx(rate_hz, cur_step)
         self.stimulus_view.update_train_plot((t, y), color=color, width=1)
         stimulus = self.app_model.stim_generator.stims[cur_step]
         intervals = []
         for pulse in stimulus.pulses:
-            _, start, count = stimulus.pulse_overlap(pulse, train_plot_sr)
-            intervals.append((start / train_plot_sr, (start + count) / train_plot_sr))
+            _, start, count = stimulus.pulse_overlap(pulse, rate_hz)
+            intervals.append((start / rate_hz, (start + count) / rate_hz))
         self.stimulus_view.preview_view_box.pulse_intervals = intervals
 
         cur_tab = self.stimulus_view.ui.segmentTabWidget.currentIndex()
@@ -214,7 +213,7 @@ class StimulusController:
                     self.stimulus_view.start_handle.hide()
                     self.stimulus_view.show_duration_handle(pulse.start_s)
             else:
-                self._plot_highlighted_pulse(pulse, train_plot_sr, cur_step, cur_tab)
+                self._plot_highlighted_pulse(pulse, rate_hz, cur_step, cur_tab)
 
     def _plot_highlighted_pulse(
         self, pulse: Pulse, sample_rate: float, step: int, tab: int

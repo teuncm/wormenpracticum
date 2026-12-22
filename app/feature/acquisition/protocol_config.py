@@ -4,7 +4,9 @@ from enum import IntEnum
 from app.feature.acquisition.protocol_mapping import LOGICAL_CHANNEL_COUNT
 from app.feature.nidaq.nidaq_constants import NI_DAQ_AGGREGATE_SAMPLE_RATE_HZ
 
+# Older recordings can contain larger dividers than the Record tab offers.
 SAMPLE_RATE_DIVIDERS = tuple(2**power for power in range(11))
+RECORDING_DIVIDERS = tuple(d for d in SAMPLE_RATE_DIVIDERS if d <= 128)
 STIMULATION_PAIR_REQUIRED = "Select exactly one + and one − stimulation pin."
 
 
@@ -59,6 +61,10 @@ class ProtocolConfig:
             ),
             SAMPLE_RATE_DIVIDERS[-1],
         )
+
+    def for_recording(self) -> "ProtocolConfig":
+        """Copy the editable protocol without altering historical recording settings."""
+        return replace(self, sample_rate_divider=min(self.sample_rate_divider, RECORDING_DIVIDERS[-1]))
 
     @property
     def max_sample_rate_hz(self) -> float | None:
