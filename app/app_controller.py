@@ -145,7 +145,7 @@ class AppController:
 
         with Blocker(self.preferences_view.start_maximized):
             self.preferences_view.start_maximized.setChecked(
-                bool(self.settings.value("ui/start_maximized", False, bool))
+                bool(self.settings.value("ui/start_maximized", True, bool))
             )
 
         auto = bool(self.settings.value("ui/analysis_scale_auto", True, bool))

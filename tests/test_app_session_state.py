@@ -354,7 +354,7 @@ def test_analysis_tabs_share_plot_divider():
 
 def test_start_maximized_overrides_saved_geometry_on_next_launch(monkeypatch):
     app = QApplication.instance() or QApplication([])
-    for expected in (False, True, False):
+    for expected in (True, False, True):
         controller = AppController()
         monkeypatch.setattr(controller.device_poller, "start", lambda: None)
         try:
