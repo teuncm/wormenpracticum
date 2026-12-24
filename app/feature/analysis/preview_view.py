@@ -1,10 +1,11 @@
 import json
 from datetime import datetime
 from functools import partial
+from math import ceil
 
 import pandas as pd
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEvent, QSizeF, Qt, Signal
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
@@ -75,6 +76,8 @@ class PreviewView(QWidget):
         self._pin_selection.changed.connect(partial(self._selection_changed, "pins"))
         self._stimulus_selection.changed.connect(partial(self._selection_changed, "stimuli"))
         self.show_all_metadata.toggled.connect(self._render_metadata)
+        document = self.ui.recordingMetadataTextEdit.document()
+        document.documentLayout().documentSizeChanged.connect(self._fit_metadata_height)
         self.show_stimulus_onsets.toggled.connect(self.update_stimulus_onsets)
         self.set_data(None)
 
@@ -149,12 +152,17 @@ class PreviewView(QWidget):
 
         self._render_metadata()
 
+    def _fit_metadata_height(self, size: QSizeF) -> None:
+        """Fit wrapped text while allowing the field to scroll in shorter windows."""
+        editor = self.ui.recordingMetadataTextEdit
+        editor.setMaximumHeight(ceil(size.height()) + 2 * editor.frameWidth())
+
     def _render_metadata(self) -> None:
         """Show the essentials by default and keep the original fields available."""
         metadata = self._recording_metadata
         summary_fields = {
             "experiment_file": "File",
-            "recorded_at": "Recorded at",
+            "recorded_at": "Recording datetime",
             "recorded_by": "Recorded by",
             "device_name": "Device",
             "sample_rate_hz": "Sample rate",
@@ -172,7 +180,6 @@ class PreviewView(QWidget):
             "total_samples": "Samples",
             "column_to_pin": "Pin channels",
             "saved_by": "Saved by",
-            "saved_at": "Saved at",
             "software_version": "Software version",
             "pin_spacing_mm": "Pin spacing (mm)",
             "stimulus_peak_voltages_v": "Stimulus peak voltages (V)",
@@ -185,13 +192,16 @@ class PreviewView(QWidget):
         expanded = self.show_all_metadata.isChecked()
         labels = summary_fields | detail_fields
         keys = dict.fromkeys((*labels, *metadata)) if expanded else summary_fields
+        # Keep the file timestamp in the archive, separate from the experiment time.
+        keys.pop("saved_at", None)
         lines = []
         for key in keys:
-            if key not in metadata:
+            if key not in metadata and key != "recorded_at":
                 continue
-            value = metadata[key]
+            value = metadata.get(key)
             if value is None:
-                if not expanded:
+                # The file save time cannot establish when the experiment ran.
+                if not expanded and key != "recorded_at":
                     continue
                 value = "Unknown"
             elif key == "recorded_at" and isinstance(value, str) and not expanded:

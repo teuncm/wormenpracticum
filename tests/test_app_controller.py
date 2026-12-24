@@ -876,7 +876,8 @@ def test_experiment_round_trip_preserves_recorded_settings(
         np.testing.assert_array_equal(x, data["t_(s)"])
         np.testing.assert_array_equal(y, data["ai0_(V)"])
         summary = metadata_editor.toPlainText()
-        assert "2026-12-05 13:14:15" in summary
+        assert "Recording datetime · 2026-12-05 13:14:15" in summary
+        assert "Saved at" not in summary
         assert "Recorded by · lab-user" in summary
         assert "Stimulated pins · 1 (+), 2 (−)" in summary
         assert "Measured pins · 1, 2" in summary
@@ -899,11 +900,13 @@ def test_experiment_round_trip_preserves_recorded_settings(
         assert "Samples per stimulus · 2" in preview_text
         assert "Pin spacing (mm) · 4.25" in preview_text
         assert "Saved by · student" in preview_text
-        assert f'Saved at · {saved["file"]["saved_at"]}' in preview_text
+        assert saved["file"]["saved_at"] not in preview_text
         action.trigger()
         assert metadata_editor.toPlainText() == summary
 
-        preview.set_recording_metadata({"saved_by": "student"})
+        preview.set_recording_metadata({"saved_by": "student", "saved_at": "2026-12-06T09:30:00"})
+        assert "Recording datetime · Unknown" in metadata_editor.toPlainText()
+        assert "2026-12-06" not in metadata_editor.toPlainText()
         assert "Saved by · student" in metadata_editor.toPlainText()
         assert "Recorded by" not in metadata_editor.toPlainText()
     finally:

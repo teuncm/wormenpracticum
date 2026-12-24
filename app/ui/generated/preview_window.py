@@ -16,7 +16,7 @@ from PySide6.QtGui import (QBrush, QColor, QConicalGradient, QCursor,
     QImage, QKeySequence, QLinearGradient, QPainter,
     QPalette, QPixmap, QRadialGradient, QTransform)
 from PySide6.QtWidgets import (QApplication, QHBoxLayout, QLabel, QLineEdit,
-    QPlainTextEdit, QSizePolicy, QSpacerItem, QVBoxLayout,
+    QSizePolicy, QSpacerItem, QTextEdit, QVBoxLayout,
     QWidget)
 
 class Ui_PreviewWindow(object):
@@ -61,7 +61,7 @@ class Ui_PreviewWindow(object):
 
         self.leftLayout.addWidget(self.title_recording_metadata)
 
-        self.recordingMetadataTextEdit = QPlainTextEdit(PreviewWindow)
+        self.recordingMetadataTextEdit = QTextEdit(PreviewWindow)
         self.recordingMetadataTextEdit.setObjectName(u"recordingMetadataTextEdit")
         self.recordingMetadataTextEdit.setReadOnly(True)
 
@@ -71,7 +71,7 @@ class Ui_PreviewWindow(object):
 
         self.leftLayout.addItem(self.verticalSpacer_2)
 
-        self.leftLayout.setStretch(7, 1)
+        self.leftLayout.setStretch(6, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
 

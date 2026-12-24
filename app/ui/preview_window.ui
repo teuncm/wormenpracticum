@@ -15,7 +15,7 @@
   </property>
   <layout class="QHBoxLayout" name="flowLayout" stretch="3,5">
    <item>
-    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,0,1">
+    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,0,1,0">
      <item>
       <widget class="QLabel" name="title_controls">
        <property name="text">
@@ -54,7 +54,7 @@
       </widget>
      </item>
      <item>
-      <widget class="QPlainTextEdit" name="recordingMetadataTextEdit">
+      <widget class="QTextEdit" name="recordingMetadataTextEdit">
        <property name="readOnly"><bool>true</bool></property>
       </widget>
      </item>

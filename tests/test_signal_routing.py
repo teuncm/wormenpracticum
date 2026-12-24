@@ -233,6 +233,36 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     assert pin_changes.count() == stimulus_changes.count() == 0
 
 
+def test_preview_metadata_fits_wrapped_text_and_scrolls_on_overflow(window):
+    preview = window.preview_view
+    window.app_view.resize(1000, 800)
+    window.app_view.show()
+    window.app_view.set_current_tab(preview)
+    QApplication.processEvents()
+    editor = preview.ui.recordingMetadataTextEdit
+    empty_height = editor.height()
+
+    preview.set_recording_metadata({
+        "experiment_file": "recording.worm",
+        "measured_pins": ", ".join(map(str, range(1, 17))),
+        "simulation": "long metadata " * 200,
+    })
+    QApplication.processEvents()
+    summary_height = editor.height()
+    assert summary_height > empty_height
+    assert editor.viewport().height() == pytest.approx(editor.document().size().height(), abs=1)
+    assert editor.verticalScrollBar().maximum() == 0
+
+    preview.show_all_metadata.setChecked(True)
+    QApplication.processEvents()
+    assert editor.height() > summary_height
+    assert editor.verticalScrollBar().maximum() > 0
+
+    preview.show_all_metadata.setChecked(False)
+    QApplication.processEvents()
+    assert editor.height() == summary_height
+
+
 def test_data_tabs_keep_selection_labels_beside_their_fields(window):
     preview = window.preview_view
     assert preview.ui.recordingMetadataTextEdit.toPlainText() == "No data loaded yet."
