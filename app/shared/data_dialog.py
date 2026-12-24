@@ -25,8 +25,8 @@ def show_load_dialog() -> str | None:
     return path or None
 
 
-def show_export_dialog() -> str | None:
-    return _save_dialog("Export raw data as CSV", "CSV files (*.csv)", "csv")
+def show_export_dialog(title: str) -> str | None:
+    return _save_dialog(title, "CSV files (*.csv)", "csv")
 
 
 def show_save_json_dialog() -> str | None:

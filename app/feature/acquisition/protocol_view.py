@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from functools import partial
 
 import pyqtgraph as pg
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import (
     QComboBox,
@@ -90,7 +90,7 @@ class ProtocolView(QWidget):
     stimulation_requested = Signal(int, int)
     recording_requested = Signal(int, bool)
     record_all_requested = Signal(bool)
-    record_free_requested = Signal()
+    record_by_stimulation_requested = Signal(bool)
     sample_rate_changed = Signal()
     stimulus_preview_enabled = False
     _sampled_stimulus_title = "All sampled stimuli"
@@ -192,13 +192,17 @@ class ProtocolView(QWidget):
         select_all_btn = QPushButton("All")
         select_free_btn = QPushButton("Free")
         select_free_btn.setToolTip("Record only pins without a stimulation assignment")
+        select_stimulated_btn = QPushButton("Stimulated")
+        select_stimulated_btn.setToolTip("Record only the positive and negative stimulation pins")
         deselect_all_btn = QPushButton("None")
         select_all_btn.setObjectName("selectAllPinsButton")
         select_free_btn.setObjectName("selectFreePinsButton")
+        select_stimulated_btn.setObjectName("selectStimulatedPinsButton")
         deselect_all_btn.setObjectName("deselectAllPinsButton")
 
         select_all_btn.clicked.connect(lambda: self.record_all_requested.emit(True))
-        select_free_btn.clicked.connect(self.record_free_requested)
+        select_free_btn.clicked.connect(lambda: self.record_by_stimulation_requested.emit(False))
+        select_stimulated_btn.clicked.connect(lambda: self.record_by_stimulation_requested.emit(True))
         deselect_all_btn.clicked.connect(lambda: self.record_all_requested.emit(False))
 
         # Keep the action buttons out of the pin grid so they do not widen columns.
@@ -206,13 +210,25 @@ class ProtocolView(QWidget):
         pin_actions_layout.setContentsMargins(0, 0, 0, 0)
         pin_actions_layout.setSpacing(4)
         pin_actions_layout.addStretch()
-        pin_actions_layout.addWidget(select_all_btn)
-        pin_actions_layout.addWidget(select_free_btn)
-        pin_actions_layout.addWidget(deselect_all_btn)
+        self._pin_actions = (select_all_btn, select_free_btn, select_stimulated_btn, deselect_all_btn)
+        for button in self._pin_actions:
+            pin_actions_layout.addWidget(button)
+        self._size_pin_actions()
         pin_actions_layout.addStretch()
         pins_container_layout.addLayout(pin_actions_layout)
 
         self.ui.leftLayout.insertWidget(1, pins_container)
+
+    def _size_pin_actions(self) -> None:
+        """Fit the widest label while keeping the four buttons centered."""
+        width = max(button.sizeHint().width() for button in self._pin_actions)
+        for button in self._pin_actions:
+            button.setFixedWidth(width)
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange) and hasattr(self, "_pin_actions"):
+            self._size_pin_actions()
 
     def _add_polarity_selector(self, row: QHBoxLayout, role: PinRole) -> QComboBox:
         """Keep both electrodes available so either selector can swap the pair."""

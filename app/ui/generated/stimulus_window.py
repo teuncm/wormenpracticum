@@ -85,25 +85,6 @@ class Ui_StimulusWindow(object):
 
         self.leftLayout.addItem(self.bottomSpacer)
 
-        self.historyLayout = QHBoxLayout()
-        self.historyLayout.setObjectName(u"historyLayout")
-        self.undo_button = QPushButton(StimulusWindow)
-        self.undo_button.setObjectName(u"undo_button")
-        self.undo_button.setEnabled(False)
-        self.undo_button.setAutoDefault(False)
-
-        self.historyLayout.addWidget(self.undo_button)
-
-        self.redo_button = QPushButton(StimulusWindow)
-        self.redo_button.setObjectName(u"redo_button")
-        self.redo_button.setEnabled(False)
-        self.redo_button.setAutoDefault(False)
-
-        self.historyLayout.addWidget(self.redo_button)
-
-
-        self.leftLayout.addLayout(self.historyLayout)
-
         self.leftLayout.setStretch(5, 1)
 
         self.flowLayout.addLayout(self.leftLayout)
@@ -130,7 +111,5 @@ class Ui_StimulusWindow(object):
         self.nLabel.setText(QCoreApplication.translate("StimulusWindow", u"Number of stimuli", None))
         self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (s)", None))
         self.add_pulse_button.setText(QCoreApplication.translate("StimulusWindow", u"Add pulse", None))
-        self.undo_button.setText(QCoreApplication.translate("StimulusWindow", u"Undo", None))
-        self.redo_button.setText(QCoreApplication.translate("StimulusWindow", u"Redo", None))
     # retranslateUi
 

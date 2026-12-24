@@ -409,6 +409,16 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
             for pin, button in enumerate(view.recording_buttons, start=1)
         )
 
+        select_stimulated = view.findChild(QPushButton, "selectStimulatedPinsButton")
+        assert select_stimulated is not None
+        assert select_stimulated.text() == "Stimulated"
+        select_stimulated.click()
+        assert changes.count() == 7
+        assert model.protocol_config.stimulation_pair == (5, 1)
+        assert model.protocol_config.selected_pins == [1, 5]
+        assert view.actual_sample_rate_hz == 125_000
+        assert [i for i, button in enumerate(view.recording_buttons, 1) if button.isChecked()] == [1, 5]
+
         # All includes the stimulated pins without changing their polarity.
         model.update_protocol_config(ProtocolConfig(0, 1, [3], 1))
         select_all = view.findChild(QPushButton, "selectAllPinsButton")
@@ -429,6 +439,9 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         deselect_all = view.findChild(QPushButton, "deselectAllPinsButton")
         assert deselect_all is not None
         assert deselect_all.text() == "None"
+        actions = (select_all, select_free, select_stimulated, deselect_all)
+        assert all(button.size() == select_all.size() for button in actions)
+        assert select_all.width() >= max(button.sizeHint().width() for button in actions)
         deselect_all.click()
         app.processEvents()
         expected_colors = ["#c92a2a", "#1971c2"] + ["gray"] * 14

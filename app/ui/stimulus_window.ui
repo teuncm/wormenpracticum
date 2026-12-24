@@ -15,7 +15,7 @@
   </property>
   <layout class="QHBoxLayout" name="flowLayout" stretch="3,5">
    <item>
-    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,1,0">
+    <layout class="QVBoxLayout" name="leftLayout" stretch="0,0,0,0,0,1">
      <item>
       <widget class="QLabel" name="title_stimulus">
        <property name="text">
@@ -121,36 +121,6 @@
         </size>
        </property>
       </spacer>
-     </item>
-     <item>
-      <layout class="QHBoxLayout" name="historyLayout">
-       <item>
-        <widget class="QPushButton" name="undo_button">
-         <property name="enabled">
-          <bool>false</bool>
-         </property>
-         <property name="text">
-          <string>Undo</string>
-         </property>
-         <property name="autoDefault">
-          <bool>false</bool>
-         </property>
-        </widget>
-       </item>
-       <item>
-        <widget class="QPushButton" name="redo_button">
-         <property name="enabled">
-          <bool>false</bool>
-         </property>
-         <property name="text">
-          <string>Redo</string>
-         </property>
-         <property name="autoDefault">
-          <bool>false</bool>
-         </property>
-        </widget>
-       </item>
-      </layout>
      </item>
     </layout>
    </item>

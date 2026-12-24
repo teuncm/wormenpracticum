@@ -23,6 +23,9 @@ class PreferencesView(QWidget):
         self.ui = Ui_PreferencesWindow()
         self.ui.setupUi(self)
 
+        self.start_maximized = QCheckBox("Start maximized")
+        self.ui.formLayout.addRow(self.start_maximized)
+
         self.analysis_scale_spin = QDoubleSpinBox()
         double_spin_helper(
             self.analysis_scale_spin, DEFAULT_ANALYSIS_SCALE_V, 0.000001, 1000, 0.001, decimals=6

@@ -1,6 +1,7 @@
 from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.acquisition.protocol_mapping import LOGICAL_CHANNEL_COUNT
 from app.feature.filter.filter_config import FilterConfig
+from app.feature.nidaq.nidaq_constants import NI_DAQ_STIMULATION_RATE_HZ
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 
@@ -50,8 +51,8 @@ DEFAULT_PULSE_GAP_S = 0.002
 DOUBLE_SPIN_NUM_DECIMALS = 4
 DOUBLE_SPIN_PARSE_ROUND_DECIMALS = 7
 
-# The designer plot and thumbnails share a preview clock independent of the DAQ.
-DESIGN_PREVIEW_RATE_HZ = 50_000
+# Use the output clock for both the designer waveform and its thumbnails.
+DESIGN_PREVIEW_RATE_HZ = NI_DAQ_STIMULATION_RATE_HZ
 
 # Voltage and second magnitudes for pulse segment parameters
 DOUBLE_SPIN_STEP_S = 0.0001

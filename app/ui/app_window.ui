@@ -69,6 +69,7 @@
     <addaction name="actionSave_data"/>
     <addaction name="separator"/>
     <addaction name="actionExport_raw_data"/>
+    <addaction name="actionExport_filtered_data"/>
     <addaction name="separator"/>
     <addaction name="actionExit"/>
    </widget>
@@ -123,6 +124,11 @@
   <action name="actionExport_raw_data">
    <property name="text">
     <string>Export raw data as CSV...</string>
+   </property>
+  </action>
+  <action name="actionExport_filtered_data">
+   <property name="text">
+    <string>Export filtered data as CSV...</string>
    </property>
   </action>
   <action name="actionAbout">

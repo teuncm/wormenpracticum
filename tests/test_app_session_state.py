@@ -199,7 +199,8 @@ def test_loading_recording_confirms_before_replacing_work(tmp_path, monkeypatch,
         app.processEvents()
 
 
-def test_export_preserves_raw_samples_and_unsaved_changes(tmp_path, messages, apply_filter, monkeypatch):
+@pytest.mark.parametrize("kind", ["raw", "filtered"])
+def test_export_preserves_samples_and_unsaved_changes(kind, tmp_path, messages, apply_filter, monkeypatch):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
@@ -212,12 +213,16 @@ def test_export_preserves_raw_samples_and_unsaved_changes(tmp_path, messages, ap
     filtered = model.filtered_data_df
     assert not raw.equals(filtered)
     try:
-        path = tmp_path / "raw.csv"
-        monkeypatch.setattr(data_dialog, "show_export_dialog", lambda: str(path))
+        # A pending filter change must not affect the exported samples.
+        editor.remove_dc.setChecked(False)
+        path = tmp_path / f"{kind}.csv"
+        monkeypatch.setattr(data_dialog, "show_export_dialog", lambda title: str(path))
         title = controller.app_view.windowTitle()
-        controller.app_view.ui.actionExport_raw_data.trigger()
-        assert messages == [("Raw data exported", str(path))]
-        pd.testing.assert_frame_equal(pd.read_csv(path, dtype=float), raw)
+        getattr(controller.app_view.ui, f"actionExport_{kind}_data").trigger()
+        assert messages == [(f"{kind.capitalize()} data exported", str(path))]
+        expected = filtered if kind == "filtered" else raw
+        pd.testing.assert_frame_equal(pd.read_csv(path, dtype=float), expected)
+        pd.testing.assert_frame_equal(model.raw_data_df, raw)
         assert not path.with_suffix(".json").exists()
         assert not _recent_paths(controller)
         assert controller.app_view.windowTitle() == title
@@ -240,7 +245,9 @@ def test_loading_recordings_lists_them_most_recent_first(tmp_path, messages):
         assert actions[2].isSeparator()
         assert view.ui.actionLoad_data.text() == "Load experiment..."
         assert view.ui.actionSave_data.text() == "Save experiment..."
-        assert view.ui.actionExport_raw_data in actions
+        raw_index = actions.index(view.ui.actionExport_raw_data)
+        assert actions[raw_index + 1] == view.ui.actionExport_filtered_data
+        assert actions[raw_index + 1].text() == "Export filtered data as CSV..."
         assert not any("metadata" in action.text().lower() for action in actions)
         assert not view.recent_menu.isEnabled()
         controller.load_experiment_data(str(first))
@@ -343,6 +350,25 @@ def test_analysis_tabs_share_plot_divider():
     finally:
         window.close()
         app.processEvents()
+
+
+def test_start_maximized_overrides_saved_geometry_on_next_launch(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    for expected in (False, True, False):
+        controller = AppController()
+        monkeypatch.setattr(controller.device_poller, "start", lambda: None)
+        try:
+            controller.start()
+            app.processEvents()
+            option = controller.preferences_view.start_maximized
+            assert option.isChecked() == expected
+            assert controller.app_view.isMaximized() == expected
+
+            option.click()
+            assert controller.app_view.isMaximized() == expected
+        finally:
+            controller.app_view.close()
+            app.processEvents()
 
 
 def test_layout_is_restored_after_restart():

@@ -48,28 +48,32 @@ def test_design_shortcuts_work_in_spinboxes_and_are_scoped_to_design():
         field = controller.stimulus_view.ui.nSpinBox
         field.setFocus()
         app.processEvents()
-        undo, redo = window.ui.menuEdit.actions()[:2]
-        ui = controller.stimulus_view.ui
-        assert not ui.undo_button.isEnabled() and not ui.redo_button.isEnabled()
-        assert not undo.isEnabled() and not redo.isEnabled()
+        designer = controller.stimulus_view
+        assert not designer.findChild(QPushButton, "undo_button")
+        assert not designer.findChild(QPushButton, "redo_button")
+        assert not any(a.text() in ("Undo", "Redo") for a in window.ui.menuEdit.actions())
+
+        undo = QKeySequence(QKeySequence.StandardKey.Undo)
+        redo = QKeySequence(QKeySequence.StandardKey.Redo)
         original = field.value()
         field.setValue(original + 1)
-        assert undo.isEnabled()
-        assert undo.text() == "Undo"
-        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.Undo))
+        QTest.keySequence(field, undo)
         assert field.value() == original
-        assert redo.isEnabled()
-        assert redo.text() == "Redo"
-        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.Redo))
+        QTest.keySequence(field, redo)
         assert field.value() == original + 1
-        ui.undo_button.click()
+
+        # The shortcuts also work outside spinboxes, only while Design is visible.
+        designer.stimulus_cards.setFocus()
+        QTest.keySequence(designer.stimulus_cards, undo)
         assert field.value() == original
-        assert not undo.isEnabled() and ui.redo_button.isEnabled()
-        ui.redo_button.click()
-        assert field.value() == original + 1
-        assert undo.isEnabled() and not ui.redo_button.isEnabled()
         window.set_current_tab(controller.preview_view)
-        assert not undo.isVisible() and not redo.isVisible()
+        app.processEvents()
+        QTest.keySequence(window, redo)
+        assert field.value() == original
+        window.set_current_tab(designer)
+        app.processEvents()
+        QTest.keySequence(designer.stimulus_cards, redo)
+        assert field.value() == original + 1
     finally:
         window.deleteLater()
         app.processEvents()
@@ -676,6 +680,13 @@ def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case)
             "test.csv",
         ),
         (
+            "export_filtered_data",
+            "show_export_dialog",
+            "export_csv",
+            "Export filtered data",
+            "test.csv",
+        ),
+        (
             "save_stimulus_state",
             "show_save_json_dialog",
             "write_metadata",
@@ -698,7 +709,7 @@ def test_file_error_names_the_attempted_operation(
     controller = AppController()
     controller.app_model.update_recording(pd.DataFrame({"pin1": [0.0]}), {}, {})
     chosen_path = tmp_path / filename
-    monkeypatch.setattr(data_dialog, chooser, lambda: str(chosen_path))
+    monkeypatch.setattr(data_dialog, chooser, lambda *args: str(chosen_path))
     monkeypatch.setattr(
         data_io, file_operation, lambda *args, **kwargs: "Permission denied."
     )

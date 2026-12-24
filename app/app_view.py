@@ -154,6 +154,7 @@ class AppView(QMainWindow):
     data_clear_requested = Signal()
     data_load_requested = Signal()
     raw_export_requested = Signal()
+    filtered_export_requested = Signal()
     data_save_requested = Signal()
     stimulus_load_requested = Signal()
     stimulus_save_requested = Signal()
@@ -196,6 +197,7 @@ class AppView(QMainWindow):
 
         self.ui.actionLoad_data.triggered.connect(self.data_load_requested.emit)
         self.ui.actionExport_raw_data.triggered.connect(self.raw_export_requested.emit)
+        self.ui.actionExport_filtered_data.triggered.connect(self.filtered_export_requested.emit)
         self.ui.actionNew.triggered.connect(self.new_experiment_requested.emit)
         self.ui.actionClear_data.triggered.connect(self.data_clear_requested.emit)
         self.ui.actionSave_data.triggered.connect(self.data_save_requested.emit)

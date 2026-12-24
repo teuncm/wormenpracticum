@@ -32,7 +32,7 @@ class ProtocolController:
         protocol_view.stimulation_requested.connect(self._change_stimulation)
         protocol_view.recording_requested.connect(self._change_recording)
         protocol_view.record_all_requested.connect(self._set_all_recording_pins)
-        protocol_view.record_free_requested.connect(self._select_free_pins)
+        protocol_view.record_by_stimulation_requested.connect(self._select_by_stimulation)
         protocol_view.sample_rate_changed.connect(self._change_sample_rate)
         app_model.state_changed.connect(self._model_changed)
 
@@ -60,8 +60,10 @@ class ProtocolController:
             self.app_model.protocol_config.with_all_recording_pins(enabled)
         )
 
-    def _select_free_pins(self) -> None:
-        config = self.app_model.protocol_config.with_free_recording_pins()
+    def _select_by_stimulation(self, stimulated: bool) -> None:
+        config = self.app_model.protocol_config.with_recording_pins_by_stimulation(
+            stimulated=stimulated
+        )
         self.app_model.update_protocol_config(config)
 
     def _change_sample_rate(self) -> None:

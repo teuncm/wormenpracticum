@@ -70,11 +70,39 @@ def test_added_pulses_follow_latest_end_with_two_millisecond_gap(monkeypatch):
             tabs = view.ui.segmentTabWidget
             editor = tabs.widget(tabs.count() - 1)
             assert isinstance(editor, PulseTabView)
-            assert editor.spinboxes["start_s"].value() == pytest.approx(expected_start)
+            assert editor.spinboxes["start_s"].value() == pytest.approx(expected_start * 1000)
         assert errors == []
     finally:
         view.close()
         view.deleteLater()
+        app.processEvents()
+
+
+def test_pulse_editor_converts_milliseconds_to_seconds():
+    app = QApplication.instance() or QApplication([])
+    editor = PulseTabView()
+    try:
+        fields = editor.spinboxes
+        assert fields["dur_s"].value() == 0.2
+        for key in ("dur_s", "step_dur_s"):
+            assert fields[key].singleStep() == 0.004
+        editor.monophasic_checkbox.click()
+        for key in ("start_s", "dur_s", "step_start_s", "step_dur_s"):
+            assert fields[key].singleStep() == 0.002
+            assert fields[key].decimals() == 3
+        fields["start_s"].setValue(2.5)
+        fields["dur_s"].setValue(0.35)
+        fields["step_start_s"].setValue(-0.1)
+        fields["step_dur_s"].setValue(0.026)
+        assert editor.to_pulse() == Pulse(
+            0.5, 0.0025, 0.00035, step_start_s=-0.0001, step_dur_s=0.000026,
+            is_monophasic=True,
+        )
+        editor.monophasic_checkbox.click()
+        assert editor.to_pulse().n_samples(500_000) % 2 == 0
+        assert fields["step_dur_s"].value() in (0.024, 0.028)
+    finally:
+        editor.deleteLater()
         app.processEvents()
 
 
@@ -246,6 +274,112 @@ def test_preview_keeps_sequence_scale_and_clamps_step_when_sequence_shrinks():
         app.processEvents()
 
 
+def test_designer_shows_individual_samples_at_close_zoom():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = StimulusView()
+    controller = StimulusController(model, view)
+    try:
+        view.resize(1050, 620)
+        view.show()
+        controller.app_model.update_stim_config(
+            StimulusConfig(0.02, 1.5, [Pulse(0.5, 0.001, 0.002)], n_steps=2)
+        )
+        app.processEvents()
+        box = view.preview_view_box
+        box.setXRange(0.00149, 0.00151, padding=0)
+        left, right = box.viewRange()[0]
+        assert right - left == pytest.approx(20 / 500_000)
+
+        # Switching to All while zoomed must immediately draw samples too.
+        for step in (0, -1):
+            view.stimulus_cards.select_step(step)
+            traces = view.plotWidget.listDataItems()
+            assert len(traces) == 2
+            for trace in traces:
+                assert trace.curve.opacity() == 0
+                stems, dots = trace._sample_items
+                times, values = dots.getData()
+                assert len(times) >= 20
+                np.testing.assert_allclose(np.diff(times), 1 / 500_000)
+                np.testing.assert_allclose(stems.yData[::2], 0)
+                np.testing.assert_allclose(stems.yData[1::2], values)
+
+        box.setXRange(0, 0.02, padding=0)
+        for trace in traces:
+            assert trace.curve.opacity() == 1
+            assert not any(item.isVisible() for item in trace._sample_items)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("handle_name", ["start_handle", "end_handle"])
+def test_drag_fills_only_the_handle_across_zoom_levels(handle_name):
+    app = QApplication.instance() or QApplication([])
+    view = StimulusView()
+    controller = StimulusController(AppModel(), view)
+    try:
+        view.resize(1050, 620)
+        view.show()
+        controller.app_model.update_stim_config(
+            StimulusConfig(0.02, 1.5, [Pulse(0.8, 0.001, 0.002)])
+        )
+        plot = view.plotWidget
+        viewport = plot.viewport()
+        box = view.preview_view_box
+        handle = getattr(view, handle_name)
+
+        def has_drag_fill(image, center):
+            # Grid lines can blend up to 7% white over the rendered handle.
+            rgb = image.pixelColor(center).getRgb()[:3]
+            return rgb == pytest.approx((0, 44, 98), abs=20)
+
+        for span in (None, 0.00032, 0.0002, 0.00016, 0.00004):
+            x = handle.pos().x()
+            if span:
+                box.setXRange(x - span / 2, x + span / 2, padding=0)
+            app.processEvents()
+            press = plot.mapFromScene(handle.scenePos())
+            QTest.mouseMove(viewport, press)
+            idle = viewport.grab().toImage()
+            QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+            pressed = viewport.grab().toImage()
+            assert has_drag_fill(pressed, press)
+
+            # Pressing must fill the interior without changing the outside edge.
+            for dx in range(-9, 10):
+                for dy in range(-9, 10):
+                    distance = (
+                        np.hypot(dx, dy) if handle is view.start_handle else max(abs(dx), abs(dy))
+                    )
+                    pixel = press + QPoint(dx, dy)
+                    if distance <= 4:
+                        assert has_drag_fill(pressed, pixel)
+                    elif distance >= 8:
+                        assert pressed.pixelColor(pixel) == idle.pixelColor(pixel)
+
+            if span == 0.00004:
+                # Check both a dot and the gap beside its stem on the active phase.
+                sign = 1 if handle is view.start_handle else -1
+                for offset, level in ((0.000004, 0.8), (0.000003, 0.4)):
+                    point = box.mapViewToScene(QPointF(x + sign * offset, sign * level))
+                    pixel = plot.mapFromScene(point)
+                    assert pressed.pixelColor(pixel) == idle.pixelColor(pixel)
+
+            target = press + QPoint(40, 15)
+            QTest.mouseMove(viewport, target)
+            center = plot.mapFromScene(handle.scenePos())
+            assert has_drag_fill(viewport.grab().toImage(), center)
+            QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
+            assert not has_drag_fill(viewport.grab().toImage(), center)
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
 def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
@@ -337,7 +471,7 @@ def test_stimulus_cards_share_the_sequence_peak_without_rescaling_the_plot():
         first_card = card_image(0)
         third_card = card_image(2)
         times = view.plotWidget.listDataItems()[0].getOriginalDataset()[0]
-        np.testing.assert_allclose(times, np.arange(500) / 50_000)
+        np.testing.assert_allclose(times, np.arange(5_000) / 500_000)
         assert first_card != third_card
 
         # The largest waveform still fills its card. The first now looks smaller.
@@ -481,7 +615,10 @@ def test_pulse_handles_only_edit_the_first_stimulus():
             -0.1,
             0.001,
         )
-        assert tab.spinboxes["dur_s"].value() == 0.008
+        assert tab.spinboxes["start_s"].value() == 7
+        assert tab.spinboxes["dur_s"].value() == 8
+        assert tab.spinboxes["step_start_s"].value() == 1
+        assert tab.spinboxes["step_dur_s"].value() == 1
 
         tab.spinboxes["dur_s"].setValue(0)
         assert not view.start_handle.isVisible()
@@ -505,10 +642,7 @@ def test_pulse_handles_only_edit_the_first_stimulus():
         app.processEvents()
 
 
-def test_vertical_drag_keeps_the_time_of_a_quantized_pulse(monkeypatch):
-    # At 50 kHz every 0.1 ms editor step is an exact multiple of five samples.
-    # Use a non-aligned clock to exercise the drag offset.
-    monkeypatch.setattr("app.feature.stimulus.stimulus_controller.DESIGN_PREVIEW_RATE_HZ", 49_000)
+def test_drag_snaps_pulse_handles_to_the_output_clock():
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     view = StimulusView()
@@ -518,12 +652,12 @@ def test_vertical_drag_keeps_the_time_of_a_quantized_pulse(monkeypatch):
             StimulusConfig(
                 1.0,
                 1.5,
-                [Pulse(0.1, 0.0005, 0.004, is_monophasic=True)],
+                [Pulse(0.1, 0.00051, 0.004, is_monophasic=True)],
                 n_steps=2,
             )
         )
         handle = view.start_handle
-        assert handle.pos().x() == pytest.approx(24 / 49_000)
+        assert handle.pos().x() == pytest.approx(0.00051)
         end_before = view.end_handle.pos().x()
 
         handle.moving = True
@@ -533,9 +667,16 @@ def test_vertical_drag_keeps_the_time_of_a_quantized_pulse(monkeypatch):
         handle.sigPositionChangeFinished.emit(handle)
 
         pulse = model.stim_generator.stims[0].pulses[0]
-        assert pulse.start_s == pytest.approx(0.0005)
+        assert pulse.start_s == pytest.approx(0.00051)
         assert pulse.amp_v == pytest.approx(0.3)
         assert view.end_handle.pos().x() == pytest.approx(end_before)
+
+        # 0.498 ms must map to sample 249 even with floating-point rounding.
+        handle.dragged.emit(QPointF(0.0004988, 0.3))
+        assert handle.pos().x() == pytest.approx(0.000498)
+        view.end_handle.dragged.emit(QPointF(0.0007006, 0))
+        assert view.end_handle.pos().x() == pytest.approx(0.000700)
+        assert model.stim_config.stim.pulses[0].dur_s == pytest.approx(0.000202)
     finally:
         view.close()
         view.deleteLater()
@@ -568,6 +709,65 @@ def test_toggling_monophasic_redraws_the_pulse_without_refitting_the_plot():
             waveform = view.plotWidget.listDataItems()[0]
             assert np.max(waveform.yData) == pytest.approx(expected_peak)
             assert view.plotWidget.viewRange() == original_range
+    finally:
+        view.close()
+        view.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("handle_name", ["start_handle", "end_handle"])
+def test_handle_hover_cursor_and_drag_share_one_hitbox(monkeypatch, handle_name):
+    monkeypatch.setitem(pg.CONFIG_OPTIONS, "mouseRateLimit", 0)
+    app = QApplication.instance() or QApplication([])
+    view = StimulusView()
+    controller = StimulusController(AppModel(), view)
+    model = controller.app_model
+    original = Pulse(0.8, 0.005, 0.015)
+    model.update_stim_config(StimulusConfig(0.05, 1.5, [original]))
+    try:
+        view.resize(1200, 600)
+        view.show()
+        app.processEvents()
+        plot = view.plotWidget
+        handle = getattr(view, handle_name)
+        center = plot.mapFromScene(handle.scenePos())
+
+        # A near miss inside pyqtgraph's extra click radius must not edit a pulse.
+        plot.scene().setClickRadius(5)
+        viewport = plot.viewport()
+        cursor = handle.cursor().shape()
+        outside = center + QPoint(0, 13)
+        QTest.mouseMove(viewport, center)
+        QTest.mouseMove(viewport, outside)
+        assert not handle.mouseHovering
+        assert viewport.cursor().shape() != cursor
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=outside)
+        QTest.mouseMove(viewport, outside + QPoint(40, 25))
+        assert not handle.moving
+        assert model.stim_config.stim.pulses[0] == original
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=outside + QPoint(40, 25))
+
+        press = center + QPoint(0, 11)
+        target = press + QPoint(40, 25)
+        QTest.mouseMove(viewport, press)
+        assert handle.mouseHovering
+        assert viewport.cursor().shape() == cursor
+        QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=press)
+        QTest.mouseMove(viewport, target)
+        assert viewport.cursor().shape() == cursor
+
+        pulse = model.stim_config.stim.pulses[0]
+        assert handle.moving and pulse != original
+        assert view.start_handle.pos().x() == pytest.approx(pulse.start_s)
+        assert view.start_handle.pos().y() == pytest.approx(pulse.amp_v)
+        assert view.end_handle.pos().x() == pytest.approx(pulse.start_s + pulse.dur_s)
+        assert view.end_handle.pos().y() == 0
+
+        QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
+        assert not handle.moving
+        assert model.stim_config.stim.pulses[0] == pulse
+        controller.history.undo()
+        assert model.stim_config.stim.pulses[0] == original
     finally:
         view.close()
         view.deleteLater()

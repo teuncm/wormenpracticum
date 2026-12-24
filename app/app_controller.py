@@ -113,7 +113,6 @@ class AppController:
         self.stimulus_controller = StimulusController(
             self.app_model, self.stimulus_view
         )
-        self.stimulus_controller.history.install_actions(self.app_view.ui.menuEdit, tabs)
         self.protocol_controller = ProtocolController(
             self.app_model, self.protocol_view, tabs=tabs
         )
@@ -143,6 +142,11 @@ class AppController:
         point_size = cast(int, self.settings.value("ui/font_size", 10, int))
         self.preferences_view.set_font_size(point_size)
         self._apply_font_size(self.preferences_view.font_size())
+
+        with Blocker(self.preferences_view.start_maximized):
+            self.preferences_view.start_maximized.setChecked(
+                bool(self.settings.value("ui/start_maximized", False, bool))
+            )
 
         auto = bool(self.settings.value("ui/analysis_scale_auto", True, bool))
         voltage = cast(float, self.settings.value("ui/analysis_scale_v", DEFAULT_ANALYSIS_SCALE_V, float))
@@ -305,6 +309,7 @@ class AppController:
         self.app_view.closing.connect(self.save_layout)
         self.app_model.recording_changed.connect(self._update_recording_title)
         self.app_view.raw_export_requested.connect(self.export_raw_data)
+        self.app_view.filtered_export_requested.connect(self.export_filtered_data)
 
         self.app_view.new_experiment_requested.connect(self.new_experiment)
         self.app_view.data_clear_requested.connect(self.clear_experiment_data)
@@ -319,6 +324,9 @@ class AppController:
         self.app_view.preferences_requested.connect(self.show_preferences_view)
         self.preferences_view.font_size_changed.connect(
             self.update_font_size_preference
+        )
+        self.preferences_view.start_maximized.toggled.connect(
+            partial(self.settings.setValue, "ui/start_maximized")
         )
         self.preferences_view.pin_spacing_changed.connect(self.update_pin_spacing_preference)
         self.preferences_view.analysis_scale_changed.connect(self.update_analysis_scale_preference)
@@ -350,7 +358,11 @@ class AppController:
     def start(self):
         """Start the application by showing the main view."""
         self.update_nidaq_label()
-        self.app_view.show()
+        # Saved Qt geometry also includes the previous maximized state.
+        if self.preferences_view.start_maximized.isChecked():
+            self.app_view.showMaximized()
+        else:
+            self.app_view.showNormal()
         self.device_poller.start()
 
     def update_nidaq_label(self, *, failure: str | None = None) -> None:
@@ -465,25 +477,33 @@ class AppController:
         self._show_saved_file("Experiment saved", path)
 
     def export_raw_data(self) -> None:
-        """Export the original samples while leaving the active experiment unchanged."""
-        raw = self.app_model.raw_data_df
-        if raw is None:
-            self._show_file_error("Export raw data", "There is no recording to export.")
+        self._export_recording_csv(filtered=False)
+
+    def export_filtered_data(self) -> None:
+        self._export_recording_csv(filtered=True)
+
+    def _export_recording_csv(self, *, filtered: bool) -> None:
+        """Export the current samples without applying pending edits or marking data saved."""
+        kind = "filtered" if filtered else "raw"
+        operation = f"Export {kind} data"
+        data = self.app_model.filtered_data_df if filtered else self.app_model.raw_data_df
+        if data is None:
+            self._show_file_error(operation, "There is no recording to export.")
             return
 
-        filename = data_dialog.show_export_dialog()
+        filename = data_dialog.show_export_dialog(f"{operation} as CSV")
         if not filename:
             return
 
         path = Path(filename).absolute()
         if not path.suffix:
             path = path.with_suffix(".csv")
-        error = data_io.export_csv(path, raw)
+        error = data_io.export_csv(path, data)
         if error:
-            self._show_file_error("Export raw data", error, path)
+            self._show_file_error(operation, error, path)
             return
 
-        self._show_saved_file("Raw data exported", path)
+        self._show_saved_file(f"{kind.capitalize()} data exported", path)
 
     @staticmethod
     def _show_saved_file(title: str, path: Path) -> None:

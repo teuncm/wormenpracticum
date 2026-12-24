@@ -1,6 +1,6 @@
 import pyqtgraph as pg
 from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QCursor, QPainterPath
+from PySide6.QtGui import QCursor, QPainter, QPainterPath, QTransform
 from PySide6.QtWidgets import (
     QDialog,
     QSizePolicy,
@@ -17,6 +17,7 @@ from app.shared.constants import (
 )
 from app.shared.plot_navigation import HorizontalViewBox
 from app.shared.plot_zoom_control import LogarithmicZoomControl
+from app.shared.trace_rendering import RecordingTrace, create_zero_baseline
 from app.shared.view_helpers import (
     Blocker,
     active_plot_item,
@@ -26,6 +27,8 @@ from app.shared.view_helpers import (
     setup_ui_custom,
 )
 from app.ui.generated.stimulus_window import Ui_StimulusWindow
+
+DRAG_COLOR = "#002c62"
 
 
 class PulseTabBar(QTabBar):
@@ -84,13 +87,31 @@ class PulseHandle(pg.TargetItem):
     drag_started = Signal()
     dragged = Signal(QPointF)
 
-    def __init__(self, cursor: Qt.CursorShape, **kwargs):
-        super().__init__(**kwargs)
-        self.setHoverPen(pg.mkPen("#002c62", width=2))
+    def __init__(self, cursor: Qt.CursorShape, *, size: int, symbol: str):
+        # Qt uses shape() for the cursor, hover and mouse grab. Disable the
+        # second drag path that pyqtgraph offers beyond that shape.
+        super().__init__(movable=False, size=size, symbol=symbol, pen="b", brush="w")
+        # Build concentric silhouettes once in logical pixels. The thicker hover
+        # outline grows inward, so the outside edge never changes during a drag.
+        self._outer = self._symbol_path(symbol, size + 1)
+        self._inner = self._symbol_path(symbol, size - 1)
+        self._hover_inner = self._symbol_path(symbol, size - 3)
+        self.setAcceptHoverEvents(True)
+        self.setHoverPen(pg.mkPen(DRAG_COLOR, width=2))
         self.setHoverBrush("#48b4ff")
-        self._pressed_brush = pg.mkBrush("#002c62")
+        self._pressed_brush = pg.mkBrush(DRAG_COLOR)
         self.setCursor(cursor)
         self.setAcceptedMouseButtons(Qt.MouseButton.LeftButton)
+
+    @staticmethod
+    def _symbol_path(symbol: str, diameter: int) -> QPainterPath:
+        path = QPainterPath()
+        radius = diameter / 2
+        if symbol == "o":
+            path.addEllipse(QPointF(), radius, radius)
+        else:
+            path.addRect(-radius, -radius, diameter, diameter)
+        return path
 
     def shape(self) -> QPainterPath:
         """Use a 24-pixel grab area at every zoom level."""
@@ -105,13 +126,28 @@ class PulseHandle(pg.TargetItem):
         return inverse.map(hitbox)
 
     def paint(self, p, *_):
-        # TargetItem normally paints its hitbox. Paint only the original symbol.
-        symbol = super().shape()
-        if symbol is None:
-            return
-        p.setPen(self.currentPen)
-        p.setBrush(self._pressed_brush if self.moving else self.currentBrush)
-        p.drawPath(symbol)
+        # Transform only the anchor. Extreme time-axis scaling otherwise affects
+        # the rasterization of the stroke and fill differently.
+        center = p.worldTransform().map(QPointF())
+        p.save()
+        p.setWorldTransform(QTransform.fromTranslate(center.x(), center.y()))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.moving:
+            p.fillPath(self._outer, self._pressed_brush)
+        else:
+            p.fillPath(self._outer, self.currentPen.brush())
+            inner = self._hover_inner if self.mouseHovering else self._inner
+            p.fillPath(inner, self.currentBrush)
+        p.restore()
+
+    def hoverEvent(self, event):
+        """Ignore pyqtgraph proximity events outside the native hitbox."""
+
+    def hoverEnterEvent(self, event):
+        self.setMouseHover(True)
+
+    def hoverLeaveEvent(self, event):
+        self.setMouseHover(False)
 
     def mousePressEvent(self, event):
         # Accept the press so Qt keeps delivering moves and the cursor during the drag.
@@ -122,9 +158,8 @@ class PulseHandle(pg.TargetItem):
         self.drag_started.emit()
 
     def mouseMoveEvent(self, event):
-        if not self.moving:
-            return
-        self.dragged.emit(self.symbolOffset + self.mapToView(event.pos()))
+        if self.moving:
+            self.dragged.emit(self.symbolOffset + self.mapToView(event.pos()))
 
     def mouseReleaseEvent(self, event):
         if self.moving:
@@ -185,10 +220,10 @@ class StimulusView(QDialog):
         self.ui.rightLayout.addWidget(frame, 1)
         self.plotWidget = plot
         self.start_handle = PulseHandle(
-            Qt.CursorShape.SizeAllCursor, size=13, symbol="o", pen="b", brush="w"
+            Qt.CursorShape.SizeAllCursor, size=13, symbol="o"
         )
         self.end_handle = PulseHandle(
-            Qt.CursorShape.SizeHorCursor, size=12, symbol="s", pen="b", brush="w"
+            Qt.CursorShape.SizeHorCursor, size=12, symbol="s"
         )
         for handle, tooltip in (
             (self.start_handle, "Drag to change pulse start and amplitude"),
@@ -313,22 +348,13 @@ class StimulusView(QDialog):
                 handle.hide()
 
     def draw_zero_line(self):
-        self.plotWidget.addItem(
-            create_guide_line(
-                0, 0, color=pg.getConfigOption("foreground"),
-                width=1, style=Qt.PenStyle.SolidLine, alpha=60
-            )
-        )
+        self.plotWidget.addItem(create_zero_baseline(), ignoreBounds=True)
 
     def update_train_plot(self, plot_data, color, width=1):
-        if plot_data is not None:
-            time_points, voltage_points = plot_data
-            self.plotWidget.plot(
-                time_points,
-                voltage_points,
-                pen=pg.mkPen(color=color, width=width),
-                name="Stimulus",
-            )
+        """Share one baseline across all stimuli and the selected pulse overlay."""
+        trace = RecordingTrace(pen=pg.mkPen(color=color, width=width), show_baseline=False)
+        self.plotWidget.addItem(trace)
+        trace.set_samples(*plot_data)
 
     def draw_segment_bounds(self, start_s: float, end_s: float) -> None:
         """Mark the highlighted pulse's visible start and end."""

@@ -140,11 +140,12 @@ class ProtocolConfig:
             recorded.discard(pin)
         return replace(self, selected_pins=sorted(recorded))
 
-    def with_free_recording_pins(self) -> "ProtocolConfig":
-        """Select the complement of the current stimulation assignments."""
+    def with_recording_pins_by_stimulation(self, *, stimulated: bool) -> "ProtocolConfig":
+        """Record either the stimulated pins or their complement, preserving polarity."""
+        assigned = _channel_set(self.positive_channel) | _channel_set(self.negative_channel)
         pins = [
-            pin for pin in range(1, LOGICAL_CHANNEL_COUNT + 1)
-            if self.stimulation_role(pin) == PinRole.OFF
+            channel + 1 for channel in range(LOGICAL_CHANNEL_COUNT)
+            if (channel in assigned) == stimulated
         ]
         return replace(self, selected_pins=pins)
 

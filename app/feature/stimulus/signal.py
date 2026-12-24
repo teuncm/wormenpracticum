@@ -24,9 +24,13 @@ class Signal(ABC):
 
 def quantize_time_point(time_s: float, sr_hz: float) -> int:
     """Quantize a time point to a sample offset."""
-    sample_offset = math.floor(time_s * sr_hz)
-
-    return sample_offset
+    # A grid-aligned time can multiply back to just below its sample index.
+    # Preserve floor semantics for genuinely fractional sample positions.
+    position = time_s * sr_hz
+    nearest = round(position)
+    if math.isclose(position, nearest, rel_tol=0, abs_tol=1e-9):
+        return nearest
+    return math.floor(position)
 
 
 def get_time_frame_s(

@@ -11,6 +11,7 @@ from app.shared.constants import (
     DESIGN_PREVIEW_RATE_HZ,
     PLOT_HORIZONTAL_PADDING,
 )
+from app.shared.plot_navigation import limit_sample_zoom
 from app.shared.view_helpers import Blocker
 
 
@@ -29,12 +30,6 @@ class StimulusController:
 
     def connect_data_signals(self):
         """Data signals are owned by feature controllers."""
-        ui = self.stimulus_view.ui
-        ui.undo_button.clicked.connect(self.history.undo)
-        ui.redo_button.clicked.connect(self.history.redo)
-        self.history.canUndoChanged.connect(ui.undo_button.setEnabled)
-        self.history.canRedoChanged.connect(ui.redo_button.setEnabled)
-
         self.stimulus_view.stimulus_edited.connect(self._on_view_stim_config_changed)
         self.app_model.stim_config_changed.connect(self._on_model_stim_config_changed)
         self.stimulus_view.stimulus_selection_changed.connect(self.update_plot)
@@ -94,9 +89,9 @@ class StimulusController:
 
         time_bounds = self.app_model.get_x_bounds()
         if not dragging and time_bounds != self._preview_time_bounds:
-            self.stimulus_view.preview_view_box.fit_x(
-                *time_bounds, padding=PLOT_HORIZONTAL_PADDING
-            )
+            box = self.stimulus_view.preview_view_box
+            limit_sample_zoom(box, DESIGN_PREVIEW_RATE_HZ, duration_s=time_bounds[1] - time_bounds[0])
+            box.fit_x(*time_bounds, padding=PLOT_HORIZONTAL_PADDING)
             self._preview_time_bounds = time_bounds
 
     def _drag_pulse_start(self, position: QPointF) -> None:
