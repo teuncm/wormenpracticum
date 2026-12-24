@@ -216,7 +216,8 @@ class StimulusCards(QListView):
         self.setMouseTracking(True)
         self.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.entered.connect(lambda _: self.viewport().setCursor(Qt.CursorShape.PointingHandCursor))
-        self.viewportEntered.connect(self.viewport().unsetCursor)
+        # Resolve the Qt-owned viewport at signal time so PySide needn't register a slot on it.
+        self.viewportEntered.connect(lambda: self.viewport().unsetCursor())
         self.setIconSize(self._cards.thumbnail_size)
         self.selectionModel().currentChanged.connect(self._step_changed)
         self._cards.modelReset.connect(self._update_card_size)
