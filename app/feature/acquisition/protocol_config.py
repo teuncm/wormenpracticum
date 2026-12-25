@@ -37,6 +37,7 @@ class ProtocolConfig:
     negative_channel: int | list[int]
     selected_pins: list[int]
     sample_rate_divider: int
+    hold_negative_at_zero: bool
 
     def __init__(
         self,
@@ -44,7 +45,11 @@ class ProtocolConfig:
         negative_channel: int | list[int],
         selected_pins: list[int],
         sample_rate_divider: int = 1,
+        hold_negative_at_zero: bool = False,
     ):
+        if not isinstance(hold_negative_at_zero, bool):
+            raise TypeError("Negative output mode must be a boolean.")
+        self.hold_negative_at_zero = hold_negative_at_zero
         positive = _channel_set(positive_channel)
         negative = _channel_set(negative_channel) - positive
         self.positive_channel = _channel_selection(positive)

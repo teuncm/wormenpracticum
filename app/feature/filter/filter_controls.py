@@ -296,7 +296,7 @@ class FilterControls(QWidget):
             control.setEnabled(available)
 
         self.show_status(
-            "" if available else "Record data or load an experiment."
+            "" if available else "Record data or load a recording."
         )
 
     def show_status(self, message: str) -> None:

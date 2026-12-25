@@ -30,7 +30,7 @@ def test_io_sweep_aligns_biphasic_artifacts_and_delays_responses(
     delay = metadata["io_stimulus"]["response_delay_samples"]
     rate = metadata["sample_rate_hz"]
     assert delay == quantize_time_point(delay_s, rate)
-    pulse = payload["experiment_config"]["stim_config"]["pulses"][0]
+    pulse = payload["recording_config"]["stim_config"]["pulses"][0]
     assert not pulse["is_monophasic"]
     assert quantize_time_point(pulse["start_s"], rate) == start
     assert quantize_time_point(pulse["dur_s"], rate) == end - start
@@ -58,7 +58,7 @@ def test_io_sweep_aligns_biphasic_artifacts_and_delays_responses(
 
 def test_saved_io_sweep_gives_a_threshold_of_point_six_volts(tmp_path):
     path = write_io_recording(tmp_path / "io_stimulus.worm")
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
     metadata, config = recording.metadata, recording.config

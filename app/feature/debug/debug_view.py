@@ -45,8 +45,8 @@ class DebugView(QWidget):
         ("stim_config", "Stimulus"),
         ("protocol_config", "Protocol"),
         ("filter_config", "Filter"),
-        ("experiment_config", "Experiment config"),
-        ("experiment_metadata", "Metadata"),
+        ("recording_config", "Recording config"),
+        ("recording_metadata", "Metadata"),
     )
 
     def __init__(self, app_model: AppModel):
@@ -209,6 +209,6 @@ class DebugView(QWidget):
             "stim_config": asdict(self.app_model.stim_config),
             "protocol_config": asdict(self.app_model.protocol_config),
             "filter_config": asdict(self.app_model.filter_config),
-            "experiment_config": self.app_model.experiment_config,
-            "experiment_metadata": self.app_model.experiment_metadata,
+            "recording_config": self.app_model.recording_config,
+            "recording_metadata": self.app_model.recording_metadata,
         }

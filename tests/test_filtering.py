@@ -601,7 +601,7 @@ def test_filter_tab_reprocesses_raw_recording_and_can_restore_it(apply_filter):
         assert model.filtered_data_df is not None
         assert not model.filtered_data_df.equals(original)
 
-        model.clear_experiment_data()
+        model.clear_recording()
         assert not controls.smoothing_enabled.isEnabled()
     finally:
         view.close()
@@ -686,7 +686,7 @@ def test_cutoff_drag_respects_auto_apply(auto_apply, apply_filter):
         assert filtered is not None
         assert model.raw_data_df is not None
         pd.testing.assert_frame_equal(model.raw_data_df, original)
-        model.clear_experiment_data()
+        model.clear_recording()
         assert not controls.cutoff_slider.isEnabled()
     finally:
         view.close()

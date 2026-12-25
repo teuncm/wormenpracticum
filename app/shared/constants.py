@@ -41,7 +41,8 @@ DEFAULT_DUR_S = 0.01
 # Adjacent pin distance used by the original MATLAB speed calculation.
 DEFAULT_PIN_SPACING_MM = 3.0
 
-# Default pulse duration (0.2 ms).
+# Shared by the initial design and newly added pulses.
+DEFAULT_PULSE_AMP_V = 0.5
 DEFAULT_PULSE_DUR_S = 0.0002
 
 # Gap between newly added pulses (2 ms).
@@ -82,7 +83,7 @@ DEFAULT_STIMULUS_CONFIG = StimulusConfig(
     n_steps=10,
     pulses=[
         Pulse(
-            amp_v=1.0,
+            amp_v=DEFAULT_PULSE_AMP_V,
             start_s=0.001,
             dur_s=DEFAULT_PULSE_DUR_S,
         ),

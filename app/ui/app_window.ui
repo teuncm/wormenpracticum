@@ -108,17 +108,17 @@
   </action>
   <action name="actionClear_data">
    <property name="text">
-    <string>Clear data</string>
+    <string>Clear recording</string>
    </property>
   </action>
   <action name="actionLoad_data">
    <property name="text">
-    <string>Load experiment...</string>
+    <string>Load recording...</string>
    </property>
   </action>
   <action name="actionSave_data">
    <property name="text">
-    <string>Save experiment...</string>
+    <string>Save recording...</string>
    </property>
   </action>
   <action name="actionExport_raw_data">

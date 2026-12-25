@@ -36,7 +36,7 @@ def gen_noisy_propagation(
 
     # Leave a short baseline before each pulse. Electrical pickup is synchronous
     # across pins, whereas the generated peak and trough travel along the array.
-    pulse = payload["experiment_config"]["stim_config"]["pulses"][0]
+    pulse = payload["recording_config"]["stim_config"]["pulses"][0]
     pulse["start_s"] = pulse_start_s
     onset = quantize_time_point(pulse["start_s"], rate)
     local_ms = (np.arange(size) - onset) * 1000 / rate
@@ -92,7 +92,7 @@ def write_noisy_propagation(
     stimulus_count: int = 10,
     high_noise: bool = False,
 ) -> Path:
-    """Save a noisy .worm experiment."""
+    """Save a noisy .worm recording."""
     if output is None:
         output = HIGH_NOISE_OUTPUT if high_noise else DEFAULT_OUTPUT
     data, payload = gen_noisy_propagation(

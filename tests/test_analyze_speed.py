@@ -32,7 +32,7 @@ def test_speed_shows_one_stimulus_across_all_pins_with_total_amplitude(speed_ana
     data, payload = gen_dummy_recording(0.02, 3, 4)
     original = data.copy()
     size = payload["metadata"]["samples_per_stimulus"]
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert view.ui.stimulusComboBox.count() == 3
     assert len(view.curves) == len(view.pin_labels) == 16
     view.ui.stimulusComboBox.setCurrentIndex(1)
@@ -94,7 +94,7 @@ def test_speed_timing_and_distance_respect_missing_and_unusable_pins(speed_analy
     del metadata[
         "column_to_pin"
     ]  # Legacy CSV channel names still identify physical pins.
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
     times_ms = data["t_(s)"].to_numpy() * 1000
 
     assert [label.toPlainText() for label in view.pin_labels] == [
@@ -180,7 +180,7 @@ def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):
         columns={"ai7_(V)": "unknown"}
     )
     data["ai7_(V)"] = data["unknown"]
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
 
     assert len(view.curves) == 2
     np.testing.assert_allclose(view.timing_points.getData()[0], [0.021])
@@ -194,9 +194,9 @@ def test_speed_does_not_assign_distances_to_unlabeled_channels(speed_analysis):
 def test_speed_clears_traces_for_invalid_recordings(speed_analysis, metadata_change):
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     payload["metadata"].update(metadata_change)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert not view.curves
     assert not view.pin_labels
     assert not view.ui.stimulusComboBox.isEnabled()
@@ -206,13 +206,13 @@ def test_speed_clears_traces_for_invalid_recordings(speed_analysis, metadata_cha
 def test_speed_resets_selection_for_shorter_recording_and_clears(speed_analysis):
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.ui.stimulusComboBox.setCurrentIndex(2)
     data, payload = gen_dummy_recording(0.02, 1, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert view.ui.stimulusComboBox.currentIndex() == 0
     assert len(view.curves) == 16
-    model.clear_experiment_data()
+    model.clear_recording()
     assert not view.curves
     assert not view.pin_labels
     assert not view.ui.stimulusComboBox.isEnabled()
@@ -234,7 +234,7 @@ def test_speed_extrema_checkboxes_keep_offsets_and_report_raw_voltage(
                 np.resize([0.2, 0.2, -0.6, -0.6], size),
             ]
         ) * (pin + 1)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     pin_spacing = 2.4 * 0.8 * 16
     assert view.display_options.minimum.isChecked() and view.display_options.maximum.isChecked()
     curves = list(view.curves)
@@ -275,10 +275,10 @@ def test_speed_extrema_skip_nonfinite_pins_and_clear_with_recording(speed_analys
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data["ai0_(V)"] = np.nan
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert len(view.peak_markers.points()) == 30
     assert all(point.data()["pin"] != "Pin 1" for point in view.peak_markers.points())
-    model.clear_experiment_data()
+    model.clear_recording()
     assert len(view.peak_markers.points()) == 0
     assert view.display_options.minimum.isEnabled()
     assert view.display_options.maximum.isEnabled()
@@ -287,7 +287,7 @@ def test_speed_extrema_skip_nonfinite_pins_and_clear_with_recording(speed_analys
 def test_speed_amplitude_uses_total_span_and_preserves_time_zoom(speed_analysis):
     model, view, _ = speed_analysis
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.plot_widget.setXRange(0.001, 0.005, padding=0)
     previous_x_range = view.plot_widget.viewRange()[0]
 

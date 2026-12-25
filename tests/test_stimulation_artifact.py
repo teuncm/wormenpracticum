@@ -38,11 +38,11 @@ def test_positive_artifact_precedes_each_wave_by_constant_delay(divider):
             assert samples.min() == pytest.approx(-0.005)
 
 
-def test_artifact_experiment_load_into_analysis(tmp_path):
+def test_artifact_recording_load_into_analysis(tmp_path):
     path = write_artifact_recording(
         tmp_path / "artifact.worm", stimulus_count=2
     )
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
     metadata, config = recording.metadata, recording.config

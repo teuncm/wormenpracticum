@@ -30,6 +30,7 @@ class ProtocolController:
             self._preview_draw = DeferredTabDraw(self._draw_stimulus_preview, page, tabs)
 
         protocol_view.stimulation_requested.connect(self._change_stimulation)
+        protocol_view.hold_negative_at_zero.toggled.connect(self._hold_negative_at_zero)
         protocol_view.recording_requested.connect(self._change_recording)
         protocol_view.record_all_requested.connect(self._set_all_recording_pins)
         protocol_view.record_by_stimulation_requested.connect(self._select_by_stimulation)
@@ -49,6 +50,11 @@ class ProtocolController:
 
     def _change_stimulation(self, pin: int, role: int) -> None:
         config = self.app_model.protocol_config.with_stimulation_role(pin, PinRole(role))
+        self.app_model.update_protocol_config(config)
+
+    def _hold_negative_at_zero(self, enabled: bool) -> None:
+        """Retain the selected hardware route when the inverted waveform is disabled."""
+        config = replace(self.app_model.protocol_config, hold_negative_at_zero=enabled)
         self.app_model.update_protocol_config(config)
 
     def _change_recording(self, pin: int, enabled: bool) -> None:

@@ -31,7 +31,7 @@ def preview_recording():
 def test_preview_mouse_navigates_only_within_the_visible_time_span(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 5, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.ui.stimuliLineEdit.setText("2,4")
     view.ui.stimuliLineEdit.editingFinished.emit()
     view.resize(1000, 500)
@@ -92,7 +92,7 @@ def test_preview_zoom_preserves_pin_layout_and_uses_filtered_traces(
 ):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
 
     lower, upper = view.plot_widget.viewRange()[1]
     span = upper - lower
@@ -145,7 +145,7 @@ def test_preview_uses_physical_pin_order_and_trace_offsets(preview_recording):
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data[["t_(s)", "ai15_(V)", "ai0_(V)"]]
     metadata = payload["metadata"] | {"column_to_pin": {"ai15_(V)": 16, "ai0_(V)": 1}}
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
     assert [label.toPlainText() for label in view.pin_labels] == ["1", "16"]
     assert view.curves[1].pos().y() == view.pin_labels[1].pos().y() > 0
     np.testing.assert_allclose(
@@ -167,11 +167,11 @@ def test_preview_keeps_traces_without_stimulus_metadata_and_clears(preview_recor
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data[["t_(s)", "ai0_(V)"]]
     data["ai0_(V)"] = 2.5
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert len(view.curves) == 1
     assert view.plot_widget.viewRange()[1] == pytest.approx((-3.0, 3.0))
 
-    model.clear_experiment_data()
+    model.clear_recording()
     assert not view.curves
     assert not view.pin_labels
     assert not view.onset_lines
@@ -181,7 +181,7 @@ def test_preview_keeps_traces_without_stimulus_metadata_and_clears(preview_recor
 def test_preview_selects_pins_and_stimuli_without_bridging_gaps(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
 
     view.ui.pinsLineEdit.setText("2, 1")
     view.ui.pinsLineEdit.editingFinished.emit()
@@ -216,7 +216,7 @@ def test_preview_stimulus_selection_fits_selected_timespan(
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 4, 4)
     data["t_(s)"] += 5.0
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     metadata = payload["metadata"]
     duration = metadata["samples_per_stimulus"] / metadata["sample_rate_hz"]
     start = 5.0 + (first - 1) * duration
@@ -237,7 +237,7 @@ def test_preview_stimulus_selection_fits_selected_timespan(
 def test_preview_selector_errors_keep_last_view_and_refresh_intersects(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.ui.pinsLineEdit.setText("1-2")
     view.ui.pinsLineEdit.editingFinished.emit()
     view.ui.stimuliLineEdit.setText("1,3")
@@ -255,7 +255,7 @@ def test_preview_selector_errors_keep_last_view_and_refresh_intersects(preview_r
     model.update_recording(
         shorter,
         {**shorter_payload["metadata"], "column_to_pin": {"ai0_(V)": 1}},
-        shorter_payload["experiment_config"],
+        shorter_payload["recording_config"],
     )
     assert len(view.curves) == 1
     assert len(view.onset_lines) == 1
@@ -299,14 +299,14 @@ def test_preview_onsets_use_saved_boundaries_and_toggle_without_rescaling(
     view.ui.stimuliLineEdit.editingFinished.emit()
     assert [line.value() for line in view.onset_lines] == pytest.approx(starts[[0, 2]])
 
-    model.clear_experiment_data()
+    model.clear_recording()
     assert not view.onset_lines
 
 
 def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
 
     view.ui.pinsLineEdit.setText("3-4")
     view.ui.pinsLineEdit.editingFinished.emit()
@@ -320,7 +320,7 @@ def test_preview_pin_subset_uses_lowest_displayed_pin_as_reference(preview_recor
 def test_stimulus_selection_reuses_trace_items_and_shows_new_samples(preview_recording):
     model, view, _ = preview_recording
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     size = payload["metadata"]["samples_per_stimulus"]
     curves = list(view.curves)
     labels = list(view.pin_labels)

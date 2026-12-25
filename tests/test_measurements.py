@@ -71,7 +71,7 @@ def _biphasic_recording(positive, negative):
     samples[:, 2] = positive
     samples[:, 3] = -np.asarray(negative)
     data["ai0_(V)"] = samples.ravel()
-    return data, metadata, payload["experiment_config"]
+    return data, metadata, payload["recording_config"]
 
 
 def _select_window_after_artifact(view, metadata):
@@ -163,7 +163,7 @@ def test_speed_times_the_selected_measurement(analysis_view, set_detection_bound
     metadata = payload["metadata"]
     del metadata["column_to_pin"]
     set_detection_bounds(view)
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
     times_ms = data["t_(s)"].to_numpy() * 1000
 
     selector = view.measurement_selector

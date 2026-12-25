@@ -129,9 +129,9 @@ class Ui_AppWindow(object):
     def retranslateUi(self, AppWindow):
         AppWindow.setWindowTitle(QCoreApplication.translate("AppWindow", u"Wormenpracticum", None))
         self.actionFiltering.setText(QCoreApplication.translate("AppWindow", u"Filtering...", None))
-        self.actionClear_data.setText(QCoreApplication.translate("AppWindow", u"Clear data", None))
-        self.actionLoad_data.setText(QCoreApplication.translate("AppWindow", u"Load experiment...", None))
-        self.actionSave_data.setText(QCoreApplication.translate("AppWindow", u"Save experiment...", None))
+        self.actionClear_data.setText(QCoreApplication.translate("AppWindow", u"Clear recording", None))
+        self.actionLoad_data.setText(QCoreApplication.translate("AppWindow", u"Load recording...", None))
+        self.actionSave_data.setText(QCoreApplication.translate("AppWindow", u"Save recording...", None))
         self.actionExport_raw_data.setText(QCoreApplication.translate("AppWindow", u"Export raw data as CSV...", None))
         self.actionExport_filtered_data.setText(QCoreApplication.translate("AppWindow", u"Export filtered data as CSV...", None))
         self.actionAbout.setText(QCoreApplication.translate("AppWindow", u"About", None))

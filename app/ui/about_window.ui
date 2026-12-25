@@ -42,6 +42,15 @@ Hardware
 • NI multifunction data acquisition device with NI-DAQmx
 • 16 single-ended analog inputs, 2 analog outputs, digital pin routing on ports 0 and 2
 
+Bipolar stimulation (electrode arrangement)
+• The two selected pins form an electrode pair. By default, the DAQ drives them in opposition.
+• Amplitude is per output. A 0.5 V setting commands +0.5 V and −0.5 V, a 1 V difference.
+• Hold at 0 V keeps the negative pin connected and sets its output to zero.
+
+Pulse shape
+• Biphasic (default) pulses have two equal phases of opposite polarity.
+• Monophasic pulses keep one polarity for the entire pulse.
+
 Filter types (SciPy)
 • Polarity inversion reverses the voltage sign on all pins
 • Gaussian smoothing uses a centred kernel with standard deviation in ms

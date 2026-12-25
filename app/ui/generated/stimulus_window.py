@@ -109,7 +109,7 @@ class Ui_StimulusWindow(object):
         StimulusWindow.setWindowTitle(QCoreApplication.translate("StimulusWindow", u"Stimulus Editor", None))
         self.title_stimulus.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus designer", None))
         self.nLabel.setText(QCoreApplication.translate("StimulusWindow", u"Number of stimuli", None))
-        self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (s)", None))
+        self.durLabel.setText(QCoreApplication.translate("StimulusWindow", u"Stimulus duration (ms)", None))
         self.add_pulse_button.setText(QCoreApplication.translate("StimulusWindow", u"Add pulse", None))
     # retranslateUi
 

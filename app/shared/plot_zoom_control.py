@@ -14,7 +14,7 @@ class LogarithmicZoomControl(QWidget):
     zoomChanged = Signal(float)
 
     def __init__(
-        self, minimum: float, maximum: float, *, start_at_maximum: bool = False
+        self, minimum: float = 1, maximum: float = ANALYSIS_MAX_ZOOM, *, start_at_maximum: bool = False
     ) -> None:
         super().__init__()
         self._minimum = minimum

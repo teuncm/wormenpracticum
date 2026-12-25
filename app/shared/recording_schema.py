@@ -46,10 +46,10 @@ class FileDetails:
         datetime.fromisoformat(self.saved_at)
 
     @classmethod
-    def current(cls, experiment: Path) -> "FileDetails":
+    def current(cls, recording: Path) -> "FileDetails":
         return cls(
-            experiment.with_suffix(".csv").name,
-            experiment.with_suffix(".json").name,
+            recording.with_suffix(".csv").name,
+            recording.with_suffix(".json").name,
             datetime.now().astimezone().isoformat(),
             getpass.getuser(),
             software_version(),

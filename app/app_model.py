@@ -39,7 +39,7 @@ class Change(Flag):
 
 
 @dataclass(frozen=True, eq=False)
-class _Experiment:
+class _Recording:
     """Replace the entire snapshot before any synchronous Qt slot can run."""
 
     generator: StimulusGenerator
@@ -59,7 +59,7 @@ def _frame_snapshot(frame: pd.DataFrame | None) -> pd.DataFrame | None:
 
 
 class AppModel(Model):
-    """Own the experiment. Only model methods may replace committed state."""
+    """Own the recording. Only model methods may replace committed state."""
 
     # Multi-section subscribers receive one notification, even on import or reset.
     state_changed = Signal(object)
@@ -75,15 +75,15 @@ class AppModel(Model):
         super().__init__()
         self.analysis = AnalysisModel(self)
         self._layout = RecordingLayout.from_recording(None, {}, {})
-        self._state = _Experiment(
+        self._state = _Recording(
             StimulusGenerator(copy.deepcopy(DEFAULT_STIMULUS_CONFIG)),
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
             copy.deepcopy(DEFAULT_FILTER_CONFIG),
         )
         self._reset_save_points(self._state)
 
-    def _reset_save_points(self, state: _Experiment) -> None:
-        """A new experiment starts clean without keeping any old sample buffers."""
+    def _reset_save_points(self, state: _Recording) -> None:
+        """A new recording starts clean without keeping any old sample buffers."""
         self._raw_unsaved = False
         self._saved_design = state.generator.config
         self._saved_protocol = state.protocol
@@ -91,7 +91,7 @@ class AppModel(Model):
         self._saved_analysis = self.analysis.snapshot(DEFAULT_FILTER_CONFIG)
 
     def recording_settings(self) -> AnalysisSettings:
-        """Only the filters that produced the plotted samples belong in the experiment."""
+        """Only the filters that produced the plotted samples belong in the recording."""
         return self.analysis.snapshot(self.applied_filter_config or DEFAULT_FILTER_CONFIG)
 
     @property
@@ -151,11 +151,11 @@ class AppModel(Model):
         return self._state.filters
 
     @property
-    def experiment_config(self) -> dict:
+    def recording_config(self) -> dict:
         return copy.deepcopy(self._state.config)
 
     @property
-    def experiment_metadata(self) -> dict:
+    def recording_metadata(self) -> dict:
         return copy.deepcopy(self._state.metadata)
 
     @property
@@ -178,7 +178,7 @@ class AppModel(Model):
         """Return the layout shared by all analysis views for this recording."""
         return self._layout
 
-    def _commit(self, state: _Experiment, changes: Change) -> None:
+    def _commit(self, state: _Recording, changes: Change) -> None:
         """Publish a complete snapshot before notifying any interested section."""
         if not changes:
             return
@@ -214,7 +214,7 @@ class AppModel(Model):
             self.recording_metadata_changed.emit(copy.deepcopy(state.metadata))
 
     def export_state(self) -> dict:
-        """Export editable experiment settings using the existing JSON keys."""
+        """Export editable recording settings using the existing JSON keys."""
         return {
             "stim_config": self.stim_config.to_dict(),
             "protocol_config": asdict(self.protocol_config),
@@ -222,11 +222,11 @@ class AppModel(Model):
         }
 
     @model_update
-    def new_experiment(self) -> None:
+    def new_recording(self) -> None:
         """Reset the design and recording together, retaining the user voltage limit."""
         design = DEFAULT_STIMULUS_CONFIG.to_dict()
         design["limit_v"] = self.stim_config.limit_v
-        state = _Experiment(
+        state = _Recording(
             StimulusGenerator(StimulusConfig.from_dict(design)),
             copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
             copy.deepcopy(DEFAULT_FILTER_CONFIG),
@@ -265,7 +265,7 @@ class AppModel(Model):
 
         self._commit(candidate, changes)
 
-    def clear_experiment_data(self) -> None:
+    def clear_recording(self) -> None:
         self.update_recording(None)
 
     @model_update
@@ -286,7 +286,7 @@ class AppModel(Model):
 
     @model_update
     def restore_recording(
-        self, raw: pd.DataFrame, document: RecordingDocument, *, experiment_file: str | None = None
+        self, raw: pd.DataFrame, document: RecordingDocument, *, recording_file: str | None = None
     ) -> None:
         """Compute from raw samples before publishing any loaded settings or plots."""
         document.recording.validate_frame(raw)
@@ -297,8 +297,8 @@ class AppModel(Model):
         # invalidates results belonging to the previous recording only.
         state = replace(self._state, raw=_frame_snapshot(raw), filtered=raw, applied=None)
         metadata = document.metadata
-        if experiment_file is not None:
-            metadata["experiment_file"] = experiment_file
+        if recording_file is not None:
+            metadata["recording_file"] = recording_file
         state = self._with_layout(state, metadata, document.config)
         filtered = filter_recording(raw, filters, state.rate_hz)
         state = replace(state, filtered=filtered, filters=filters, applied=filters)
@@ -308,7 +308,7 @@ class AppModel(Model):
         self._commit(state, Change.RECORDING | Change.FILTER | Change.ANALYSIS)
 
     @staticmethod
-    def _with_layout(state: _Experiment, metadata: dict, config: dict) -> _Experiment:
+    def _with_layout(state: _Recording, metadata: dict, config: dict) -> _Recording:
         """Invalidate clock-dependent samples when attaching a different clock."""
         if not isinstance(metadata, dict) or not isinstance(config, dict):
             raise TypeError("Recording metadata and configuration must be objects.")

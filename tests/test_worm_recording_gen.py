@@ -43,7 +43,7 @@ def test_generated_recording_layout_and_stimulus_boundaries(stimulus_count, divi
             np.testing.assert_allclose(actual, first * (step + 1), atol=1e-14)
 
     # The stored stimulus settings reconstruct exactly the same sample timeline.
-    config = dict(payload["experiment_config"]["stim_config"])
+    config = dict(payload["recording_config"]["stim_config"])
     config["pulses"] = [Pulse(**pulse) for pulse in config["pulses"]]
     generator = StimulusGenerator(StimulusConfig(**config))
     waveform, times = generator.sample_all(rate)
@@ -74,7 +74,7 @@ def test_invalid_recording_parameters(kwargs):
 def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     app = QApplication.instance() or QApplication([])
     path = write_dummy_recording(tmp_path / "input" / "synthetic.worm", 0.01, 3, 4)
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     expected_data, document = result
     expected_payload = document.to_dict()
@@ -87,16 +87,16 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
     )
     controller = AppController()
     try:
-        controller.load_experiment_data()
+        controller.load_recording()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, expected_data)
-        assert controller.app_model.experiment_metadata == document.metadata | {"experiment_file": path.name}
-        assert controller.app_model.experiment_config == document.config
+        assert controller.app_model.recording_metadata == document.metadata | {"recording_file": path.name}
+        assert controller.app_model.recording_config == document.config
         controller.app_model.update_stim_config(StimulusConfig(0.2, 3.0, [], n_steps=7))
         output_path = tmp_path / "resaved.worm"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(output_path))
-        controller.save_experiment_data()
-        saved_result = data_io.read_experiment(output_path)
+        controller.save_recording()
+        saved_result = data_io.read_recording(output_path)
         assert not isinstance(saved_result, str), saved_result
         saved_data, saved_document = saved_result
         pd.testing.assert_frame_equal(saved_data, expected_data)
@@ -113,7 +113,7 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
 def test_csv_precision_round_trip(tmp_path):
     expected, _ = gen_dummy_recording(0.05, 4, 1)
     path = write_dummy_recording(tmp_path / "precision.worm", 0.05, 4, 1)
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     actual, document = result
     np.testing.assert_allclose(
@@ -143,8 +143,8 @@ def test_generator_cli(tmp_path):
         check=True,
     )
     assert "Wrote" in result.stdout
-    experiment = data_io.read_experiment(output_path)
-    assert not isinstance(experiment, str), experiment
-    data, document = experiment
+    recording = data_io.read_recording(output_path)
+    assert not isinstance(recording, str), recording
+    data, document = recording
     assert data.shape == (156, 17)
     assert document.recording.stimulus_count == 2

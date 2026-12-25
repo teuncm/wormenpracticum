@@ -17,7 +17,7 @@ from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared.constants import DEFAULT_STIMULUS_CONFIG
-from app.shared.data_io import read_experiment, write_experiment
+from app.shared.data_io import read_recording, write_recording
 from app.shared.recording_metadata import build_recording_metadata
 from app.shared.recording_schema import FileDetails, RecordingDocument
 
@@ -26,8 +26,11 @@ LIMITS = DeviceLimits(250000, 250000, 0, 833333, 0)
 
 @pytest.mark.parametrize("duration", [0.5, 0.0])
 @pytest.mark.parametrize("divider", [1, 4])
-@pytest.mark.parametrize("pins", [[], [2], [2, 11, 16], [5, 9]])
-def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
+@pytest.mark.parametrize(
+    ("pins", "hold_zero"),
+    [([], False), ([2], False), ([2, 11, 16], False), ([5, 9], False), ([5, 9], True)],
+)
+def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins, hold_zero):
     monkeypatch.setattr(module.getpass, "getuser", lambda: "lab-user")
     generator = StimulusGenerator(
         StimulusConfig(
@@ -51,6 +54,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
         protocol_config=ProtocolConfig(
             positive_channel=4,
             negative_channel=8,
+            hold_negative_at_zero=hold_zero,
             selected_pins=pins,
             sample_rate_divider=divider,
         ),
@@ -115,7 +119,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     np.testing.assert_array_equal(output[:, [0, -1]], 0.0)
     for index, step in enumerate(output[0].reshape(10, -1)):
         np.testing.assert_allclose(step[1:-1], 0.1 * (index + 1))
-    np.testing.assert_array_equal(output[1], -output[0])
+    np.testing.assert_array_equal(output[1], 0.0 if hold_zero else -output[0])
     assert ao.out_stream.output_buf_size == 10 * output_step
     for task, clock, size in ((ai, rate, n_samples), (ao, 500_000, output_step * 10)):
         timing = task.timing.cfg_samp_clk_timing.call_args.kwargs
@@ -163,6 +167,7 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins):
     }
     assert config["stim_config"] == generator.config.to_dict()
     assert config["protocol_config"]["sample_rate_divider"] == divider
+    assert config["protocol_config"]["hold_negative_at_zero"] is hold_zero
 
 
 @pytest.mark.parametrize(
@@ -287,7 +292,7 @@ def test_reservation_failure_leaves_routing_and_output_untouched(monkeypatch):
         task.start.assert_not_called()
 
 
-def test_fractional_scans_survive_experiment_round_trip(tmp_path):
+def test_fractional_scans_survive_recording_round_trip(tmp_path):
     generator = StimulusGenerator(DEFAULT_STIMULUS_CONFIG)
     plan = CapturePlan.from_config(ProtocolConfig(0, 1, list(range(3, 17))), generator)
     assert plan.output_step == 10_000
@@ -333,13 +338,13 @@ def test_fractional_scans_survive_experiment_round_trip(tmp_path):
         len(data),
         plan.rate,
     )
-    assert write_experiment(path, data, document) is None
-    loaded = read_experiment(path)
+    assert write_recording(path, data, document) is None
+    loaded = read_recording(path)
     assert not isinstance(loaded, str)
     raw, saved = loaded
     restored = RecordingLayout.from_recording(raw, saved.metadata, saved.config)
     responses = restored.responses(raw["t_(s)"].to_numpy(), raw["ai2_(V)"].to_numpy())
-    assert restored.voltages == (1.0,) * 10
+    assert restored.voltages == (0.5,) * 10
     for index, response in enumerate(responses):
         assert response.start_s == pytest.approx(index * 0.02)
         assert response.times_s[0] >= response.start_s - 1e-12

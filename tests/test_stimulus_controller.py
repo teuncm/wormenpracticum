@@ -22,7 +22,7 @@ from app.shared.view_helpers import active_plot_item
 
 def test_default_design_has_one_fixed_pulse():
     pulse, = AppModel().stim_config.stim.pulses
-    assert pulse == Pulse(amp_v=1.0, start_s=0.001, dur_s=0.0002)
+    assert pulse == Pulse(amp_v=0.5, start_s=0.001, dur_s=0.0002)
 
 
 @pytest.mark.parametrize(("saved_limit", "user_limit"), [(0.5, 1.5), (2.0, 1.5), (0.5, 1.25)])
@@ -89,12 +89,19 @@ def test_pulse_editor_converts_milliseconds_to_seconds():
     try:
         fields = editor.spinboxes
         assert fields["dur_s"].value() == 0.2
-        for key in ("dur_s", "step_dur_s"):
-            assert fields[key].singleStep() == 0.004
-        editor.monophasic_checkbox.click()
-        for key in ("start_s", "dur_s", "step_start_s", "step_dur_s"):
-            assert fields[key].singleStep() == 0.002
-            assert fields[key].decimals() == 3
+
+        for monophasic in (False, True):
+            editor.monophasic_checkbox.setChecked(monophasic)
+            for key in ("start_s", "dur_s", "step_start_s", "step_dur_s"):
+                spin = fields[key]
+                assert spin.decimals() == 3
+                fine_value = 0.004 if "dur" in key and not monophasic else 0.002
+                spin.setValue(fine_value)
+                spin.stepUp()
+                assert spin.value() == pytest.approx(fine_value + 0.1)
+                spin.stepDown()
+                assert spin.value() == fine_value
+
         fields["start_s"].setValue(2.5)
         fields["dur_s"].setValue(0.35)
         fields["step_start_s"].setValue(-0.1)
@@ -401,12 +408,13 @@ def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
         full_time = plot.viewRange()[0]
         duration = model.stim_config.stim.dur_s
         assert full_time == pytest.approx([-0.02 * duration, 1.02 * duration])
-        assert slider.value() == slider.maximum()
+        assert slider.value() == slider.minimum()
+        assert control.factor == 1
         assert plot.viewRange()[1] == pytest.approx([-1.575, 1.575])
         assert box.mouseEnabled() == [True, False]
 
-        slider.setValue(slider.maximum() // 2)
-        assert control.factor == pytest.approx(0.1)
+        slider.setValue(slider.maximum() // 3)
+        assert control.factor == pytest.approx(10)
         mid_voltage = [-0.1575, 0.1575]
         assert plot.viewRange()[1] == pytest.approx(mid_voltage)
         assert plot.viewRange()[0] == pytest.approx(full_time)
@@ -438,12 +446,20 @@ def test_stimulus_preview_uses_amplitude_slider_and_horizontal_navigation():
         assert np.ptp(panned_time) == pytest.approx(np.ptp(zoomed_time))
         assert plot.viewRange()[1] == pytest.approx(mid_voltage)
 
-        slider.setValue(slider.minimum())
-        assert control.factor == pytest.approx(0.01)
-        min_voltage = [-0.01575, 0.01575]
+        slider.setValue(2 * slider.maximum() // 3)
+        assert control.factor == pytest.approx(100)
+        assert plot.viewRange()[1] == pytest.approx([-0.01575, 0.01575])
+
+        slider.setValue(slider.maximum())
+        assert control.factor == pytest.approx(1000)
+        min_voltage = [-0.001575, 0.001575]
         assert plot.viewRange()[1] == pytest.approx(min_voltage)
         assert plot.viewRange()[0] == pytest.approx(panned_time)
-        view.ui.durSpinBox.setValue(0.03)
+        assert view.ui.durLabel.text() == "Stimulus duration (ms)"
+        assert view.ui.durSpinBox.value() == duration * 1000
+        assert view.ui.durSpinBox.singleStep() == 0.1
+        view.ui.durSpinBox.setValue(30)
+        assert model.stim_config.stim.dur_s == 0.03
         assert plot.viewRange()[0] == pytest.approx([-0.0006, 0.0306])
         assert plot.viewRange()[1] == pytest.approx(min_voltage)
     finally:

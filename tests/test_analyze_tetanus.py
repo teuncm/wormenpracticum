@@ -28,7 +28,7 @@ def tetanus_analysis(set_detection_bounds):
 def test_tetanus_shows_one_pin_and_preserves_selection_after_filtering(tetanus_analysis):
     model, view, _ = tetanus_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     voltage_range = view.plot_widget.viewRange()[1]
     assert view.recording_status.isHidden()
     assert view.pin_selector.count() == 16
@@ -58,7 +58,7 @@ def test_tetanus_extrema_per_stimulus_and_pin(tetanus_analysis, show_min, show_m
             pin + 1
         )
     data["t_(s)"] += 5
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.pin_selector.setCurrentIndex(2)
     curve = view.curve
     view.plot_widget.setRange(xRange=(5.001, 5.005), yRange=(-1, 1), padding=0)
@@ -90,12 +90,12 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     assert plot.viewRange()[0] == pytest.approx((0.5, 16.5))
 
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert plot.viewRange()[0] == pytest.approx((0.5, 3.5))
     data, payload = gen_dummy_recording(0.01, 1, 4)
     data = data[["t_(s)", "ai15_(V)", "ai0_(V)"]]
     data["ai15_(V)"] = np.nan
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert view.pin_selector.count() == 2
     assert view.pin_selector.currentText().startswith("Pin 1:")
     assert len(view.peak_markers.points()) == 2
@@ -104,7 +104,7 @@ def test_tetanus_replaces_measurements_and_clears(tetanus_analysis):
     view.pin_selector.setCurrentIndex(0)
     assert not view.peak_markers.points().size
     assert not view.response_plot.points.points().size
-    model.clear_experiment_data()
+    model.clear_recording()
     assert plot.viewRange()[0] == pytest.approx((0.5, 16.5))
     assert view.curve.getData()[0] is None
     assert view.pin_selector.count() == 0
@@ -149,7 +149,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
     pin_2[1, 1:5] = np.nan
     data["ai0_(V)"] = pin_1.ravel()
     data["ai1_(V)"] = pin_2.ravel()
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
 
     trend = view.response_plot
     np.testing.assert_array_equal(trend.points.getData()[1], [8] * 4)
@@ -215,7 +215,7 @@ def test_tetanus_tracks_bounded_peak_voltages_by_stimulus_number(
 def test_tetanus_amplitude_uses_total_span_and_preserves_time_zoom(tetanus_analysis):
     model, view, _ = tetanus_analysis
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.plot_widget.setXRange(0.001, 0.005, padding=0)
     previous_x_range = view.plot_widget.viewRange()[0]
 

@@ -17,8 +17,10 @@ from app.shared.view_helpers import set_font_size
 def main():
     parser = argparse.ArgumentParser(description="Wormenpracticum lab application")
     parser.add_argument(
-        "--experiment", "--recording", type=Path, help="Open a .worm experiment at startup"
+        "--recording", type=Path, help="Open a .worm recording at startup"
     )
+    # Keep shortcuts made with earlier versions working.
+    parser.add_argument("--experiment", dest="recording", type=Path, help=argparse.SUPPRESS)
     args, qt_args = parser.parse_known_args()
     # Avoid scaling issues on high DPI displays.
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(
@@ -38,8 +40,8 @@ def main():
 
     controller = AppController()
     controller.app_view.setWindowIcon(app_icon)
-    if args.experiment is not None:
-        controller.load_experiment_data(str(args.experiment))
+    if args.recording is not None:
+        controller.load_recording(str(args.recording))
     controller.start()
 
     sys.exit(app.exec())

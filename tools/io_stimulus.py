@@ -67,7 +67,7 @@ def gen_io_recording(
             "The artifact and response delay must fit before the first wave onset"
         )
 
-    pulse = payload["experiment_config"]["stim_config"]["pulses"][0]
+    pulse = payload["recording_config"]["stim_config"]["pulses"][0]
     step_voltage_v = (end_voltage_v - start_voltage_v) / (stimulus_count - 1)
     # Round up one float step so floor-based sampling recovers the intended indices.
     pulse.update(
@@ -106,7 +106,7 @@ def gen_io_recording(
 def write_io_recording(
     output_path: Path | str = "data/io_stimulus.worm", **options
 ) -> Path:
-    """Save the sweep as a .worm experiment."""
+    """Save the sweep as a .worm recording."""
 
     data, payload = gen_io_recording(**options)
     return write_simulation(Path(output_path), data, payload, "io_stimulus")

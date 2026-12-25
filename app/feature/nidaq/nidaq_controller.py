@@ -51,7 +51,12 @@ class NidaqController:
         waveforms = generator.iter_sampled_steps(NI_DAQ_STIMULATION_RATE_HZ)
         for step, waveform in zip(steps, waveforms, strict=True):
             step[:] = waveform
-        np.negative(ao_data[0], out=ao_data[1])
+
+        # Keep the selected route connected even when the inverted waveform is disabled.
+        if protocol.hold_negative_at_zero:
+            ao_data[1].fill(0.0)
+        else:
+            np.negative(ao_data[0], out=ao_data[1])
 
         timeout = plan.samples / sr + 2.0
 
@@ -103,7 +108,7 @@ class NidaqController:
                 terminal_config=TerminalConfiguration.RSE,
             )
 
-            # The two analog outputs carry opposite voltages for differential stimulation.
+            # Always drive both outputs, including a zero-volt reference.
             ao_task.ao_channels.add_ao_voltage_chan(
                 f"{self.nidaq_model.device_name}/ao0:1",
                 min_val=-NI_DAQ_MAX_OUTPUT_V,

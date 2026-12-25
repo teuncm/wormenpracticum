@@ -2,15 +2,15 @@
 
 Python rewrite of the UvA Psychobiologie wormenpracticum.
 
-### Saving and opening experiments
+### Saving and opening recordings
 
-Use **File → Save experiment** to save a single `.worm` file. Open it with
-**File → Load experiment** or **Recent experiments**. You can rename the
+Use **File → Save recording** to save a single `.worm` file. Open it with
+**File → Load recording** or **Recent recordings**. You can rename the
 file or move it to another computer. Keep this file to resume your analysis.
 
 Use **File → Export raw data as CSV** to work in R or another analysis tool.
 The CSV contains the original timestamps and unfiltered voltages. It cannot
-be opened as an experiment. Exporting leaves any unsaved changes in place.
+be opened as a recording. Exporting leaves any unsaved changes in place.
 
 ### Pin assignments
 
@@ -32,7 +32,7 @@ When an onset falls between scans, the next scan belongs to the new stimulus.
 `samples_per_stimulus` is a single integer for equal windows or a list of input
 sample counts in stimulus order when the windows differ.
 
-### Experiment format (schema version 1)
+### Recording format (schema version 1)
 
 A `.worm` file is a ZIP archive containing exactly two files at its root.
 For example, saving `trial.worm` writes `trial.csv` and `trial.json` inside
@@ -66,7 +66,7 @@ in milliseconds relative to each stimulus. Speed uses the midpoint of the
 two extrema for the `peak_to_peak` measurement.
 
 Generate an example with `uv run python -m tools.io_stimulus --output data/example.worm`.
-Open it with `uv run python main.py --experiment data/example.worm`.
+Open it with `uv run python main.py --recording data/example.worm`.
 
 ### Requirements
 

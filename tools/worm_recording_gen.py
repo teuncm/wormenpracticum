@@ -1,4 +1,4 @@
-"""Generate synthetic experiments in the current NI-DAQ save format.
+"""Generate synthetic recordings in the current NI-DAQ save format.
 
 Run from the project root: uv run python -m tools.worm_recording_gen
 Stimuli follow each other down rows; the 16 physical pins have separate columns.
@@ -87,7 +87,7 @@ def gen_dummy_recording(
     config = stim_config.to_dict()
     payload = {
         "metadata": metadata,
-        "experiment_config": {
+        "recording_config": {
             "stim_config": config,
             "protocol_config": asdict(protocol),
         },
@@ -98,7 +98,7 @@ def gen_dummy_recording(
 def write_simulation(
     path: Path, data: pd.DataFrame, payload: dict, generator: str
 ) -> Path:
-    """Save each example through the same experiment writer as the application."""
+    """Save each example through the same recording writer as the application."""
     if path.suffix.lower() != ".worm":
         raise ValueError("The output filename must end in .worm.")
 
@@ -109,7 +109,7 @@ def write_simulation(
             simulation[key] = metadata.pop(key)
     metadata["simulation"] = simulation
     metadata["pin_spacing_mm"] = DEFAULT_PIN_SPACING_MM
-    layout = RecordingLayout.from_recording(data, metadata, payload["experiment_config"])
+    layout = RecordingLayout.from_recording(data, metadata, payload["recording_config"])
     # Match the dropdowns on first load, including recordings that skip early pins.
     analysis = AnalysisSettings(
         focused_pin=layout.pin_numbers[layout.channels[0]] if layout.channels else None,
@@ -119,7 +119,7 @@ def write_simulation(
         FileDetails.current(path), metadata, layout, analysis, len(data), layout.rate,
     )
     path.parent.mkdir(parents=True, exist_ok=True)
-    if error := data_io.write_experiment(path, data, document):
+    if error := data_io.write_recording(path, data, document):
         raise OSError(error)
     return path
 
@@ -130,7 +130,7 @@ def write_dummy_recording(
     stimulus_count: int = 10,
     sample_rate_divider: int = 1,
 ) -> Path:
-    """Write a synthetic .worm experiment."""
+    """Write a synthetic .worm recording."""
     data, payload = gen_dummy_recording(duration_s, stimulus_count, sample_rate_divider)
     return write_simulation(Path(output_path), data, payload, "worm_recording_gen")
 

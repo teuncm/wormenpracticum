@@ -101,6 +101,7 @@ def encode_protocol(protocol: ProtocolConfig) -> dict:
     return {
         "positive_pin": _shift_pins(protocol.positive_channel, 1),
         "negative_pin": _shift_pins(protocol.negative_channel, 1),
+        "hold_negative_at_zero": protocol.hold_negative_at_zero,
         "recording_pins": protocol.selected_pins,
         "sample_rate_divider": protocol.sample_rate_divider,
     }
@@ -126,7 +127,8 @@ def decode_protocol(data: dict) -> ProtocolConfig:
             raise ValueError("A pin may appear only once in each pin group.")
 
     return ProtocolConfig(
-        _shift_pins(positive, -1), _shift_pins(negative, -1), recorded, divider
+        _shift_pins(positive, -1), _shift_pins(negative, -1), recorded, divider,
+        hold_negative_at_zero=data.get("hold_negative_at_zero", False),
     )
 
 

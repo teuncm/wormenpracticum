@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QFileDialog
 
-EXPERIMENT_FILTER = "Wormenpracticum experiments (*.worm)"
+RECORDING_FILTER = "Wormenpracticum recordings (*.worm)"
 
 
 def _save_dialog(title: str, name_filter: str, suffix: str) -> str | None:
@@ -17,11 +17,11 @@ def _save_dialog(title: str, name_filter: str, suffix: str) -> str | None:
 
 
 def show_save_dialog() -> str | None:
-    return _save_dialog("Save experiment", EXPERIMENT_FILTER, "worm")
+    return _save_dialog("Save recording", RECORDING_FILTER, "worm")
 
 
 def show_load_dialog() -> str | None:
-    path, _ = QFileDialog.getOpenFileName(caption="Load experiment", filter=EXPERIMENT_FILTER)
+    path, _ = QFileDialog.getOpenFileName(caption="Load recording", filter=RECORDING_FILTER)
     return path or None
 
 

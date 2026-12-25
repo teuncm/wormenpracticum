@@ -40,7 +40,7 @@ def test_zoom_reuses_nearby_samples_and_refreshes_when_panning():
     try:
         view.resize(1050, 550)
         view.show()
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         app.processEvents()
         box = view.plot_widget.getViewBox()
         trace = view.curves[0]
@@ -78,7 +78,7 @@ def test_dense_preview_preserves_peaks_and_gaps_and_recovers_all_zoomed_samples(
 
     try:
         view.resize(1050, 550)
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         view.ui.stimuliLineEdit.setText("1,3")
         view.ui.stimuliLineEdit.editingFinished.emit()
         view.show()

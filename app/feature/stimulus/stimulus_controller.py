@@ -126,7 +126,7 @@ class StimulusController:
         stim_config = StimulusConfig(
             pulses=pulses,
             n_steps=self.stimulus_view.ui.nSpinBox.value(),
-            dur_s=self.stimulus_view.ui.durSpinBox.value(),
+            dur_s=self.stimulus_view.duration_s,
             limit_v=self.app_model.stim_config.limit_v,
         )
 
@@ -139,7 +139,7 @@ class StimulusController:
         prev_index = tab_widget.currentIndex()
 
         with Blocker(self.stimulus_view, tab_widget):
-            self.stimulus_view.ui.durSpinBox.setValue(stim_config.stim.dur_s)
+            self.stimulus_view.duration_s = stim_config.stim.dur_s
             self.stimulus_view.ui.nSpinBox.setValue(stim_config.n_steps)
 
             # Reuse pulse editors during ordinary edits to preserve focus and widget lifetime.

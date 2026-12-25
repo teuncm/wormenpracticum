@@ -69,7 +69,7 @@ def main():
     }
     write_simulation(
         Path("data/test_data.worm"), data,
-        {"metadata": metadata, "experiment_config": {}}, "worm_data_gen",
+        {"metadata": metadata, "recording_config": {}}, "worm_data_gen",
     )
 
 

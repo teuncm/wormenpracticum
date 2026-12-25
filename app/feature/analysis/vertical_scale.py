@@ -7,7 +7,6 @@ import pandas as pd
 import pyqtgraph as pg
 from PySide6.QtWidgets import QFrame
 
-from app.shared.constants import ANALYSIS_MAX_ZOOM
 from app.shared.plot_navigation import limit_sample_zoom
 from app.shared.plot_zoom_control import LogarithmicZoomControl
 from app.shared.recording_metadata import recording_sample_rate
@@ -18,7 +17,7 @@ class VerticalZoomControl(LogarithmicZoomControl):
     """Magnify traces logarithmically relative to their fitted voltage range."""
 
     def __init__(self) -> None:
-        super().__init__(1, ANALYSIS_MAX_ZOOM)
+        super().__init__()
         self._base_amplitude = 1.0
         self.setToolTip("Vertical zoom. 1× restores the fitted voltage range.")
         self.setEnabled(False)

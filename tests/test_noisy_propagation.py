@@ -4,15 +4,15 @@ import numpy as np
 import pandas as pd
 
 from app.feature.analysis.recording_layout import RecordingLayout
-from app.shared.data_io import read_experiment
+from app.shared.data_io import read_recording
 from tools.noisy_propagation import gen_noisy_propagation, write_noisy_propagation
 
 
 def test_artifact_and_traveling_response(tmp_path):
     path = write_noisy_propagation(tmp_path / "example.worm")
-    experiment = read_experiment(path)
-    assert not isinstance(experiment, str), experiment
-    data, result = experiment
+    recording = read_recording(path)
+    assert not isinstance(recording, str), recording
+    data, result = recording
     metadata, config = result.metadata, result.config
     layout = RecordingLayout.from_recording(data, metadata, config)
     assert layout.physical_pins == set(range(1, 17))

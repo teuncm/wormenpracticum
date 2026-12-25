@@ -99,7 +99,7 @@ def test_io_handles_missing_data_and_replacement_channels(io_analysis):
 def test_io_amplitude_centers_raw_selected_trace_and_preserves_time_zoom(io_analysis):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 2, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     view.plot_widget.setXRange(0.001, 0.005, padding=0)
     previous_x_range = view.plot_widget.viewRange()[0]
 
@@ -123,7 +123,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     data, payload = gen_dummy_recording(0.01, 3, 4)
     metadata = payload["metadata"]
     size = metadata["samples_per_stimulus"]
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
     view.display_options.minimum.setChecked(False)
     assert view.pin_selector.count() == 16
     assert view.plot_widget.listDataItems() == [view.curve, view.peak_markers]
@@ -157,7 +157,7 @@ def test_io_plots_one_concatenated_trace_and_marks_peaks_for_selected_pin(io_ana
     assert len(view.peak_markers.points()) == 3
     np.testing.assert_array_equal(view.curve.getData()[1], filtered["ai8_(V)"])
 
-    model.clear_experiment_data()
+    model.clear_recording()
     assert view.curve.getData() == (None, None)
     assert len(view.peak_markers.points()) == 0
     assert not view.pin_selector.isEnabled()
@@ -193,7 +193,7 @@ def test_extrema_checkboxes_update_markers_only(io_analysis, show_min, show_max)
     size = payload["metadata"]["samples_per_stimulus"]
     # Tied values make the expected first positions unambiguous for each stimulus.
     data["ai0_(V)"] = np.tile(np.resize([-0.8, -0.8, 0.4, 0.4], size), 3)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert view.display_options.minimum.isChecked() and view.display_options.maximum.isChecked()
     view.plot_widget.setRange(xRange=(0.001, 0.005), yRange=(-1, 1), padding=0)
     previous_range = view.plot_widget.viewRange()
@@ -220,7 +220,7 @@ def test_extrema_checkboxes_update_markers_only(io_analysis, show_min, show_max)
 
 def test_stimulation_voltages_use_recorded_clipped_samples():
     data, payload = gen_dummy_recording(0.1, 3, 1)
-    config = payload["experiment_config"]
+    config = payload["recording_config"]
     config["stim_config"]["limit_v"] = 0.25
     config["stim_config"]["pulses"][0]["amp_v"] = -0.2
     config["stim_config"]["pulses"][0]["step_amp_v"] = -0.1
@@ -239,7 +239,7 @@ def test_io_reuses_recorded_layout_and_shares_extrema(io_analysis, monkeypatch):
     monkeypatch.setattr(io_module, "bounded_extrema", measure)
     data, payload = gen_dummy_recording(0.01, 3, 4)
     metadata = payload["metadata"]
-    config = payload["experiment_config"]
+    config = payload["recording_config"]
 
     model.update_recording(data, metadata, config)
     view.ui.detectionStartLineEdit.setText("1")
@@ -262,7 +262,7 @@ def test_io_stimulus_selection_controls_both_plots(io_analysis):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 5, 4)
     metadata = payload["metadata"]
-    model.update_recording(data, metadata, payload["experiment_config"])
+    model.update_recording(data, metadata, payload["recording_config"])
     size = metadata["samples_per_stimulus"]
     times = data["t_(s)"].to_numpy()
     view.ui.detectionStartLineEdit.setText("1")
@@ -324,7 +324,7 @@ def test_io_response_uses_bounded_filtered_peaks(io_analysis):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 3, 4)
     metadata = payload["metadata"]
-    config = payload["experiment_config"]
+    config = payload["recording_config"]
     pulse = config["stim_config"]["pulses"][0]
     pulse.update(amp_v=0.3, step_amp_v=-0.1)
 
@@ -392,7 +392,7 @@ def test_invalid_boundaries_do_not_invent_stimulus_traces(io_analysis, changes):
     model, view, _ = io_analysis
     data, payload = gen_dummy_recording(0.01, 3, 4)
     payload["metadata"].update(changes)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     assert view.plot_widget.listDataItems() == [view.curve, view.peak_markers]
     assert len(view.peak_markers.points()) == 0
     np.testing.assert_array_equal(view.curve.getData()[1], data["ai0_(V)"])

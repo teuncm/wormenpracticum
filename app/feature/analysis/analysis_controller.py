@@ -284,7 +284,7 @@ class AnalysisController:
             and pending & DrawUpdate.SAVE_DETAILS
             and not refit
         ):
-            view.set_recording_metadata(model.experiment_metadata)
+            view.set_recording_metadata(model.recording_metadata)
 
         # A refit already uses the new slider position. A filter-only update
         # preserves the viewport, so it still needs the pending vertical change.
@@ -304,8 +304,8 @@ class AnalysisController:
                 view.focused_pin = model.analysis.focus("pins")
             view.set_data(
                 model.filtered_data_df,
-                model.experiment_metadata,
-                model.experiment_config,
+                model.recording_metadata,
+                model.recording_config,
                 layout=model.recording_layout(),
                 preserve_range=not refit,
                 preserve_x=bool(pending & DrawUpdate.PINS)

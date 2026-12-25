@@ -28,18 +28,18 @@ from tools.worm_recording_gen import gen_dummy_recording
 def test_preset_import_cannot_replace_recorded_settings():
     model = AppModel()
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     layout = model.recording_layout()
 
     # Stale recording keys in a preset must never reassign channels or sample timing.
     model.import_state({
         "protocol_config": model.export_state()["protocol_config"],
-        "experiment_metadata": {"sample_rate_hz": 1},
-        "experiment_config": {},
+        "recording_metadata": {"sample_rate_hz": 1},
+        "recording_config": {},
     })
     assert model.recording_layout() is layout
-    assert model.experiment_metadata == payload["metadata"]
-    assert model.experiment_config == payload["experiment_config"]
+    assert model.recording_metadata == payload["metadata"]
+    assert model.recording_config == payload["recording_config"]
 
 
 def test_import_publishes_one_consistent_state_without_mutating_input():
@@ -102,7 +102,7 @@ def test_recording_notifications_and_clock_invalidation(settings, depends_on_clo
     model.update_recording(raw, {}, {})
     filtered = filter_recording(raw, settings, model.recording_rate_hz)
     model.update_filtered_data(filtered, applied_config=settings)
-    model.mark_recording_saved({"experiment_file": "saved.worm"})
+    model.mark_recording_saved({"recording_file": "saved.worm"})
     assert [spy.count() for spy in (recording, layout, samples, details)] == [
         1,
         0,
@@ -158,7 +158,7 @@ def test_analysis_shares_layout_and_batches_deferred_overlays(window, monkeypatc
     tetanus = window.analyze_tetanus_view
     io = window.analyze_io_view
     raw, saved = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    model.update_recording(raw, saved["metadata"], saved["recording_config"])
 
     calls = []
     sample = StimulusGenerator.iter_sampled_steps
@@ -207,7 +207,7 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     speed = window.analyze_speed_view
     io = window.analyze_io_view
     raw, saved = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    model.update_recording(raw, saved["metadata"], saved["recording_config"])
 
     for view in (speed, io, preview):
         activate(view)
@@ -218,7 +218,7 @@ def test_filter_refresh_keeps_selectors_and_save_details_out_of_the_plot(
     plot = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", plot)
 
-    model.mark_recording_saved(saved["metadata"] | {"experiment_file": "saved.worm"})
+    model.mark_recording_saved(saved["metadata"] | {"recording_file": "saved.worm"})
     assert "saved.worm" in preview.ui.recordingMetadataTextEdit.toPlainText()
     assert plot.call_count == 0
     updates = metadata_changes.count()
@@ -243,7 +243,7 @@ def test_preview_metadata_fits_wrapped_text_and_scrolls_on_overflow(window):
     empty_height = editor.height()
 
     preview.set_recording_metadata({
-        "experiment_file": "recording.worm",
+        "recording_file": "recording.worm",
         "measured_pins": ", ".join(map(str, range(1, 17))),
         "simulation": "long metadata " * 200,
     })
@@ -310,7 +310,7 @@ def test_data_tabs_keep_selection_labels_beside_their_fields(window):
             )
 
 
-def test_new_experiment_subscribers_never_observe_a_partial_reset(window):
+def test_new_recording_subscribers_never_observe_a_partial_reset(window):
     model = window.app_model
     model.set_stimulus_voltage_limit(1.25)
     model.update_protocol_config(ProtocolConfig(1, 2, [4], 16))
@@ -328,7 +328,7 @@ def test_new_experiment_subscribers_never_observe_a_partial_reset(window):
         observed.append(
             (
                 model.export_state(),
-                model.experiment_metadata,
+                model.recording_metadata,
                 model.raw_data_df,
                 model.filtered_data_df,
                 model.applied_filter_config,
@@ -344,7 +344,7 @@ def test_new_experiment_subscribers_never_observe_a_partial_reset(window):
     ):
         signal.connect(observe)
 
-    model.new_experiment()
+    model.new_recording()
     assert events == [
         Change.STIMULUS | Change.PROTOCOL | Change.FILTER | Change.RECORDING | Change.ANALYSIS
     ]
@@ -356,7 +356,7 @@ def test_model_bounds_and_inferred_pins_reach_the_plotted_and_exported_data(wind
     data, payload = gen_dummy_recording(0.02, 3, 4)
     metadata = payload["metadata"]
     metadata.pop("column_to_pin")
-    model.update_recording(data[["t_(s)", "ai7_(V)"]], metadata, payload["experiment_config"])
+    model.update_recording(data[["t_(s)", "ai7_(V)"]], metadata, payload["recording_config"])
     layout = model.recording_layout()
     assert layout.pin_channels == {"ai7_(V)": 8}
     assert not layout.recorded_pins
@@ -435,7 +435,7 @@ def test_overlay_worker_ignores_outdated_corrections(window, monkeypatch):
     view = window.preview_view
     stack = view.trace_panel.stack
     data, payload = gen_dummy_recording(0.02, 2, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     model.analysis.select("pins", "3")
     window.app_view.set_current_tab(view)
 
@@ -509,14 +509,14 @@ def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
     raw.loc[0, "pin"] = 9.0
     samples.loc[1, "pin"] = 4.0
     metadata["column_to_pin"]["pin"] = 3
-    model.experiment_metadata["column_to_pin"]["pin"] = 5
-    model.experiment_config["run"].clear()
+    model.recording_metadata["column_to_pin"]["pin"] = 5
+    model.recording_config["run"].clear()
     model.protocol_config.selected_pins.clear()
     assert model.raw_data_df is not None and model.filtered_data_df is not None
     assert model.raw_data_df["pin"].tolist() == [1, 2]
     pd.testing.assert_frame_equal(model.filtered_data_df, model.raw_data_df)
-    assert model.experiment_metadata["column_to_pin"] == {"pin": 1}
-    assert model.experiment_config == {"run": [1]}
+    assert model.recording_metadata["column_to_pin"] == {"pin": 1}
+    assert model.recording_config == {"run": [1]}
     assert model.protocol_config.selected_pins
 
 
@@ -577,7 +577,7 @@ def test_filter_subscribers_observe_matching_samples_and_settings():
 def test_analysis_model_drives_hidden_tabs_and_prevents_feedback(window):
     model = window.app_model
     raw, saved = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    model.update_recording(raw, saved["metadata"], saved["recording_config"])
     analysis = model.analysis
     changes = QSignalSpy(analysis.selection_changed)
     toggles = QSignalSpy(analysis.option_changed)
@@ -607,7 +607,7 @@ def test_analysis_model_drives_hidden_tabs_and_prevents_feedback(window):
 
 def test_pin_changes_keep_zoom_but_stimulus_ranges_refit(window):
     data, saved = gen_dummy_recording(0.02, 4, 4)
-    window.app_model.update_recording(data, saved["metadata"], saved["experiment_config"])
+    window.app_model.update_recording(data, saved["metadata"], saved["recording_config"])
     activate = window.app_view.set_current_tab
     preview = window.preview_view
     speed = window.analyze_speed_view
@@ -645,7 +645,7 @@ def test_pin_changes_keep_zoom_but_stimulus_ranges_refit(window):
 def test_vertical_zoom_tracks_all_data_tabs_without_changing_time_ranges(window):
     model = window.app_model
     data, saved = gen_dummy_recording(0.02, 3, 4)
-    model.update_recording(data, saved["metadata"], saved["experiment_config"])
+    model.update_recording(data, saved["metadata"], saved["recording_config"])
     activate = window.app_view.set_current_tab
     views = (
         window.analyze_io_view,
@@ -698,12 +698,12 @@ def test_save_and_filter_while_preview_hidden_refresh_metadata_once(
     preview = window.preview_view
     activate = window.app_view.set_current_tab
     raw, saved = gen_dummy_recording(0.02, 2, 4)
-    model.update_recording(raw, saved["metadata"], saved["experiment_config"])
+    model.update_recording(raw, saved["metadata"], saved["recording_config"])
     activate(preview)
     activate(window.analyze_io_view)
     draw = Mock(wraps=preview.plot_recording)
     monkeypatch.setattr(preview, "plot_recording", draw)
-    model.mark_recording_saved({"experiment_file": "updated.worm"})
+    model.mark_recording_saved({"recording_file": "updated.worm"})
     model.update_filtered_data(raw.copy())
     draw.assert_not_called()
 

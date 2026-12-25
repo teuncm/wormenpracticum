@@ -136,7 +136,7 @@ def test_marker_preferences_before_loading_data(qt_app, window_type):
             assert not view.peak_markers.points().size
 
         data, payload = make_artifact_recording()
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         apply_bounds(view)
         assert not view.peak_markers.points().size
         options.maximum.trigger()
@@ -152,7 +152,7 @@ def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
     data, payload = make_artifact_recording()
     view = window_type()
     try:
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         if isinstance(view, AnalyzeSpeedView):
             results = view.timing_points
         elif isinstance(view, AnalyzeIOView):
@@ -176,7 +176,7 @@ def test_invalid_bounds_clear_peaks_until_corrected(qt_app, window_type):
         apply_bounds(view, "9", "8")
         assert not view.peak_markers.points().size
         assert not results.points().size
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         assert not view.peak_markers.points().size
         assert not results.points().size
         for kind, offset in (("lower", 0.009), ("upper", 0.008)):
@@ -216,7 +216,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
     }
     view = window_type()
     try:
-        view.set_data(data, metadata, payload["experiment_config"])
+        view.set_data(data, metadata, payload["recording_config"])
         if isinstance(view, AnalyzeSpeedView):
             view.ui.stimulusComboBox.setCurrentIndex(1)
         if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
@@ -290,7 +290,7 @@ def test_all_analysis_windows_bound_peaks_and_keep_region_on_refresh(
 
         apply_bounds(view, "5", "8")
         filtered = data.copy()
-        view.set_data(filtered, metadata, payload["experiment_config"])
+        view.set_data(filtered, metadata, payload["recording_config"])
         assert view.region_editor.bounds_ms == (5.0, 8.0)
         assert {
             point.data().get("voltage_v", point.pos().y())
@@ -318,7 +318,7 @@ def test_filtering_refits_only_visible_results_and_preserves_traces(
     )
     data, payload = make_artifact_recording()
     metadata = payload["metadata"]
-    config = payload["experiment_config"]
+    config = payload["recording_config"]
     ranges = []
     markers = []
     plot_items = []
@@ -409,7 +409,7 @@ def test_region_clicks_map_full_and_local_plot_times(qt_app):
     ):
         view = view_type()
         try:
-            view.set_data(data, metadata, payload["experiment_config"])
+            view.set_data(data, metadata, payload["recording_config"])
             if isinstance(view, AnalyzeSpeedView):
                 view.ui.stimulusComboBox.setCurrentIndex(1)
             view.show()

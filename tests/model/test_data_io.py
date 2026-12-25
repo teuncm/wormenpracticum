@@ -11,12 +11,12 @@ from tools.worm_recording_gen import write_dummy_recording
 
 @pytest.mark.parametrize("failed_step", ["samples", "publish"])
 @pytest.mark.parametrize("existing", [False, True])
-def test_failed_save_preserves_previous_experiment(
+def test_failed_save_preserves_previous_recording(
     monkeypatch, tmp_path, failed_step, existing
 ):
     original = write_dummy_recording(tmp_path / "source.worm", 0.01, 2, 4)
-    experiment = data_io.read_experiment(original)
-    assert not isinstance(experiment, str)
+    recording = data_io.read_recording(original)
+    assert not isinstance(recording, str)
     target = tmp_path / "result.worm"
     if existing:
         target.write_bytes(b"previous contents")
@@ -29,7 +29,7 @@ def test_failed_save_preserves_previous_experiment(
     else:
         monkeypatch.setattr(Path, "replace", fail)
 
-    assert data_io.write_experiment(target, *experiment) == "simulated failure"
+    assert data_io.write_recording(target, *recording) == "simulated failure"
     assert not list(tmp_path.glob("*.tmp"))
     if existing:
         assert target.read_bytes() == b"previous contents"
@@ -37,19 +37,19 @@ def test_failed_save_preserves_previous_experiment(
         assert not target.exists()
 
 
-def test_experiment_can_be_renamed_and_exported(tmp_path):
+def test_recording_can_be_renamed_and_exported(tmp_path):
     original = write_dummy_recording(tmp_path / "test.worm", 0.01, 2, 4)
     path = original.rename(tmp_path / "renamed.WORM")
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     raw, document = result
     assert document.file.data_file == "test.csv"
     export = tmp_path / "export.csv"
     assert data_io.export_csv(export, raw) is None
     pd.testing.assert_frame_equal(pd.read_csv(export), raw)
-    assert isinstance(data_io.read_experiment(export), str)
+    assert isinstance(data_io.read_recording(export), str)
     assert data_io.export_csv(path, raw)
-    assert not isinstance(data_io.read_experiment(path), str)
+    assert not isinstance(data_io.read_recording(path), str)
 
 
 def _read_invalid_document(tmp_path, document):
@@ -57,7 +57,7 @@ def _read_invalid_document(tmp_path, document):
     with ZipFile(path, "w") as archive:
         archive.writestr("recording.json", json.dumps(document))
         archive.writestr("recording.csv", "t_(s),ai0_(V)\n0.0,1.0\n")
-    return data_io.read_experiment(path)
+    return data_io.read_recording(path)
 
 
 @pytest.mark.parametrize(
@@ -70,7 +70,7 @@ def _read_invalid_document(tmp_path, document):
         ("extra_member", "one CSV"),
     ],
 )
-def test_experiment_rejects_mismatched_contents(tmp_path, issue, error):
+def test_recording_rejects_mismatched_contents(tmp_path, issue, error):
     path = write_dummy_recording(tmp_path / "test.worm", 0.01, 2, 4)
     with ZipFile(path) as archive:
         metadata = json.loads(archive.read("test.json"))
@@ -92,7 +92,7 @@ def test_experiment_rejects_mismatched_contents(tmp_path, issue, error):
         if issue == "extra_member":
             archive.writestr("other.csv", raw)
 
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert isinstance(result, str)
     assert error in result
 

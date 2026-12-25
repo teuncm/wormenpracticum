@@ -197,8 +197,8 @@ class StimulusView(QDialog):
         self.preview_view_box = StimulusPreviewViewBox()
         self.preview_view_box.pulse_clicked.connect(self.previewPulseClicked)
         self._preview_limit_v = 0.0
-        self.amplitude_slider = LogarithmicZoomControl(0.01, 1, start_at_maximum=True)
-        self.amplitude_slider.slider.setAccessibleName("Visible voltage range")
+        self.amplitude_slider = LogarithmicZoomControl()
+        self.amplitude_slider.slider.setAccessibleName("Stimulus voltage zoom")
         frame, plot = create_plot_widget(
             title="Stimulus",
             x_label="Time",
@@ -236,11 +236,21 @@ class StimulusView(QDialog):
 
         double_spin_helper(
             self.ui.durSpinBox,
-            default_val=DEFAULT_DUR_S,
-            min_val=0.0001,
-            max_val=1,
-            step=DOUBLE_SPIN_STEP_S,
+            default_val=DEFAULT_DUR_S * 1000,
+            min_val=0.1,
+            max_val=1000,
+            step=DOUBLE_SPIN_STEP_S * 1000,
+            decimals=1,
         )
+
+    @property
+    def duration_s(self) -> float:
+        """Keep the editor's millisecond display local to the view."""
+        return self.ui.durSpinBox.value() / 1000
+
+    @duration_s.setter
+    def duration_s(self, seconds: float) -> None:
+        self.ui.durSpinBox.setValue(seconds * 1000)
 
     def set_voltage_limit(self, limit_v: float) -> None:
         """Fit the vertical scale to the output limit with room for its guides."""
@@ -255,7 +265,7 @@ class StimulusView(QDialog):
 
     def _set_preview_amplitude(self, factor: float) -> None:
         """Set the visible voltage around zero without changing the time window."""
-        limit = self._preview_limit_v * factor
+        limit = self._preview_limit_v / factor
         self.preview_view_box.setYRange(-limit, limit, padding=0)
 
     def setup_tabs(self):

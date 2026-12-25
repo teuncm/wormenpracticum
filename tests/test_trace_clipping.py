@@ -31,7 +31,7 @@ def test_display_clamp_moves_markers_without_changing_measurements(view_type):
     timestamps = np.asarray(data["t_(s)"])
 
     try:
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView, AnalyzeSpeedView)):
             view.ui.detectionStartLineEdit.setText("0")
             view.ui.detectionEndLineEdit.setText("6")
@@ -116,7 +116,7 @@ def test_single_pin_clips_to_the_current_viewport():
     app = QApplication.instance() or QApplication([])
     view = AnalyzeIOView()
     data, payload = gen_dummy_recording(0.02, 1, 4)
-    view.set_data(data, payload["metadata"], payload["experiment_config"])
+    view.set_data(data, payload["metadata"], payload["recording_config"])
 
     try:
         view.trace_clipping.action.trigger()
@@ -137,7 +137,7 @@ def test_stacked_clipping_follows_manual_zoom_without_crossing_pin_rows():
     data, payload = gen_dummy_recording(0.02, 1, 4)
     data = data.reindex(columns=["t_(s)", "ai0_(V)", "ai1_(V)"])
     data.iloc[10, 1:] = 2.0
-    view.set_data(data, payload["metadata"], payload["experiment_config"])
+    view.set_data(data, payload["metadata"], payload["recording_config"])
 
     try:
         view.trace_clipping.action.trigger()

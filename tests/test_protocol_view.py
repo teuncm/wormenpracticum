@@ -71,7 +71,7 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
             assert view.sampled_stimulus_selector.isEnabled()
             edges, levels = curves[0].getOriginalDataset()
             assert edges[-1] == duration
-            assert max(levels) == 1.0
+            assert max(levels) == 0.5
             assert edges[2] - edges[1] == pytest.approx(0.0001)
             assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
     finally:
@@ -198,7 +198,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         overlays = plot.listDataItems()
         assert len(overlays) == model.stim_config.n_steps
         for curve in overlays:
-            assert max(curve.getOriginalDataset()[1]) == 1.0
+            assert max(curve.getOriginalDataset()[1]) == 0.5
 
         config = model.stim_config
         selector.setValue(selector.maximum())
@@ -548,6 +548,34 @@ def test_hover_emphasizes_only_the_matching_pin_bar(monkeypatch):
         view.close()
         view.deleteLater()
         app.processEvents()
+
+def test_zero_voltage_reference_follows_the_negative_selector():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    view = ProtocolView()
+    controller = ProtocolController(model, view)
+
+    try:
+        assert view.zero_warning.isHidden()
+        view.hold_negative_at_zero.click()
+        assert model.protocol_config.hold_negative_at_zero
+        assert not view.zero_warning.isHidden()
+        assert "Pin 2" in view.zero_warning.text()
+        assert view.ui.pushButton.isEnabled()
+
+        view.negative_pin.setCurrentText("6")
+        assert model.protocol_config.stimulation_pair == (1, 6)
+        assert "Pin 6" in view.zero_warning.text()
+        assert model.protocol_config.hold_negative_at_zero
+
+        view.hold_negative_at_zero.click()
+        assert view.zero_warning.isHidden()
+        assert not model.protocol_config.hold_negative_at_zero
+        assert controller.app_model.protocol_config.stimulation_pair == (1, 6)
+    finally:
+        view.deleteLater()
+        app.processEvents()
+
 
 def test_stimulation_swap_can_repair_a_saved_draft():
     draft = ProtocolConfig([0, 4], [], [1, 2, 5], 4)

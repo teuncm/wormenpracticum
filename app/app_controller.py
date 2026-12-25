@@ -257,13 +257,13 @@ class AppController:
         if not Path(path).is_file():
             self._forget_recording(path)
             self._show_file_error(
-                "Load experiment", "The experiment no longer exists at this location.", path
+                "Load recording", "The recording no longer exists at this location.", path
             )
             return
-        self.load_experiment_data(path)
+        self.load_recording(path)
 
     def _update_recording_title(self) -> None:
-        """Clear the experiment name when recording new samples or clearing the data."""
+        """Clear the filename when new samples replace the data or the user clears it."""
         if self.app_model.has_unsaved_recording:
             self.app_view.set_recording_name("Unsaved recording")
         elif self.app_model.raw_data_df is None:
@@ -299,8 +299,8 @@ class AppController:
 
     def connect_data_signals(self):
         """Connect menu actions, recording controls, and device status updates."""
-        self.app_view.data_load_requested.connect(self.load_experiment_data)
-        self.app_view.data_save_requested.connect(self.save_experiment_data)
+        self.app_view.data_load_requested.connect(self.load_recording)
+        self.app_view.data_save_requested.connect(self.save_recording)
         self.app_view.recent_recording_requested.connect(self.open_recent_recording)
         self.app_view.recent_recordings_clear_requested.connect(
             self.clear_recent_recordings
@@ -311,8 +311,8 @@ class AppController:
         self.app_view.raw_export_requested.connect(self.export_raw_data)
         self.app_view.filtered_export_requested.connect(self.export_filtered_data)
 
-        self.app_view.new_experiment_requested.connect(self.new_experiment)
-        self.app_view.data_clear_requested.connect(self.clear_experiment_data)
+        self.app_view.new_recording_requested.connect(self.new_recording)
+        self.app_view.data_clear_requested.connect(self.clear_recording)
         self.app_view.stimulus_load_requested.connect(self.load_stimulus_state)
         self.app_view.stimulus_save_requested.connect(self.save_stimulus_state)
         self.app_view.stimulus_reset_requested.connect(self.reset_stimulus_state)
@@ -433,11 +433,11 @@ class AppController:
             dialog.setDetailedText(str(path))
         dialog.exec()
 
-    def save_experiment_data(self) -> None:
+    def save_recording(self) -> None:
         """Save the recorded setup, raw samples and applied analysis together."""
         model = self.app_model
         if model.raw_data_df is None:
-            self._show_file_error("Save experiment", "There is no recording to save.")
+            self._show_file_error("Save recording", "There is no recording to save.")
             return
 
         filename = data_dialog.show_save_dialog()
@@ -451,30 +451,30 @@ class AppController:
         # Snapshot after the dialog closes so completed filter jobs are included.
         raw = model.raw_data_df
         if raw is None:
-            self._show_file_error("Save experiment", "There is no recording to save.", path)
+            self._show_file_error("Save recording", "There is no recording to save.", path)
             return
         try:
             document = RecordingDocument.capture(
                 FileDetails.current(path),
-                model.experiment_metadata,
+                model.recording_metadata,
                 model.recording_layout(),
                 model.recording_settings(),
                 len(raw),
                 model.recording_rate_hz,
             )
         except (OSError, TypeError, KeyError, ValueError, OverflowError) as error:
-            self._show_file_error("Save experiment", f"Could not prepare settings. {error}", path)
+            self._show_file_error("Save recording", f"Could not prepare settings. {error}", path)
             return
 
-        error = data_io.write_experiment(path, raw, document)
+        error = data_io.write_recording(path, raw, document)
         if error:
-            self._show_file_error("Save experiment", error, path)
+            self._show_file_error("Save recording", error, path)
             return
 
-        model.mark_recording_saved(document.metadata | {"experiment_file": path.name})
+        model.mark_recording_saved(document.metadata | {"recording_file": path.name})
         self._remember_recording(path)
         self.app_view.set_recording_name(path.name)
-        self._show_saved_file("Experiment saved", path)
+        self._show_saved_file("Recording saved", path)
 
     def export_raw_data(self) -> None:
         self._export_recording_csv(filtered=False)
@@ -517,7 +517,7 @@ class AppController:
         )
         dialog.exec()
 
-    def load_experiment_data(self, filename: str | None = None) -> None:
+    def load_recording(self, filename: str | None = None) -> None:
         """Validate both archive members before asking to discard any current work."""
         if filename is None:
             filename = data_dialog.show_load_dialog()
@@ -525,24 +525,24 @@ class AppController:
             return
 
         path = Path(filename).absolute()
-        result = data_io.read_experiment(path)
+        result = data_io.read_recording(path)
         if isinstance(result, str):
-            self._show_file_error("Load experiment", result, path)
+            self._show_file_error("Load recording", result, path)
             return
 
         # The editable Design and Record tabs remain independent of the recording.
         if not self._confirm_discard(
-            "Load experiment",
-            "Load the selected experiment?",
+            "Load recording",
+            "Load the selected recording?",
             affected=Change.RECORDING | Change.FILTER | Change.ANALYSIS,
         ):
             return
 
         raw, document = result
         try:
-            self.app_model.restore_recording(raw, document, experiment_file=path.name)
+            self.app_model.restore_recording(raw, document, recording_file=path.name)
         except (ValueError, TypeError, OverflowError) as error:
-            self._show_file_error("Load experiment", f"Could not restore recording. {error}", path)
+            self._show_file_error("Load recording", f"Could not restore recording. {error}", path)
             return
 
         self._remember_recording(path)
@@ -572,7 +572,7 @@ class AppController:
     def _confirm_discard(
         self, title: str, message: str, *, affected: Change | None = None, always: bool = False
     ) -> bool:
-        """Use a single warning for the experiment and the filter editor draft."""
+        """Use a single warning for the recording and the filter editor draft."""
         changes = self.app_model.unsaved_changes()
         if affected is not None:
             changes &= affected
@@ -602,11 +602,11 @@ class AppController:
         if self._confirm_discard("Close application", "Close the application?"):
             event.accept()
 
-    def new_experiment(self):
-        """Start a fresh experiment after the user confirms discarding current state."""
+    def new_recording(self):
+        """Start a fresh recording after the user confirms discarding current state."""
         if not self._confirm_discard(
-            "New experiment",
-            "Start a new experiment? This will clear the recording and reset "
+            "New recording",
+            "Prepare a new recording? This will clear the current data and reset "
             "the design, protocol and filter settings.",
             always=True,
         ):
@@ -615,7 +615,7 @@ class AppController:
         # The model reset will draw the first card with the new design.
         with Blocker(self.stimulus_view.stimulus_cards):
             self.stimulus_view.stimulus_cards.select_step(0)
-        self.app_model.new_experiment()
+        self.app_model.new_recording()
         self.stimulus_controller.history.clear()
         self.app_view.set_current_tab(self.stimulus_view)
 
@@ -643,14 +643,14 @@ class AppController:
             }
         )
 
-    def clear_experiment_data(self):
+    def clear_recording(self):
         """Clear the loaded recording only after confirmation."""
         if not self._confirm(
-            "Clear data",
-            "Clear currently loaded data and recording metadata? Unsaved data will be lost.",
+            "Clear recording",
+            "Clear the current recording and its metadata? Unsaved data will be lost.",
         ):
             return
-        self.app_model.clear_experiment_data()
+        self.app_model.clear_recording()
 
     def save_named_state(self, state_name: str, sections: dict):
         """Use the same versioned sections for presets and recorded settings."""

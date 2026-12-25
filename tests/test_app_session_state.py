@@ -32,7 +32,7 @@ def _write_recording(path):
         RecordingMetadata(total_samples=2, sample_rate_hz=1000),
         None, None, AnalysisSettings(),
     )
-    assert data_io.write_experiment(path, raw, document) is None
+    assert data_io.write_recording(path, raw, document) is None
     return path
 
 
@@ -80,7 +80,7 @@ def test_filter_drafts_and_applied_filters_on_loaded_data(
     model = controller.app_model
     editor = controller.filter_controller.controls
     path = _write_recording(tmp_path / "input.worm")
-    controller.load_experiment_data(str(path))
+    controller.load_recording(str(path))
     assert not model.unsaved_changes()
 
     editor.auto_apply.setChecked(False)
@@ -100,7 +100,7 @@ def test_filter_drafts_and_applied_filters_on_loaded_data(
     # Saving the applied filter must leave a newer draft intact.
     editor.invert_polarity.setChecked(True)
     monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(path))
-    controller.save_experiment_data()
+    controller.save_recording()
     assert not model.unsaved_changes()
     assert not view.close()
     assert "Unapplied filter edits" in messages[-1][1]
@@ -111,7 +111,7 @@ def test_filter_drafts_and_applied_filters_on_loaded_data(
     app.processEvents()
 
 
-def test_only_successful_experiment_save_protects_new_samples(tmp_path, monkeypatch, messages):
+def test_only_successful_recording_save_protects_new_samples(tmp_path, monkeypatch, messages):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
@@ -120,15 +120,15 @@ def test_only_successful_experiment_save_protects_new_samples(tmp_path, monkeypa
     model.update_recording(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [1.0, 2.0]}))
 
     with monkeypatch.context() as patch:
-        patch.setattr(data_io, "write_experiment", lambda *args: "Disk full")
-        controller.save_experiment_data()
+        patch.setattr(data_io, "write_recording", lambda *args: "Disk full")
+        controller.save_recording()
     assert "Disk full" in messages[-1][1]
     assert model.unsaved_changes() == Change.RECORDING
 
-    controller.save_experiment_data()
+    controller.save_recording()
     assert path.exists() and not model.unsaved_changes()
     assert controller.app_view.windowTitle().endswith("run.worm")
-    controller.load_experiment_data(str(path))
+    controller.load_recording(str(path))
     model.analysis.set_zoom_position(1)
     assert not model.unsaved_changes()
     model.analysis.set_bounds("io", (1.0, 2.0))
@@ -159,8 +159,8 @@ def test_loading_recording_confirms_before_replacing_work(tmp_path, monkeypatch,
     try:
         # Loading from the recent list and the picker must use the same guard.
         if recent:
-            controller.load_experiment_data(str(path))
-            controller.load_experiment_data(str(_write_recording(tmp_path / "other.worm")))
+            controller.load_recording(str(path))
+            controller.load_recording(str(_write_recording(tmp_path / "other.worm")))
             load = view.recent_menu.actions()[1]
         else:
             load = view.ui.actionLoad_data
@@ -243,23 +243,23 @@ def test_loading_recordings_lists_them_most_recent_first(tmp_path, messages):
         actions = view.ui.menuFile.actions()
         assert actions[:2] == [view.ui.actionNew, view.recent_menu.menuAction()]
         assert actions[2].isSeparator()
-        assert view.ui.actionLoad_data.text() == "Load experiment..."
-        assert view.ui.actionSave_data.text() == "Save experiment..."
+        assert view.ui.actionLoad_data.text() == "Load recording..."
+        assert view.ui.actionSave_data.text() == "Save recording..."
         raw_index = actions.index(view.ui.actionExport_raw_data)
         assert actions[raw_index + 1] == view.ui.actionExport_filtered_data
         assert actions[raw_index + 1].text() == "Export filtered data as CSV..."
         assert not any("metadata" in action.text().lower() for action in actions)
         assert not view.recent_menu.isEnabled()
-        controller.load_experiment_data(str(first))
-        controller.load_experiment_data(str(second))
-        controller.load_experiment_data(str(first))
+        controller.load_recording(str(first))
+        controller.load_recording(str(second))
+        controller.load_recording(str(first))
 
         assert _recent_paths(controller) == [str(first.absolute()), str(second.absolute())]
         assert controller.app_view.recent_menu.isEnabled()
 
         # Choosing an entry loads that recording.
         controller.app_view.recent_menu.actions()[1].trigger()
-        assert controller.app_model.experiment_metadata["experiment_file"] == second.name
+        assert controller.app_model.recording_metadata["recording_file"] == second.name
         assert _recent_paths(controller)[0] == str(second.absolute())
 
         # A fresh controller reads the same list back from settings.
@@ -274,7 +274,7 @@ def test_loading_recordings_lists_them_most_recent_first(tmp_path, messages):
         app.processEvents()
 
 
-def test_old_csv_entries_are_hidden_from_recent_experiments(tmp_path, messages):
+def test_old_csv_entries_are_hidden_from_recent_recordings(tmp_path, messages):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     path = _write_recording(tmp_path / "trial.worm")
@@ -295,7 +295,7 @@ def test_recent_list_is_capped_and_can_be_cleared(tmp_path, messages):
     controller = AppController()
     try:
         for index in range(MAX_RECENT_RECORDINGS + 2):
-            controller.load_experiment_data(str(_write_recording(tmp_path / f"r{index}.worm")))
+            controller.load_recording(str(_write_recording(tmp_path / f"r{index}.worm")))
         assert len(_recent_paths(controller)) == MAX_RECENT_RECORDINGS
 
         controller.app_view.recent_menu.actions()[-1].trigger()
@@ -311,11 +311,11 @@ def test_missing_recent_recording_is_reported_and_removed(tmp_path, messages):
     path = _write_recording(tmp_path / "moved.worm")
     controller = AppController()
     try:
-        controller.load_experiment_data(str(path))
+        controller.load_recording(str(path))
         path.unlink()
         controller.app_view.recent_menu.actions()[0].trigger()
 
-        assert messages and messages[0][0] == "Load experiment"
+        assert messages and messages[0][0] == "Load recording"
         assert controller.app_view.recent_menu.actions() == []
     finally:
         controller.app_view.close()
@@ -436,7 +436,7 @@ def test_window_title_names_the_loaded_recording(tmp_path, monkeypatch, messages
         view.set_current_tab(controller.stimulus_view)
         assert view.windowTitle() == "Wormenpracticum"
 
-        controller.load_experiment_data(str(path))
+        controller.load_recording(str(path))
         assert view.windowTitle() == "Wormenpracticum - worm 3.worm"
         view.set_current_tab(controller.analyze_io_view)
         assert view.windowTitle() == "Wormenpracticum - worm 3.worm"
@@ -451,14 +451,14 @@ def test_window_title_names_the_loaded_recording(tmp_path, monkeypatch, messages
         # Saving under another name renames the recording.
         saved = tmp_path / "renamed.worm"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(saved))
-        controller.save_experiment_data()
+        controller.save_recording()
         assert view.windowTitle() == "Wormenpracticum - renamed.worm"
 
         # A new recording from the DAQ has no file yet.
         model.update_recording(data.copy(), {}, {})
         assert view.windowTitle() == "Wormenpracticum - Unsaved recording"
 
-        model.clear_experiment_data()
+        model.clear_recording()
         assert view.windowTitle() == "Wormenpracticum"
     finally:
         view.close()

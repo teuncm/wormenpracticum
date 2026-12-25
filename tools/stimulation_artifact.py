@@ -1,7 +1,7 @@
 """Generate propagated peak/trough waves with a preceding stimulation artifact.
 
 Run from the project root: uv run python -m tools.stimulation_artifact
-Load the .worm experiment to inspect the artifact in the analysis windows.
+Load the .worm recording to inspect the artifact in the analysis windows.
 """
 
 import argparse

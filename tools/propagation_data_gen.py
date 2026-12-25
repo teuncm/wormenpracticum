@@ -34,7 +34,7 @@ def gen_propagation_recording(
 
     Repeat the propagation pattern for every stimulus. Timing is quantized to
     sample indices so the waveform stays identical as it moves across wires.
-    The experiment metadata supplies the boundaries required by the analysis pages.
+    The recording metadata supplies the boundaries required by the analysis pages.
     """
     for name, value in (
         ("duration_s", duration_s),
@@ -96,7 +96,7 @@ def gen_propagation_recording(
     }
     payload = {
         "metadata": metadata,
-        "experiment_config": {
+        "recording_config": {
             "stim_config": stim_config,
             "protocol_config": asdict(protocol),
         },
@@ -107,7 +107,7 @@ def gen_propagation_recording(
 def write_propagation_recording(
     output_path: Path | str = "data/propagation_recording.worm", **kwargs
 ) -> Path:
-    """Save the propagation example as a .worm experiment."""
+    """Save the propagation example as a .worm recording."""
     data, payload = gen_propagation_recording(**kwargs)
     return write_simulation(Path(output_path), data, payload, "propagation_data_gen")
 

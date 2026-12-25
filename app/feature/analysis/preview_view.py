@@ -127,13 +127,15 @@ class PreviewView(QWidget):
     def set_recording_metadata(self, metadata: dict) -> None:
         """Display available recording details without rebuilding the plot."""
         self._recording_metadata = metadata.copy()
-        if self._data is not None and not metadata.get("experiment_file"):
-            self._recording_metadata["experiment_file"] = "Unsaved recording"
+        if self._data is not None and not metadata.get("recording_file"):
+            self._recording_metadata["recording_file"] = "Unsaved recording"
 
         if self._data is not None and self._layout is not None:
             pair = self._layout.stimulation_pair
             if pair:
-                self._recording_metadata["stimulated_pins"] = f"{pair[0]} (+), {pair[1]} (−)"
+                protocol = self._layout.config["protocol_config"]
+                negative = "0 V" if protocol.get("hold_negative_at_zero") else "−"
+                self._recording_metadata["stimulated_pins"] = f"{pair[0]} (+), {pair[1]} ({negative})"
 
             # Include every measured pin even when only a subset is on display.
             if self._layout.physical_pins:
@@ -161,7 +163,7 @@ class PreviewView(QWidget):
         """Show the essentials by default and keep the original fields available."""
         metadata = self._recording_metadata
         summary_fields = {
-            "experiment_file": "File",
+            "recording_file": "File",
             "recorded_at": "Recording datetime",
             "recorded_by": "Recorded by",
             "device_name": "Device",
@@ -185,14 +187,14 @@ class PreviewView(QWidget):
             "stimulus_peak_voltages_v": "Stimulus peak voltages (V)",
             "simulation": "Simulation",
         }
-        # Older files only identify the user who last saved the experiment.
+        # Older files only identify the user who last saved the recording.
         if not metadata.get("recorded_by"):
             summary_fields["saved_by"] = "Saved by"
 
         expanded = self.show_all_metadata.isChecked()
         labels = summary_fields | detail_fields
         keys = dict.fromkeys((*labels, *metadata)) if expanded else summary_fields
-        # Keep the file timestamp in the archive, separate from the experiment time.
+        # Keep the file timestamp in the archive, separate from the recording time.
         keys.pop("saved_at", None)
         lines = []
         for key in keys:
@@ -200,7 +202,7 @@ class PreviewView(QWidget):
                 continue
             value = metadata.get(key)
             if value is None:
-                # The file save time cannot establish when the experiment ran.
+                # The file save time cannot establish when the recording ran.
                 if not expanded and key != "recorded_at":
                     continue
                 value = "Unknown"

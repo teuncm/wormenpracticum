@@ -1,4 +1,4 @@
-"""Read and write self-contained experiments, raw exports and JSON presets."""
+"""Read and write self-contained recordings, raw exports and JSON presets."""
 
 import json
 import zlib
@@ -45,7 +45,7 @@ def _validate_samples(data: pd.DataFrame, document: RecordingDocument) -> None:
         raise ValueError("Recording timestamps do not match the sample rate.")
 
 
-def write_experiment(
+def write_recording(
     file_path: str | Path, raw: pd.DataFrame, document: RecordingDocument
 ) -> str | None:
     """Stream the raw recording into a ZIP so large CSVs need no temporary copy."""
@@ -88,27 +88,27 @@ def _read_document(archive: ZipFile) -> RecordingDocument:
         or members.keys() != {".csv", ".json"}
         or any("/" in name or "\\" in name for name in names)
     ):
-        raise ValueError("Expected one CSV and one JSON file in the experiment.")
+        raise ValueError("Expected one CSV and one JSON file in the recording.")
 
     payload = json.loads(archive.read(members[".json"]))
     if not isinstance(payload, dict):
-        raise TypeError("Expected a JSON object for the experiment settings.")
+        raise TypeError("Expected a JSON object for the recording settings.")
     document = RecordingDocument.from_dict(payload)
     if (
         document.file.data_file != members[".csv"]
         or document.file.metadata_file != members[".json"]
     ):
-        raise ValueError("The experiment settings refer to different files.")
+        raise ValueError("The recording settings refer to different files.")
     return document
 
 
-def read_experiment(
+def read_recording(
     file_path: str | Path,
 ) -> tuple[pd.DataFrame, RecordingDocument] | str:
     """Read both members directly, without extracting paths from an archive."""
     path = Path(file_path)
     if path.suffix.lower() != ".worm":
-        return "Open a .worm experiment. CSV files are for export only."
+        return "Open a .worm recording. CSV files are for export only."
 
     try:
         with ZipFile(path) as archive:
@@ -119,15 +119,15 @@ def read_experiment(
         _validate_samples(raw, document)
         return raw, document
     except (BadZipFile, EOFError, zlib.error):
-        return "The .worm file is damaged or is not a valid experiment archive."
+        return "The .worm file is damaged or is not a valid recording archive."
     except (OSError, RuntimeError) as error:
         return str(error)
     except (TypeError, ValueError, KeyError, OverflowError, IndexError) as error:
-        return f"Invalid experiment data or settings. {error}"
+        return f"Invalid recording data or settings. {error}"
 
 
 def export_csv(file_path: str | Path, data: pd.DataFrame) -> str | None:
-    """Write a complete recording or analysis table without changing the experiment."""
+    """Export a CSV copy while preserving the original data."""
     destination = Path(file_path)
     if destination.suffix.lower() != ".csv":
         return "Choose a filename ending in .csv."

@@ -33,7 +33,7 @@ def test_peak_and_trough_propagate_without_changing_shape(divider):
     for wire in range(16):
         column = f"ai{wire}_(V)"
         responses = split_stimulus_responses(
-            data, column, metadata, payload["experiment_config"]
+            data, column, metadata, payload["recording_config"]
         )
         assert metadata["column_to_pin"][column] == wire + 1
         assert len(responses) == 3
@@ -48,7 +48,7 @@ def test_peak_and_trough_propagate_without_changing_shape(divider):
 
 def test_written_recording_can_be_loaded_and_split(tmp_path):
     path = write_propagation_recording(tmp_path / "propagation.worm")
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
     metadata, config = recording.metadata, recording.config

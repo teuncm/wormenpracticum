@@ -1,4 +1,4 @@
-"""Exercise the actual experiment writer, load operation and deferred analysis plots."""
+"""Exercise the actual recording writer, load operation and deferred analysis plots."""
 
 import os
 from dataclasses import replace
@@ -17,7 +17,12 @@ from app.feature.filter.filter_config import FilterConfig
 from app.feature.filter.filters import filter_recording
 from app.shared import data_dialog, data_io
 from app.shared.recording_schema import RecordingDocument
-from app.shared.settings_schema import decode_design, decode_protocol, encode_design
+from app.shared.settings_schema import (
+    decode_design,
+    decode_protocol,
+    encode_design,
+    encode_protocol,
+)
 from tools.worm_recording_gen import gen_dummy_recording, write_dummy_recording
 
 
@@ -35,7 +40,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         "stimulus_peak_voltages_v": [0.09, 0.18, 0.27],
     }
     try:
-        model.update_recording(raw, facts, payload["experiment_config"])
+        model.update_recording(raw, facts, payload["recording_config"])
         controller.app_view.set_current_tab(speed)
         set_detection_bounds(speed, 1.234567, 15)
         speed.measurement_selector.setCurrentIndex(1)
@@ -55,8 +60,8 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
 
         # A preset change does not replace the filters already applied to the traces.
         model.import_state({"filter_config": vars(FilterConfig(0, False, False))})
-        controller.save_experiment_data()
-        result = data_io.read_experiment(path)
+        controller.save_recording()
+        result = data_io.read_recording(path)
         assert not isinstance(result, str), result
         saved = result[1].to_dict()
         assert saved["analysis"]["focused_stimulus"] == 2
@@ -71,7 +76,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
 
         model.analysis.set_option("grid", True)
         model.analysis.set_zoom_position(25)
-        model.new_experiment()
+        model.new_recording()
         assert model.analysis.options["grid"]
         assert model.analysis.zoom_position == 25
         assert model.analysis.selection == {"pins": "", "stimuli": ""}
@@ -81,7 +86,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         model.analysis.select("pins", "1")
         model.analysis.set_measurement("speed", Measurement.MAXIMUM)
         set_detection_bounds(speed, 0, 5)
-        controller.load_experiment_data(str(path))
+        controller.load_recording(str(path))
         controller.app_view.set_current_tab(speed)
         assert speed.measurement_selector.measurement == Measurement.MINIMUM
         assert speed.region_editor.bounds_ms == (1.234567, 15)
@@ -103,9 +108,9 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         app.processEvents()
 
 
-def test_older_experiment_resolves_focus_without_using_previous_dropdowns(tmp_path):
+def test_older_recording_resolves_focus_without_using_previous_dropdowns(tmp_path):
     path = write_dummy_recording(tmp_path / "run.worm", 0.02, 3, 4)
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str)
     raw, document = result
     payload = document.to_dict()
@@ -126,7 +131,7 @@ def test_older_experiment_resolves_focus_without_using_previous_dropdowns(tmp_pa
 
 def test_restore_filter_failure_is_atomic(tmp_path):
     path = write_dummy_recording(tmp_path / "run.worm", 0.02, 3, 4)
-    result = data_io.read_experiment(path)
+    result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     raw, document = result
     assert isinstance(document, RecordingDocument)
@@ -137,7 +142,16 @@ def test_restore_filter_failure_is_atomic(tmp_path):
     with pytest.raises(ValueError):
         model.restore_recording(raw, replace(document, analysis=invalid))
     pd.testing.assert_frame_equal(model.raw_data_df, old)
-    assert model.experiment_metadata == {}
+    assert model.recording_metadata == {}
+
+
+def test_zero_voltage_mode_round_trip_and_default():
+    protocol = replace(AppModel().protocol_config, hold_negative_at_zero=True)
+    saved = encode_protocol(protocol)
+    assert decode_protocol(saved) == protocol
+
+    del saved["hold_negative_at_zero"]
+    assert not decode_protocol(saved).hold_negative_at_zero
 
 
 def test_preset_design_and_recording_share_pulse_fields():

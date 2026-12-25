@@ -5,6 +5,7 @@ import pyqtgraph as pg
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QPainterPath
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QGraphicsLineItem,
     QGraphicsPathItem,
@@ -184,6 +185,14 @@ class ProtocolView(QWidget):
         self.positive_pin = self._add_polarity_selector(selectors, PinRole.POSITIVE)
         selectors.addSpacing(10)
         self.negative_pin = self._add_polarity_selector(selectors, PinRole.NEGATIVE)
+        self.hold_negative_at_zero = QCheckBox("Hold at 0 V")
+        self.hold_negative_at_zero.setToolTip("Hold the selected negative pin at 0 V.")
+        selectors.addWidget(self.hold_negative_at_zero)
+
+        self.zero_warning = QLabel()
+        self.zero_warning.setWordWrap(True)
+        self.zero_warning.setStyleSheet("border-left: 4px solid #d68b21; padding: 5px;")
+        pins_container_layout.addWidget(self.zero_warning)
         pins_container_layout.addSpacing(6)
         self.recording_buttons = self._add_recording_grid(pins_container_layout)
 
@@ -407,13 +416,24 @@ class ProtocolView(QWidget):
         combo = self.ui.sampleRateDividerComboBox
         # Refresh both selectors atomically. Incomplete saved drafts have no
         # single channel to display and keep the placeholder until corrected.
-        with Blocker(combo, self.positive_pin, self.negative_pin):
+        with Blocker(combo, self.positive_pin, self.negative_pin, self.hold_negative_at_zero):
+            self.hold_negative_at_zero.setChecked(protocol_config.hold_negative_at_zero)
             combo.setCurrentIndex(combo.findData(protocol_config.sample_rate_divider))
             for selector, channel in (
                 (self.positive_pin, protocol_config.positive_channel),
                 (self.negative_pin, protocol_config.negative_channel),
             ):
                 selector.setCurrentIndex(channel if isinstance(channel, int) else -1)
+
+        negative = protocol_config.negative_channel
+        if isinstance(negative, int):
+            self.zero_warning.setText(
+                f"Warning: Pin {negative + 1} remains connected at 0 V. "
+                "Only the positive output follows the stimulus."
+            )
+        else:
+            self.zero_warning.setText("Select a negative pin to hold at 0 V.")
+        self.zero_warning.setVisible(protocol_config.hold_negative_at_zero)
 
         labels = []
         for pin, button in enumerate(self.recording_buttons, start=1):

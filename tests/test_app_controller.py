@@ -110,7 +110,7 @@ def test_closing_main_window_destroys_owned_windows(monkeypatch):
     assert all(spy.count() == 1 for spy in destroyed)
 
 
-def test_experiment_preserves_raw_samples_and_restores_filtered_analysis(
+def test_recording_preserves_raw_samples_and_restores_filtered_analysis(
     monkeypatch, tmp_path, set_detection_bounds
 ):
     app = QApplication.instance() or QApplication([])
@@ -122,7 +122,7 @@ def test_experiment_preserves_raw_samples_and_restores_filtered_analysis(
     data, payload = gen_dummy_recording(0.01, 3, 4)
     model = controller.app_model
     model.update_recording(
-        data, payload["metadata"] | {"data_file": "legacy-recording"}, payload["experiment_config"]
+        data, payload["metadata"] | {"data_file": "legacy-recording"}, payload["recording_config"]
     )
     filtered = data.copy()
     filtered.iloc[:, 1:] *= -1
@@ -130,19 +130,19 @@ def test_experiment_preserves_raw_samples_and_restores_filtered_analysis(
     settings = model.export_state()
     try:
         controller.app_view.ui.actionSave_data.trigger()
-        result = data_io.read_experiment(filename)
+        result = data_io.read_recording(filename)
         assert not isinstance(result, str), result
         raw, document = result
         pd.testing.assert_frame_equal(raw, data)
         assert document.analysis.filters.invert_polarity
         for key, value in payload["metadata"].items():
             assert document.metadata[key] == value
-        model.new_experiment()
+        model.new_recording()
         assert controller.analyze_speed_view.ui.stimulusComboBox.count() == 0
 
         controller.app_view.ui.actionLoad_data.trigger()
-        assert model.experiment_metadata == document.metadata | {"experiment_file": filename.name}
-        assert model.experiment_config == payload["experiment_config"]
+        assert model.recording_metadata == document.metadata | {"recording_file": filename.name}
+        assert model.recording_config == payload["recording_config"]
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
         assert model.export_state() == settings
@@ -240,7 +240,7 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
 
     try:
         data, payload = gen_dummy_recording(0.01, 3, 4)
-        model.update_recording(data, payload["metadata"], payload["experiment_config"])
+        model.update_recording(data, payload["metadata"], payload["recording_config"])
         filtered = data.copy()
         filtered["ai0_(V)"] *= 2
         model.update_filtered_data(filtered)
@@ -255,7 +255,7 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 1
         controller.app_view.set_current_tab(views[-1])
-        model.clear_experiment_data()
+        model.clear_recording()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
         draws[-1].assert_called_with(
             None, {}, {}, layout=controller.app_model.recording_layout(),
@@ -286,7 +286,7 @@ def test_analysis_tabs_share_pin_and_stimulus_selections(set_detection_bounds):
     try:
         data, payload = gen_dummy_recording(0.02, 5, 4)
         controller.app_model.update_recording(
-            data, payload["metadata"], payload["experiment_config"]
+            data, payload["metadata"], payload["recording_config"]
         )
         window.set_current_tab(speed)
         speed.pins_selector.setText("3, 5-6")
@@ -409,7 +409,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
 
         data, payload = gen_dummy_recording(0.02, 3, 4)
         controller.app_model.update_recording(
-            data, payload["metadata"], payload["experiment_config"]
+            data, payload["metadata"], payload["recording_config"]
         )
         view.set_current_tab(preview)
         assert not preview.show_stimulus_onsets.isChecked()
@@ -491,7 +491,7 @@ def test_unsmoothed_overlay_shares_corrections_and_reuses_samples_across_sigma_c
 
     try:
         window.set_current_tab(preview)
-        model.update_recording(data, payload["metadata"], payload["experiment_config"])
+        model.update_recording(data, payload["metadata"], payload["recording_config"])
         smooth(0.2)
         assert not stack.overlays
         foreground = stack.curves[0].getOriginalDataset()[1]
@@ -562,7 +562,7 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
 
         raw, payload = gen_dummy_recording(0.01, 3, 4)
         original = raw.copy()
-        model.update_recording(raw, payload["metadata"], payload["experiment_config"])
+        model.update_recording(raw, payload["metadata"], payload["recording_config"])
         controller.app_view.set_current_tab(views[-1])
 
         action.trigger()
@@ -610,7 +610,7 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
         apply_filter(controller.filter_controller)
         assert "Could not apply filters" in editor.status.text()
 
-        model.clear_experiment_data()
+        model.clear_recording()
         assert editor.to_config() == model.filter_config
         assert not editor.smoothing_enabled.isEnabled()
     finally:
@@ -619,12 +619,12 @@ def test_edit_filtering_opens_shared_window_and_defers_hidden_draws(
 
 
 @pytest.mark.parametrize("case", ["cancel", "invalid_archive", "missing_json", "invalid_json"])
-def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case):
+def test_failed_recording_load_preserves_recording(monkeypatch, tmp_path, case):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
     data, payload = gen_dummy_recording(0.01, 3, 4)
-    model.update_recording(data, payload["metadata"], payload["experiment_config"])
+    model.update_recording(data, payload["metadata"], payload["recording_config"])
     path = tmp_path / "broken.worm"
     if case == "invalid_archive":
         path.write_text("invalid archive")
@@ -643,13 +643,13 @@ def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case)
     previous_page = view.ui.tabWidget.currentWidget()
     try:
         view.ui.actionLoad_data.trigger()
-        assert model.experiment_metadata == payload["metadata"]
-        assert model.experiment_config == payload["experiment_config"]
+        assert model.recording_metadata == payload["metadata"]
+        assert model.recording_config == payload["recording_config"]
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         assert model.has_unsaved_recording
         assert view.ui.tabWidget.currentWidget() is previous_page
         assert not view.recent_menu.isEnabled()
-        assert messages == ([] if case == "cancel" else ["Load experiment"])
+        assert messages == ([] if case == "cancel" else ["Load recording"])
     finally:
         view.deleteLater()
         app.processEvents()
@@ -659,17 +659,17 @@ def test_failed_experiment_load_preserves_recording(monkeypatch, tmp_path, case)
     ("method", "chooser", "file_operation", "title", "filename"),
     [
         (
-            "save_experiment_data",
+            "save_recording",
             "show_save_dialog",
-            "write_experiment",
-            "Save experiment",
+            "write_recording",
+            "Save recording",
             "test.worm",
         ),
         (
-            "load_experiment_data",
+            "load_recording",
             "show_load_dialog",
-            "read_experiment",
-            "Load experiment",
+            "read_recording",
+            "Load recording",
             "test.worm",
         ),
         (
@@ -786,7 +786,7 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
         app.processEvents()
 
 
-def test_experiment_round_trip_preserves_recorded_settings(
+def test_recording_round_trip_preserves_recorded_settings(
     monkeypatch, tmp_path
 ):
     app = QApplication.instance() or QApplication([])
@@ -823,13 +823,14 @@ def test_experiment_round_trip_preserves_recorded_settings(
         "protocol_config": {
             "positive_channel": 0,
             "negative_channel": 1,
+            "hold_negative_at_zero": False,
             "selected_pins": [1, 2],
             "sample_rate_divider": 1,
         },
     }
     observed_metadata = []
     controller.app_model.recording_changed.connect(
-        lambda: observed_metadata.append(dict(controller.app_model.experiment_metadata))
+        lambda: observed_metadata.append(dict(controller.app_model.recording_metadata))
     )
     try:
         controller.app_model.update_recording(data, metadata, config)
@@ -848,9 +849,9 @@ def test_experiment_round_trip_preserves_recorded_settings(
 
         # Changing controls must not change the settings saved with the recording.
         controller.app_model.update_stim_config(StimulusConfig(0.1, 3.0, [], n_steps=5))
-        controller.save_experiment_data()
+        controller.save_recording()
         save_picker.assert_called_once()
-        assert messages == [("Experiment saved", filename)]
+        assert messages == [("Recording saved", filename)]
         assert list(tmp_path.iterdir()) == [tmp_path / "recording.worm"]
         with ZipFile(filename) as archive:
             assert set(archive.namelist()) == {"recording.csv", "recording.json"}
@@ -867,7 +868,7 @@ def test_experiment_round_trip_preserves_recorded_settings(
         assert saved["file"]["saved_by"] == "student"
         assert metadata_editor.isReadOnly()
         assert "File · recording.worm" in metadata_editor.toPlainText()
-        controller.app_model.clear_experiment_data()
+        controller.app_model.clear_recording()
         assert not metadata_editor.isHidden()
         assert not metadata_title.isHidden()
         assert metadata_editor.toPlainText() == "No data loaded yet."
@@ -875,12 +876,12 @@ def test_experiment_round_trip_preserves_recorded_settings(
         controller.app_view.set_current_tab(controller.stimulus_view)
         controller.app_view.ui.actionLoad_data.trigger()
         load_picker.assert_called_once()
-        assert messages == [("Experiment saved", filename)]
+        assert messages == [("Recording saved", filename)]
         assert controller.app_view.ui.tabWidget.currentWidget() is preview.parentWidget()
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
-        assert controller.app_model.experiment_metadata == saved["file"] | saved["recording"] | {"experiment_file": "recording.worm"}
-        assert controller.app_model.experiment_config == config
+        assert controller.app_model.recording_metadata == saved["file"] | saved["recording"] | {"recording_file": "recording.worm"}
+        assert controller.app_model.recording_config == config
         assert controller.app_model.stim_config.n_steps == 5
         assert len(preview.curves) == 2
         x, y = preview.curves[0].getOriginalDataset()
@@ -940,7 +941,7 @@ def test_csv_is_export_only_even_with_matching_json(monkeypatch, tmp_path, use_p
         if use_picker:
             controller.app_view.ui.actionLoad_data.trigger()
         else:
-            controller.load_experiment_data(str(filename))
+            controller.load_recording(str(filename))
         assert controller.app_model.raw_data_df is None
         assert not controller.app_view.recent_menu.isEnabled()
         assert len(messages) == 1 and ".worm" in messages[0]
@@ -964,7 +965,7 @@ def test_app_starts_on_stimulus_tab(monkeypatch):
 
 
 @pytest.mark.parametrize("confirm", [False, True])
-def test_new_experiment_requires_confirmation(monkeypatch, confirm):
+def test_new_recording_requires_confirmation(monkeypatch, confirm):
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     model = controller.app_model
@@ -1007,12 +1008,12 @@ def test_new_experiment_requires_confirmation(monkeypatch, confirm):
             assert model.filter_config == DEFAULT_FILTER_CONFIG
             assert model.raw_data_df is None
             assert model.filtered_data_df is None
-            assert model.experiment_metadata == {}
+            assert model.recording_metadata == {}
         else:
             assert tabs.currentWidget() is original_tab
             assert model.export_state() == original_state
             pd.testing.assert_frame_equal(model.raw_data_df, data)
-            assert model.experiment_metadata == {"run": 3}
+            assert model.recording_metadata == {"run": 3}
     finally:
         controller.app_view.deleteLater()
         app.processEvents()
@@ -1049,7 +1050,7 @@ def test_cancel_edit_action_preserves_state(monkeypatch, action_name):
         assert model.export_state() == original_state
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         pd.testing.assert_frame_equal(model.filtered_data_df, data)
-        assert model.experiment_metadata == {"run": 3}
+        assert model.recording_metadata == {"run": 3}
     finally:
         controller.app_view.deleteLater()
         app.processEvents()
@@ -1066,8 +1067,8 @@ def test_clear_data_preserves_settings(reset_messages):
         controller.app_view.ui.actionClear_data.trigger()
         assert model.raw_data_df is None
         assert model.filtered_data_df is None
-        assert model.experiment_metadata == {}
-        assert model.experiment_config == {}
+        assert model.recording_metadata == {}
+        assert model.recording_config == {}
         assert model.export_state() == state
         assert controller.analyze_io_view.curve.getData() == (None, None)
         assert reset_messages == []
@@ -1082,7 +1083,7 @@ def test_load_data_action_is_connected(monkeypatch):
 
     monkeypatch.setattr(
         AppController,
-        "load_experiment_data",
+        "load_recording",
         lambda self: load_requests.append(True),
     )
 
@@ -1193,7 +1194,7 @@ def test_load_protocol_restores_settings(monkeypatch, tmp_path, draft):
     try:
         controller.app_model.import_state(state)
         controller.save_protocol_state()
-        controller.app_model.new_experiment()
+        controller.app_model.new_recording()
         controller.load_protocol_state()
         assert not controller.app_model.unsaved_changes()
         assert controller.app_model.export_state()["protocol_config"] == state["protocol_config"]
@@ -1449,7 +1450,7 @@ def test_analysis_scale_follows_recordings_and_remembers_manual_value(monkeypatc
         model = controller.app_model
         data, saved = gen_dummy_recording(0.02, 3, 4)
         data.iloc[:, 1:] = -0.25
-        model.update_recording(data, saved["metadata"], saved["experiment_config"])
+        model.update_recording(data, saved["metadata"], saved["recording_config"])
         assert spin.value() == pytest.approx(0.3)
 
         preview = controller.preview_view
@@ -1464,7 +1465,7 @@ def test_analysis_scale_follows_recordings_and_remembers_manual_value(monkeypatc
         assert preview.plot_widget.viewRange()[0] == pytest.approx(times)
 
         data.iloc[:, 1:] = 0.5
-        model.update_recording(data, saved["metadata"], saved["experiment_config"])
+        model.update_recording(data, saved["metadata"], saved["recording_config"])
         assert spin.value() == 0.125
         for view in (
             controller.analyze_io_view,
@@ -1513,16 +1514,16 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         assert model.analysis.pin_spacing_mm == 3
 
         preferences.pin_spacing_spin.setValue(4.5)
-        preferences.stimulus_voltage_limit_spin.setValue(0.5)
+        preferences.stimulus_voltage_limit_spin.setValue(0.4)
         assert settings.values["hardware/pin_spacing_mm"] == 4.5
-        assert settings.values["hardware/stimulus_voltage_limit_v"] == 0.5
+        assert settings.values["hardware/stimulus_voltage_limit_v"] == 0.4
         assert model.analysis.pin_spacing_mm == 4.5
-        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-0.525, 0.525])
-        assert model.stim_config.limit_v == 0.5
-        assert model.stim_config.stim.pulses[0].amp_v == 1.0
+        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-0.42, 0.42])
+        assert model.stim_config.limit_v == 0.4
+        assert model.stim_config.stim.pulses[0].amp_v == 0.5
         samples, _ = model.stim_generator.sample_all(10_000)
-        assert samples.max() == 0.5
-        assert samples.min() == -0.5
+        assert samples.max() == 0.4
+        assert samples.min() == -0.4
 
         settings.values.update({
             "hardware/pin_spacing_mm": 4.0,

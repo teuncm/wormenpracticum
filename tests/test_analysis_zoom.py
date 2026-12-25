@@ -48,7 +48,7 @@ def test_hover_cursor_tracks_recorded_samples_and_visible_pins(view_type):
     try:
         view.resize(1050, 720)
         view.show()
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         app.processEvents()
         panel = view.trace_panel
         cursor = panel.cursor
@@ -108,7 +108,7 @@ def test_recording_trace_zoom_stops_at_twenty_sample_periods(view_type):
     data, payload = gen_dummy_recording(0.02, 2, 4)
     metadata = payload["metadata"]
     try:
-        view.set_data(data, metadata, payload["experiment_config"])
+        view.set_data(data, metadata, payload["recording_config"])
         box = view.plot_widget.getViewBox()
         assert box.mouseEnabled() == [True, False]
         box.scaleBy(x=0.0001)
@@ -187,7 +187,7 @@ def test_analysis_plot_navigation_is_horizontal_and_bounded(window_type):
     app = QApplication.instance() or QApplication([])
     view = window_type()
     data, payload = gen_dummy_recording(0.02, 3, 4)
-    view.set_data(data, payload["metadata"], payload["experiment_config"])
+    view.set_data(data, payload["metadata"], payload["recording_config"])
     if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)):
         view.ui.detectionStartLineEdit.setText("1")
         view.ui.detectionEndLineEdit.setText("15")
@@ -276,7 +276,7 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
 
         data, payload = gen_dummy_recording(0.02, 2, 4)
         original = data.copy(deep=True)
-        view.set_data(data, payload["metadata"], payload["experiment_config"])
+        view.set_data(data, payload["metadata"], payload["recording_config"])
         view.plot_widget.setXRange(0.002, 0.008, padding=0)
         time_range = view.plot_widget.viewRange()[0]
         count = 1 if isinstance(view, (AnalyzeIOView, AnalyzeTetanusView)) else 16
@@ -315,7 +315,7 @@ def test_zoom_is_logarithmic_and_preserves_pin_positions_and_recording(window_ty
         view.vertical_zoom.slider.setValue(200)
         smaller = data.copy()
         smaller.iloc[:, 1:] *= 0.5
-        view.set_data(smaller, payload["metadata"], payload["experiment_config"])
+        view.set_data(smaller, payload["metadata"], payload["recording_config"])
         assert view.vertical_zoom.factor == 100.0
         assert np.ptp(view.plot_widget.viewRange()[1]) == pytest.approx(base_span / 200)
         pd.testing.assert_frame_equal(data, original)
