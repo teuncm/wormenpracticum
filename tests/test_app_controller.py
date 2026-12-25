@@ -1513,16 +1513,16 @@ def test_hardware_preferences_apply_to_stimulus_and_speed(monkeypatch):
         assert model.analysis.pin_spacing_mm == 3
 
         preferences.pin_spacing_spin.setValue(4.5)
-        preferences.stimulus_voltage_limit_spin.setValue(1.0)
+        preferences.stimulus_voltage_limit_spin.setValue(0.5)
         assert settings.values["hardware/pin_spacing_mm"] == 4.5
-        assert settings.values["hardware/stimulus_voltage_limit_v"] == 1.0
+        assert settings.values["hardware/stimulus_voltage_limit_v"] == 0.5
         assert model.analysis.pin_spacing_mm == 4.5
-        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-1.05, 1.05])
-        assert model.stim_config.limit_v == 1.0
-        assert model.stim_config.stim.pulses[0].amp_v == 1.5
+        assert stimulus.plotWidget.viewRange()[1] == pytest.approx([-0.525, 0.525])
+        assert model.stim_config.limit_v == 0.5
+        assert model.stim_config.stim.pulses[0].amp_v == 1.0
         samples, _ = model.stim_generator.sample_all(10_000)
-        assert samples.max() == 1.0
-        assert samples.min() == -1.0
+        assert samples.max() == 0.5
+        assert samples.min() == -0.5
 
         settings.values.update({
             "hardware/pin_spacing_mm": 4.0,

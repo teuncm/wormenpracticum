@@ -20,6 +20,11 @@ from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared.view_helpers import active_plot_item
 
 
+def test_default_design_has_one_fixed_pulse():
+    pulse, = AppModel().stim_config.stim.pulses
+    assert pulse == Pulse(amp_v=1.0, start_s=0.001, dur_s=0.0002)
+
+
 @pytest.mark.parametrize(("saved_limit", "user_limit"), [(0.5, 1.5), (2.0, 1.5), (0.5, 1.25)])
 def test_loaded_stimulus_uses_preferred_voltage_limit(saved_limit, user_limit):
     model = AppModel()

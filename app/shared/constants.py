@@ -82,14 +82,8 @@ DEFAULT_STIMULUS_CONFIG = StimulusConfig(
     n_steps=10,
     pulses=[
         Pulse(
-            amp_v=1.5,
+            amp_v=1.0,
             start_s=0.001,
-            step_start_s=0.0001,
-            dur_s=DEFAULT_PULSE_DUR_S,
-        ),
-        Pulse(
-            amp_v=1.5,
-            start_s=0.006,
             dur_s=DEFAULT_PULSE_DUR_S,
         ),
     ],

@@ -339,7 +339,7 @@ def test_fractional_scans_survive_experiment_round_trip(tmp_path):
     raw, saved = loaded
     restored = RecordingLayout.from_recording(raw, saved.metadata, saved.config)
     responses = restored.responses(raw["t_(s)"].to_numpy(), raw["ai2_(V)"].to_numpy())
-    assert restored.voltages == (1.5,) * 10
+    assert restored.voltages == (1.0,) * 10
     for index, response in enumerate(responses):
         assert response.start_s == pytest.approx(index * 0.02)
         assert response.times_s[0] >= response.start_s - 1e-12

@@ -71,7 +71,7 @@ def test_sampled_stimulus_keeps_the_designed_time_axis_at_low_rates():
             assert view.sampled_stimulus_selector.isEnabled()
             edges, levels = curves[0].getOriginalDataset()
             assert edges[-1] == duration
-            assert max(levels) == 1.5
+            assert max(levels) == 1.0
             assert edges[2] - edges[1] == pytest.approx(0.0001)
             assert plot.viewRange()[0] == pytest.approx([-0.02 * duration, 1.02 * duration])
     finally:
@@ -198,7 +198,7 @@ def test_record_preview_selects_all_or_one_sampled_stimulus():
         overlays = plot.listDataItems()
         assert len(overlays) == model.stim_config.n_steps
         for curve in overlays:
-            assert max(curve.getOriginalDataset()[1]) == 1.5
+            assert max(curve.getOriginalDataset()[1]) == 1.0
 
         config = model.stim_config
         selector.setValue(selector.maximum())
