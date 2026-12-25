@@ -1,8 +1,7 @@
 from math import isfinite
 
 import pandas as pd
-import pyqtgraph as pg
-from PySide6.QtCore import Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
@@ -10,6 +9,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.feature.analysis.analysis_names import Analysis, Dimension, DisplayOption
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.display_selection import (
     selected_stimulus_slices,
@@ -22,17 +22,20 @@ from app.feature.analysis.range_selection_editor import (
     insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout
+from app.feature.analysis.recording_view import RecordingView
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     clear_region_guides,
     create_peak_markers,
     draw_region_guides,
+    set_extremum_markers,
 )
 from app.feature.analysis.stimulus_peaks import (
     StimulusPeaks,
     bounded_extrema,
 )
 from app.feature.analysis.trace_panel import AnalysisTracePanel
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.view_helpers import (
     Blocker,
     plot_scene,
@@ -43,12 +46,12 @@ from app.ui.generated.analyze_io_window import Ui_AnalyzeIOWindow
 from app.ui.generated.analyze_tetanus_window import Ui_AnalyzeTetanusWindow
 
 
-class SinglePinAnalysisView(QWidget):
+class SinglePinAnalysisView(RecordingView):
     """Display the concatenated recording as one trace for the selected pin."""
 
-    display_selection_changed = Signal(str, str)
+    focus_dimension = Dimension.PINS
 
-    def __init__(self, ui: Ui_AnalyzeIOWindow | Ui_AnalyzeTetanusWindow, analysis: str):
+    def __init__(self, ui: Ui_AnalyzeIOWindow | Ui_AnalyzeTetanusWindow, analysis: Analysis):
         super().__init__()
 
         self.ui = ui
@@ -104,7 +107,6 @@ class SinglePinAnalysisView(QWidget):
         self.boundary_lines = self.guide_lines["start"]
         self._data: pd.DataFrame | None = None
         self._channels: tuple[str, ...] = ()
-        self._metadata = {}
         self._pin_channels = {}
         self._recorded_layout: RecordingLayout | None = None
         self._layout_error = ""
@@ -112,15 +114,22 @@ class SinglePinAnalysisView(QWidget):
         self.pin_selector.currentIndexChanged.connect(self._select_pin)
         self.trace_clipping.changed.connect(self.update_peak_markers)
         self.region_editor.changed.connect(self.refresh_measurements)
-        self.region_editor.changed.connect(self.update_guide_lines)
-        self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
-        self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
-        self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
+        self.region_editor.changed.connect(self.update_guides)
+        self.display_options.stimulus_onsets.toggled.connect(self.update_guides)
+        self.display_options.detection_bounds.toggled.connect(self.update_guides)
+        self.display_options.detection_lines.toggled.connect(self.update_guides)
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
             self._set_region_from_click
         )
+
+
+    def tab_actions(self) -> dict[DisplayOption, QAction]:
+        return self.display_options.by_name
+
+    def set_focus(self, number: int | None) -> None:
+        self.focused_pin = number
 
     def _setup_plots(self, response_plot: QWidget, splitter_name: str) -> None:
         """Place the analysis-specific response below the shared recording trace."""
@@ -144,7 +153,7 @@ class SinglePinAnalysisView(QWidget):
         self,
         data: pd.DataFrame | None,
         metadata: dict | None = None,
-        config: dict | None = None,
+        setup: RecordedSetup | dict | None = None,
         *,
         preserve_range: bool = False,
         preserve_x: bool = False,
@@ -156,8 +165,7 @@ class SinglePinAnalysisView(QWidget):
         selected = self._channels[index] if self._channels else None
 
         self._data = data
-        self._metadata = metadata or {}
-        layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
+        layout = layout or RecordingLayout.from_recording(data, metadata or {}, setup)
         if layout is self._recorded_layout and preserve_range:
             self.plot_channel(preserve_range=True)
             return
@@ -183,7 +191,7 @@ class SinglePinAnalysisView(QWidget):
             self.pin_selector.setEnabled(len(self._channels) > 1)
 
         self.trace_panel.configure_recording(
-            data, metadata or {}, self._channels,
+            data, layout.sample_rate_hz, self._channels,
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
         )
 
@@ -195,16 +203,16 @@ class SinglePinAnalysisView(QWidget):
             return
 
         self.focused_pin = self._pin_ids[index]
-        self.display_selection_changed.emit("pins", str(self.focused_pin))
+        self.display_selection_changed.emit(Dimension.PINS, str(self.focused_pin))
         self.plot_channel(preserve_x=True)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
-        if dimension == "stimuli":
+        if dimension == Dimension.STIMULI:
             self._stimulus_selection.receive(text)
 
     def _stimulus_selection_changed(self, text: str) -> None:
-        self.display_selection_changed.emit("stimuli", text)
+        self.display_selection_changed.emit(Dimension.STIMULI, text)
         self.plot_channel()
 
     @property
@@ -272,7 +280,7 @@ class SinglePinAnalysisView(QWidget):
             message = "No selected stimuli in this recording."
         set_optional_text(self.recording_status, message)
 
-        self.update_guide_lines()
+        self.update_guides()
         self.refresh_measurements(preserve_range=preserve_range or preserve_x)
         if not preserve_range:
             if not preserve_x or not self.trace_panel.view_box.mouseEnabled()[0]:
@@ -290,7 +298,7 @@ class SinglePinAnalysisView(QWidget):
                 end_s = last.start_s + self._recorded_layout.step_duration_s
             elif len(self._displayed_responses) == last.number - first.number + 1:
                 # Contiguous selections include the final sample's full interval.
-                end_s += 1 / self._metadata["sample_rate_hz"]
+                end_s += 1 / self._recorded_layout.sample_rate_hz
             if isfinite(start_s) and isfinite(end_s) and start_s < end_s:
                 self.trace_panel.fit_timeline(start_s, end_s)
                 return
@@ -328,9 +336,10 @@ class SinglePinAnalysisView(QWidget):
             event, self.plot_widget.getViewBox(), self._local_stimulus_time
         )
 
-    def update_guide_lines(self) -> None:
+    def update_guides(self) -> None:
         """Draw optional stimulus starts and local-time bounds for all responses."""
-        rate = self._metadata.get("sample_rate_hz")
+        layout = self._recorded_layout
+        rate = layout.sample_rate_hz if layout is not None else None
         if (
             not self._displayed_responses
             or not isinstance(rate, (int, float))
@@ -363,25 +372,23 @@ class SinglePinAnalysisView(QWidget):
             "min": self.display_options.minimum.isChecked(),
             "max": self.display_options.maximum.isChecked(),
         }
-        brushes = {"min": pg.mkBrush("cyan"), "max": pg.mkBrush("orange")}
-        pen = pg.mkPen("k")
-        markers = []
+        label = f"Pin {pin}" if pin else column
+        clip = self.trace_clipping.clip_voltage
+        kinds, times, heights, data = [], [], [], []
         for measurement in self._response_peaks:
             response = measurement.response
             for kind, (time_s, voltage_v) in measurement.extrema.items():
                 if selected[kind]:
-                    markers.append(
+                    kinds.append(kind)
+                    times.append(time_s)
+                    heights.append(clip(voltage_v))
+                    data.append(
                         {
-                            "pos": (time_s, self.trace_clipping.clip_voltage(voltage_v)),
-                            "brush": brushes[kind],
-                            "pen": pen,
-                            "data": {
-                                "kind": "minimum" if kind == "min" else "maximum",
-                                "number": response.number,
-                                "pin": f"Pin {pin}" if pin else column,
-                                "voltage_v": voltage_v,
-                                "stimulus_voltage_v": response.stimulus_voltage_v,
-                            },
+                            "kind": "minimum" if kind == "min" else "maximum",
+                            "number": response.number,
+                            "pin": label,
+                            "voltage_v": voltage_v,
+                            "stimulus_voltage_v": response.stimulus_voltage_v,
                         }
                     )
-        self.peak_markers.setData(markers)
+        set_extremum_markers(self.peak_markers, kinds, times, heights, data)

@@ -16,6 +16,7 @@ from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
 from app.shared import data_dialog, data_io
+from app.shared.recorded_setup import RecordedSetup
 from tools.worm_recording_gen import gen_dummy_recording, write_dummy_recording
 
 
@@ -91,7 +92,7 @@ def test_generated_recording_load_and_resave(monkeypatch, tmp_path):
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, expected_data)
         assert controller.app_model.recording_metadata == document.metadata | {"recording_file": path.name}
-        assert controller.app_model.recording_config == document.config
+        assert controller.app_model.recording_setup == RecordedSetup.coerce(document.setup)
         controller.app_model.update_stim_config(StimulusConfig(0.2, 3.0, [], n_steps=7))
         output_path = tmp_path / "resaved.worm"
         monkeypatch.setattr(data_dialog, "show_save_dialog", lambda: str(output_path))

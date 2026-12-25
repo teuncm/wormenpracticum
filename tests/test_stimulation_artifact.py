@@ -45,7 +45,7 @@ def test_artifact_recording_load_into_analysis(tmp_path):
     result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
-    metadata, config = recording.metadata, recording.config
+    metadata, config = recording.metadata, recording.setup
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     assert len(responses) == 2
     assert metadata["simulation"]["stimulation_artifact"]["amplitude_v"] == 0.05

@@ -1,6 +1,8 @@
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QWidget
 
+from app.feature.analysis.analysis_names import DisplayOption
+
 
 class AnalysisDisplayOptions:
     """Provide checkable plot visibility actions for an analysis tab."""
@@ -26,6 +28,13 @@ class AnalysisDisplayOptions:
             self.minimum,
             self.maximum,
         )
+        self.by_name = {
+            DisplayOption.DETECTION_BOUNDS: self.detection_bounds,
+            DisplayOption.DETECTION_LINES: self.detection_lines,
+            DisplayOption.STIMULUS_ONSETS: self.stimulus_onsets,
+            DisplayOption.MINIMUM: self.minimum,
+            DisplayOption.MAXIMUM: self.maximum,
+        }
         for action in self.actions:
             action.setCheckable(True)
             action.setChecked(action not in (self.stimulus_onsets, self.detection_lines))

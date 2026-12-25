@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from enum import IntEnum
 
@@ -17,48 +18,42 @@ class PinRole(IntEnum):
     NEGATIVE = 3
 
 
-def _channel_set(selection: int | list[int]) -> set[int]:
+def _channel_set(selection: int | Iterable[int]) -> set[int]:
     """Normalize a legacy scalar or a draft selection to zero-based channels."""
     channels = {selection} if isinstance(selection, int) else set(selection)
     return channels.intersection(range(LOGICAL_CHANNEL_COUNT))
 
 
-def _channel_selection(channels: set[int]) -> int | list[int]:
+def _channel_selection(channels: set[int]) -> int | tuple[int, ...]:
     """Keep the legacy scalar format whenever exactly one channel is selected."""
-    channels_in_order = sorted(channels)
+    channels_in_order = tuple(sorted(channels))
     return channels_in_order[0] if len(channels_in_order) == 1 else channels_in_order
 
 
-@dataclass
+@dataclass(frozen=True)
 class ProtocolConfig:
-    """Configuration for the protocol stage."""
+    """Configuration for the protocol stage. Immutable, so it can be shared without copies."""
 
-    positive_channel: int | list[int]
-    negative_channel: int | list[int]
-    selected_pins: list[int]
+    positive_channel: int | tuple[int, ...]
+    negative_channel: int | tuple[int, ...]
+    selected_pins: tuple[int, ...]
     sample_rate_divider: int
     hold_negative_at_zero: bool
 
     def __init__(
         self,
-        positive_channel: int | list[int],
-        negative_channel: int | list[int],
-        selected_pins: list[int],
+        positive_channel: int | Iterable[int],
+        negative_channel: int | Iterable[int],
+        selected_pins: Iterable[int],
         sample_rate_divider: int = 1,
         hold_negative_at_zero: bool = False,
     ):
         if not isinstance(hold_negative_at_zero, bool):
             raise TypeError("Negative output mode must be a boolean.")
-        self.hold_negative_at_zero = hold_negative_at_zero
         positive = _channel_set(positive_channel)
         negative = _channel_set(negative_channel) - positive
-        self.positive_channel = _channel_selection(positive)
-        self.negative_channel = _channel_selection(negative)
-        self.selected_pins = sorted(
-            set(selected_pins).intersection(range(1, LOGICAL_CHANNEL_COUNT + 1))
-        )
         # Keep older saved dividers within the supported powers of two.
-        self.sample_rate_divider = next(
+        divider = next(
             (
                 divider
                 for divider in SAMPLE_RATE_DIVIDERS
@@ -66,6 +61,17 @@ class ProtocolConfig:
             ),
             SAMPLE_RATE_DIVIDERS[-1],
         )
+        values = {
+            "positive_channel": _channel_selection(positive),
+            "negative_channel": _channel_selection(negative),
+            "selected_pins": tuple(
+                sorted(set(selected_pins).intersection(range(1, LOGICAL_CHANNEL_COUNT + 1)))
+            ),
+            "sample_rate_divider": divider,
+            "hold_negative_at_zero": hold_negative_at_zero,
+        }
+        for name, value in values.items():
+            object.__setattr__(self, name, value)
 
     def for_recording(self) -> "ProtocolConfig":
         """Copy the editable protocol without altering historical recording settings."""
@@ -143,7 +149,7 @@ class ProtocolConfig:
             recorded.add(pin)
         else:
             recorded.discard(pin)
-        return replace(self, selected_pins=sorted(recorded))
+        return replace(self, selected_pins=recorded)
 
     def with_recording_pins_by_stimulation(self, *, stimulated: bool) -> "ProtocolConfig":
         """Record either the stimulated pins or their complement, preserving polarity."""

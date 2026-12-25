@@ -3,6 +3,7 @@
 from dataclasses import dataclass, field
 from typing import NamedTuple
 
+from app.feature.analysis.analysis_names import Analysis
 from app.feature.analysis.display_selection import parse_display_selection
 from app.feature.analysis.stimulus_peaks import Measurement
 from app.feature.filter.filter_config import FilterConfig
@@ -10,9 +11,9 @@ from app.shared.constants import DEFAULT_FILTER_CONFIG
 from app.shared.settings_schema import decode_filters, encode_filters, number
 
 DEFAULT_MEASUREMENTS = {
-    "io": Measurement.ABSOLUTE,
-    "speed": Measurement.MAXIMUM,
-    "tetanus": Measurement.MAXIMUM,
+    Analysis.IO: Measurement.ABSOLUTE,
+    Analysis.SPEED: Measurement.MAXIMUM,
+    Analysis.TETANUS: Measurement.MAXIMUM,
 }
 
 
@@ -66,7 +67,7 @@ class AnalysisSettings:
     filters: FilterConfig = DEFAULT_FILTER_CONFIG
     pins: str = ""
     stimuli: str = ""
-    detection: dict[str, DetectionSettings] = field(
+    detection: dict[Analysis, DetectionSettings] = field(
         default_factory=lambda: {
             name: DetectionSettings(mode) for name, mode in DEFAULT_MEASUREMENTS.items()
         }

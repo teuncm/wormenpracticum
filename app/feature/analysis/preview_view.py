@@ -5,10 +5,10 @@ from math import ceil
 
 import pandas as pd
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, QSizeF, Qt, Signal
+from PySide6.QtCore import QEvent, QSizeF, Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import QWidget
 
+from app.feature.analysis.analysis_names import Dimension, DisplayOption
 from app.feature.analysis.display_selection import (
     selected_stimulus_slices,
     slice_stimulus_trace,
@@ -19,8 +19,10 @@ from app.feature.analysis.range_selection_editor import (
     insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout
+from app.feature.analysis.recording_view import RecordingView
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.formatting import format_sample_rate
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.recording_metadata import recording_duration_s
 from app.shared.view_helpers import (
     plot_scene,
@@ -31,10 +33,10 @@ from app.shared.view_helpers import (
 from app.ui.generated.preview_window import Ui_PreviewWindow
 
 
-class PreviewView(QWidget):
+class PreviewView(RecordingView):
     """Preview filtered recording traces on their original timeline."""
 
-    display_selection_changed = Signal(str, str)
+    shows_recording_metadata = True
 
     def __init__(self):
         super().__init__()
@@ -73,13 +75,16 @@ class PreviewView(QWidget):
             self.ui.selectionErrorLabel, self._pin_selection, self._stimulus_selection,
             hide_when_empty=True,
         )
-        self._pin_selection.changed.connect(partial(self._selection_changed, "pins"))
-        self._stimulus_selection.changed.connect(partial(self._selection_changed, "stimuli"))
+        self._pin_selection.changed.connect(partial(self._selection_changed, Dimension.PINS))
+        self._stimulus_selection.changed.connect(partial(self._selection_changed, Dimension.STIMULI))
         self.show_all_metadata.toggled.connect(self._render_metadata)
         document = self.ui.recordingMetadataTextEdit.document()
         document.documentLayout().documentSizeChanged.connect(self._fit_metadata_height)
-        self.show_stimulus_onsets.toggled.connect(self.update_stimulus_onsets)
+        self.show_stimulus_onsets.toggled.connect(self.update_guides)
         self.set_data(None)
+
+    def tab_actions(self) -> dict[DisplayOption, QAction]:
+        return {DisplayOption.STIMULUS_ONSETS: self.show_stimulus_onsets}
 
     def eventFilter(self, watched, event) -> bool:
         """Block plot keyboard navigation without affecting the input controls."""
@@ -93,7 +98,7 @@ class PreviewView(QWidget):
         self,
         data: pd.DataFrame | None,
         metadata: dict | None = None,
-        config: dict | None = None,
+        setup: RecordedSetup | dict | None = None,
         *,
         preserve_range: bool = False,
         preserve_x: bool = False,
@@ -103,7 +108,7 @@ class PreviewView(QWidget):
         """Replace the recording and use saved sample boundaries for display."""
         self._data = data
         metadata = metadata or {}
-        layout = layout or RecordingLayout.from_recording(data, metadata, config or {})
+        layout = layout or RecordingLayout.from_recording(data, metadata, setup)
         if layout is self._layout and preserve_range:
             self.plot_recording(preserve_range=True)
             return
@@ -116,7 +121,7 @@ class PreviewView(QWidget):
         self._sample_interval_s = 1 / layout.rate if layout.rate else 0.0
 
         self.trace_panel.configure_recording(
-            data, metadata, self._channels,
+            data, layout.sample_rate_hz, self._channels,
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
         )
 
@@ -133,8 +138,8 @@ class PreviewView(QWidget):
         if self._data is not None and self._layout is not None:
             pair = self._layout.stimulation_pair
             if pair:
-                protocol = self._layout.config["protocol_config"]
-                negative = "0 V" if protocol.get("hold_negative_at_zero") else "−"
+                protocol = self._layout.setup.protocol
+                negative = "0 V" if protocol.hold_negative_at_zero else "−"
                 self._recording_metadata["stimulated_pins"] = f"{pair[0]} (+), {pair[1]} ({negative})"
 
             # Include every measured pin even when only a subset is on display.
@@ -227,11 +232,11 @@ class PreviewView(QWidget):
 
     def _selection_changed(self, dimension: str, text: str) -> None:
         self.display_selection_changed.emit(dimension, text)
-        self.plot_recording(preserve_x=dimension == "pins")
+        self.plot_recording(preserve_x=dimension == Dimension.PINS)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
-        editor = self._pin_selection if dimension == "pins" else self._stimulus_selection
+        editor = self._pin_selection if dimension == Dimension.PINS else self._stimulus_selection
         editor.receive(text)
 
     def plot_recording(
@@ -249,7 +254,7 @@ class PreviewView(QWidget):
         data = self._data
         if data is None or not self._channels:
             self.trace_panel.stack.clear()
-            self.update_stimulus_onsets()
+            self.update_guides()
             self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No recording available")
             set_optional_text(self.ui.recordingStatusLabel, "")
@@ -261,7 +266,7 @@ class PreviewView(QWidget):
         )
         if not displayed_channels:
             self.trace_panel.stack.clear()
-            self.update_stimulus_onsets()
+            self.update_guides()
             self.trace_panel.view_box.clear_navigation()
             self.trace_clipping.set_plot_title("No selected pins")
             return
@@ -292,7 +297,7 @@ class PreviewView(QWidget):
         self.trace_panel.stack.set_overlay_window(plot_times, displayed_channels, slices)
 
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
-        self.update_stimulus_onsets()
+        self.update_guides()
         pin_summary = (
             "all pins"
             if len(displayed_channels) == len(self._channels)
@@ -311,7 +316,7 @@ class PreviewView(QWidget):
             first_time, last_time, preserve_x=preserve_range or preserve_x
         )
 
-    def update_stimulus_onsets(self) -> None:
+    def update_guides(self) -> None:
         """Draw optional guides at saved stimulus starts without changing the axes."""
         positions = []
         data = self._data

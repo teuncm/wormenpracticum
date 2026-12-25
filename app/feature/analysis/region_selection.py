@@ -34,6 +34,27 @@ def create_peak_markers(
     return markers
 
 
+_EXTREMUM_BRUSHES = {"min": pg.mkBrush("cyan"), "max": pg.mkBrush("orange")}
+_EXTREMUM_PEN = pg.mkPen("k")
+
+
+def set_extremum_markers(
+    markers: pg.ScatterPlotItem,
+    kinds: list[str],
+    times_s: list[float],
+    heights: list[float],
+    data: list[dict],
+) -> None:
+    """Pass coordinate arrays, which pyqtgraph sets about twice as fast as per-spot dicts."""
+    markers.setData(
+        x=np.asarray(times_s, dtype=float),
+        y=np.asarray(heights, dtype=float),
+        brush=[_EXTREMUM_BRUSHES[kind] for kind in kinds],
+        pen=_EXTREMUM_PEN,
+        data=data,
+    )
+
+
 @dataclass(frozen=True)
 class PinExtremum:
     rank: int
@@ -76,28 +97,22 @@ def draw_pin_extrema(
 ) -> None:
     """Position visible markers while preserving the original tooltip values."""
     selected = {"min": show_min, "max": show_max}
-    brushes = {"min": pg.mkBrush("cyan"), "max": pg.mkBrush("orange")}
-    pen = pg.mkPen("k")
-    spots = []
-    for peak in measurements:
-        if selected[peak.kind]:
-            spots.append(
-                {
-                    "pos": (
-                        peak.time_s,
-                        display_voltage(peak.voltage_v) + offsets[peak.rank],
-                    ),
-                    "brush": brushes[peak.kind],
-                    "pen": pen,
-                    "data": {
-                        "pin": peak.pin,
-                        "number": peak.stimulus,
-                        "kind": "minimum" if peak.kind == "min" else "maximum",
-                        "voltage_v": peak.voltage_v,
-                    },
-                }
-            )
-    markers.setData(spots)
+    visible = [peak for peak in measurements if selected[peak.kind]]
+    set_extremum_markers(
+        markers,
+        [peak.kind for peak in visible],
+        [peak.time_s for peak in visible],
+        [display_voltage(peak.voltage_v) + offsets[peak.rank] for peak in visible],
+        [
+            {
+                "pin": peak.pin,
+                "number": peak.stimulus,
+                "kind": "minimum" if peak.kind == "min" else "maximum",
+                "voltage_v": peak.voltage_v,
+            }
+            for peak in visible
+        ],
+    )
 
 
 def parse_region_bound(text: str) -> float | None:

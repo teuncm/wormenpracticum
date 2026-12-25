@@ -30,12 +30,15 @@ from app.feature.nidaq.capture_plan import DeviceLimits
 from app.feature.stimulus.pulse import Pulse
 from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.shared import data_dialog, data_io
+from app.shared.background import run_in_background
 from app.shared.constants import (
     DEFAULT_FILTER_CONFIG,
     DEFAULT_PROTOCOL_CONFIG,
     DEFAULT_STIMULUS_CONFIG,
     TITLE_LABEL_POINT_SIZE_INCREASE,
 )
+from app.shared.recorded_setup import RecordedSetup
+from tests.settings_helpers import import_settings
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -142,7 +145,7 @@ def test_recording_preserves_raw_samples_and_restores_filtered_analysis(
 
         controller.app_view.ui.actionLoad_data.trigger()
         assert model.recording_metadata == document.metadata | {"recording_file": filename.name}
-        assert model.recording_config == payload["recording_config"]
+        assert model.recording_setup == RecordedSetup.coerce(payload["recording_config"])
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         pd.testing.assert_frame_equal(model.filtered_data_df, filtered)
         assert model.export_state() == settings
@@ -257,15 +260,16 @@ def test_analysis_tabs_defer_redraw_until_selected(monkeypatch):
         controller.app_view.set_current_tab(views[-1])
         model.clear_recording()
         assert [draw.call_count for draw in draws] == [1, 1, 1, 2]
+        # Only the Preview tab receives metadata. The others read the typed layout.
         draws[-1].assert_called_with(
-            None, {}, {}, layout=controller.app_model.recording_layout(),
+            None, {}, RecordedSetup(), layout=controller.app_model.recording_layout(),
             preserve_range=False, preserve_x=False, refit_amplitude=True
         )
 
         controller.app_view.set_current_tab(views[0])
         assert draws[0].call_count == 2
         draws[0].assert_called_with(
-            None, {}, {}, layout=controller.app_model.recording_layout(),
+            None, None, RecordedSetup(), layout=controller.app_model.recording_layout(),
             preserve_range=False, preserve_x=False, refit_amplitude=True
         )
     finally:
@@ -644,7 +648,7 @@ def test_failed_recording_load_preserves_recording(monkeypatch, tmp_path, case):
     try:
         view.ui.actionLoad_data.trigger()
         assert model.recording_metadata == payload["metadata"]
-        assert model.recording_config == payload["recording_config"]
+        assert model.recording_setup == RecordedSetup.coerce(payload["recording_config"])
         pd.testing.assert_frame_equal(model.raw_data_df, data)
         assert model.has_unsaved_recording
         assert view.ui.tabWidget.currentWidget() is previous_page
@@ -782,7 +786,11 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
 
         expected = controller.preview_view if error is None else controller.protocol_view
         assert controller.app_view.ui.tabWidget.currentWidget() is expected.parentWidget()
-        controller.nidaq_controller.run.assert_called_once_with()
+        controller.nidaq_controller.run.assert_called_once()
+        # The capture runs through the background helper, parented to the main window.
+        (runner,) = controller.nidaq_controller.run.call_args.args
+        assert runner.func is run_in_background
+        assert runner.keywords == {"parent": controller.app_view}
         assert messages == ([] if error is None else [f"Recording failed: {error}"])
         assert controller.protocol_view.ui.actualSampleRateLabel.text() == "15.625 kHz"
     finally:
@@ -885,7 +893,7 @@ def test_recording_round_trip_preserves_recorded_settings(
         assert controller.app_model.raw_data_df is not None
         pd.testing.assert_frame_equal(controller.app_model.raw_data_df, data)
         assert controller.app_model.recording_metadata == saved["file"] | saved["recording"] | {"recording_file": "recording.worm"}
-        assert controller.app_model.recording_config == config
+        assert controller.app_model.recording_setup == RecordedSetup.coerce(config)
         assert controller.app_model.stim_config.n_steps == 5
         assert len(preview.curves) == 2
         x, y = preview.curves[0].getOriginalDataset()
@@ -1127,14 +1135,14 @@ def test_clear_data_preserves_settings(reset_messages):
     controller = AppController()
     model = controller.app_model
     model.update_recording(pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]}))
-    model.update_recording_metadata({"run": 3}, {"name": "recording"})
+    model.update_recording_metadata({"run": 3}, RecordedSetup(design=DEFAULT_STIMULUS_CONFIG))
     state = model.export_state()
     try:
         controller.app_view.ui.actionClear_data.trigger()
         assert model.raw_data_df is None
         assert model.filtered_data_df is None
         assert model.recording_metadata == {}
-        assert model.recording_config == {}
+        assert model.recording_setup == RecordedSetup()
         assert model.export_state() == state
         assert controller.analyze_io_view.curve.getData() == (None, None)
         assert reset_messages == []
@@ -1258,7 +1266,7 @@ def test_load_protocol_restores_settings(monkeypatch, tmp_path, draft):
     if draft:
         state["protocol_config"].update(positive_channel=[0, 4], negative_channel=[])
     try:
-        controller.app_model.import_state(state)
+        import_settings(controller.app_model, state)
         controller.save_protocol_state()
         controller.app_model.new_recording()
         controller.load_protocol_state()
@@ -1347,11 +1355,8 @@ def test_reset_config_actions_restore_default_configs(reset_messages):
 
     assert reset_messages == []
     assert controller.app_model.stim_config == DEFAULT_STIMULUS_CONFIG
-    assert controller.app_model.stim_config is not DEFAULT_STIMULUS_CONFIG
     assert controller.app_model.protocol_config == DEFAULT_PROTOCOL_CONFIG
-    assert controller.app_model.protocol_config is not DEFAULT_PROTOCOL_CONFIG
     assert controller.app_model.filter_config == DEFAULT_FILTER_CONFIG
-    assert controller.app_model.filter_config is not DEFAULT_FILTER_CONFIG
     controller.filter_view.filter_controls.cutoff.setValue(123.0)
     assert controller.app_model.filter_config == DEFAULT_FILTER_CONFIG
     controller.filter_controller.update_ui_from_model()
@@ -1368,7 +1373,7 @@ def test_reset_config_actions_restore_default_configs(reset_messages):
         index
         for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
         if button.isChecked()
-    ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
+    ] == list(DEFAULT_PROTOCOL_CONFIG.selected_pins)
     assert (
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
         == DEFAULT_PROTOCOL_CONFIG.sample_rate_divider
@@ -1416,7 +1421,7 @@ def test_reset_config_actions_restore_ui_after_ui_edits(reset_messages):
         index
         for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
         if button.isChecked()
-    ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
+    ] == list(DEFAULT_PROTOCOL_CONFIG.selected_pins)
     assert (
         controller.protocol_view.ui.sampleRateDividerComboBox.currentData()
         == DEFAULT_PROTOCOL_CONFIG.sample_rate_divider
@@ -1446,7 +1451,7 @@ def test_reset_protocol_restores_pins_after_bulk_pin_edit(reset_messages):
     deselect_all_button.click()
     app.processEvents()
 
-    assert controller.app_model.protocol_config.selected_pins == []
+    assert controller.app_model.protocol_config.selected_pins == ()
 
     controller.app_view.ui.actionReset_protocol.trigger()
     app.processEvents()
@@ -1455,7 +1460,7 @@ def test_reset_protocol_restores_pins_after_bulk_pin_edit(reset_messages):
         index
         for index, button in enumerate(controller.protocol_view.recording_buttons, start=1)
         if button.isChecked()
-    ] == DEFAULT_PROTOCOL_CONFIG.selected_pins
+    ] == list(DEFAULT_PROTOCOL_CONFIG.selected_pins)
 
     controller.app_view.close()
     app.processEvents()

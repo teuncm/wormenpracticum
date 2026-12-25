@@ -51,7 +51,7 @@ def test_written_recording_can_be_loaded_and_split(tmp_path):
     result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
-    metadata, config = recording.metadata, recording.config
+    metadata, config = recording.metadata, recording.setup
     responses = split_stimulus_responses(data, "ai15_(V)", metadata, config)
     assert len(responses) == 10
     assert responses[0].samples_v.max() == pytest.approx(0.005)

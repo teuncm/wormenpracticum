@@ -21,6 +21,7 @@ from app.shared.constants import (
     MAX_STIMULUS_VOLTAGE_V,
 )
 from app.shared.model_updates import Model, model_update
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.recording_metadata import recording_sample_rate
 from app.shared.recording_schema import RecordingDocument
 
@@ -46,7 +47,7 @@ class _Recording:
     protocol: ProtocolConfig
     filters: FilterConfig
     metadata: dict = field(default_factory=dict)
-    config: dict = field(default_factory=dict)
+    setup: RecordedSetup = field(default_factory=RecordedSetup)
     raw: pd.DataFrame | None = None
     filtered: pd.DataFrame | None = None
     rate_hz: float | None = None
@@ -56,6 +57,23 @@ class _Recording:
 def _frame_snapshot(frame: pd.DataFrame | None) -> pd.DataFrame | None:
     """Pandas 3 copy-on-write isolates edits without duplicating sample buffers."""
     return frame.copy(deep=False) if frame is not None else None
+
+
+def _recorded_sample_rate(raw: pd.DataFrame, recorded_rate: object) -> float | None:
+    """Median correction and continuous preview also work without a clock."""
+    try:
+        return recording_sample_rate(raw, recorded_rate)
+    except (TypeError, ValueError):
+        return None
+
+
+def _check_same_timeline(raw: pd.DataFrame, filtered: pd.DataFrame) -> None:
+    if (
+        not raw.columns.equals(filtered.columns)
+        or not raw.index.equals(filtered.index)
+        or ("t_(s)" in raw and not raw["t_(s)"].equals(filtered["t_(s)"]))
+    ):
+        raise ValueError("Filtered data must retain the recording channels and timeline.")
 
 
 class AppModel(Model):
@@ -74,11 +92,12 @@ class AppModel(Model):
     def __init__(self):
         super().__init__()
         self.analysis = AnalysisModel(self)
-        self._layout = RecordingLayout.from_recording(None, {}, {})
+        self._layout = RecordingLayout.from_recording(None, {})
+        # The configs are immutable, so the defaults can be shared.
         self._state = _Recording(
-            StimulusGenerator(copy.deepcopy(DEFAULT_STIMULUS_CONFIG)),
-            copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
-            copy.deepcopy(DEFAULT_FILTER_CONFIG),
+            StimulusGenerator(DEFAULT_STIMULUS_CONFIG),
+            DEFAULT_PROTOCOL_CONFIG,
+            DEFAULT_FILTER_CONFIG,
         )
         self._reset_save_points(self._state)
 
@@ -144,15 +163,16 @@ class AppModel(Model):
 
     @property
     def protocol_config(self) -> ProtocolConfig:
-        return copy.deepcopy(self._state.protocol)
+        return self._state.protocol
 
     @property
     def filter_config(self) -> FilterConfig:
         return self._state.filters
 
     @property
-    def recording_config(self) -> dict:
-        return copy.deepcopy(self._state.config)
+    def recording_setup(self) -> RecordedSetup:
+        """The design and protocol the current recording was made with."""
+        return self._state.setup
 
     @property
     def recording_metadata(self) -> dict:
@@ -185,9 +205,7 @@ class AppModel(Model):
 
         # Resolve focus against the incoming layout before notifying any views.
         if changes & (Change.RECORDING | Change.LAYOUT):
-            layout = RecordingLayout.from_recording(
-                state.filtered, state.metadata, copy.deepcopy(state.config)
-            )
+            layout = RecordingLayout.from_recording(state.filtered, state.metadata, state.setup)
             pins = tuple(layout.pin_numbers[column] for column in layout.channels)
             self.analysis.set_available(pins, layout.count)
             self._layout = layout
@@ -217,7 +235,9 @@ class AppModel(Model):
         """Export editable recording settings using the existing JSON keys."""
         return {
             "stim_config": self.stim_config.to_dict(),
-            "protocol_config": asdict(self.protocol_config),
+            "protocol_config": RecordedSetup(protocol=self.protocol_config).to_dict()[
+                "protocol_config"
+            ],
             "filter_config": asdict(self.filter_config),
         }
 
@@ -228,8 +248,8 @@ class AppModel(Model):
         design["limit_v"] = self.stim_config.limit_v
         state = _Recording(
             StimulusGenerator(StimulusConfig.from_dict(design)),
-            copy.deepcopy(DEFAULT_PROTOCOL_CONFIG),
-            copy.deepcopy(DEFAULT_FILTER_CONFIG),
+            DEFAULT_PROTOCOL_CONFIG,
+            DEFAULT_FILTER_CONFIG,
         )
         self.analysis.restore(AnalysisSettings())
         self._reset_save_points(state)
@@ -239,28 +259,31 @@ class AppModel(Model):
         )
 
     @model_update
-    def import_state(self, state: dict) -> None:
+    def import_state(
+        self,
+        *,
+        design: StimulusConfig | None = None,
+        protocol: ProtocolConfig | None = None,
+        filters: FilterConfig | None = None,
+    ) -> None:
         """Stage editable presets together. Only recording operations replace recorded settings."""
         candidate = self._state
         changes = Change(0)
-        if "stim_config" in state:
-            design = StimulusConfig.from_dict(
-                state["stim_config"] | {"limit_v": self.stim_config.limit_v}
+        if design is not None:
+            # The voltage limit is a separate user preference, never part of a preset.
+            design = StimulusConfig(
+                design.stim.dur_s, self.stim_config.limit_v, design.stim.pulses, design.n_steps
             )
             if design != self.stim_config:
                 candidate = replace(candidate, generator=self._generator(design))
                 changes |= Change.STIMULUS
 
         # Explicit imports restore pending editor drafts even for an unchanged preset.
-        if "protocol_config" in state:
-            candidate = replace(
-                candidate, protocol=ProtocolConfig(**state["protocol_config"]).for_recording()
-            )
+        if protocol is not None:
+            candidate = replace(candidate, protocol=protocol.for_recording())
             changes |= Change.PROTOCOL
-        if "filter_config" in state:
-            candidate = replace(
-                candidate, filters=FilterConfig(**state["filter_config"])
-            )
+        if filters is not None:
+            candidate = replace(candidate, filters=filters)
             changes |= Change.FILTER
 
         self._commit(candidate, changes)
@@ -286,22 +309,41 @@ class AppModel(Model):
         self,
         df: pd.DataFrame | None,
         metadata: dict | None = None,
-        config: dict | None = None,
+        setup: RecordedSetup | dict | None = None,
     ) -> None:
-        """Replace both frames, the recorded settings and the clock in one operation."""
+        """Replace both frames, the recorded settings and the clock in one operation.
+
+        The setup may also be given in its JSON form, as simulations produce it.
+        """
         raw = _frame_snapshot(df)
         state = replace(self._state, raw=raw, filtered=raw, applied=None)
         state = self._with_layout(
-            state, {} if metadata is None else metadata, {} if config is None else config
+            state, {} if metadata is None else metadata, RecordedSetup.coerce(setup)
         )
         self._raw_unsaved = raw is not None
         self._commit(state, Change.RECORDING)
 
+    @staticmethod
+    def filter_loaded_recording(raw: pd.DataFrame, document: RecordingDocument) -> pd.DataFrame:
+        """Apply the saved filters exactly as restore_recording would, on any thread."""
+        document.recording.validate_frame(raw)
+        rate = _recorded_sample_rate(raw, document.recording.sample_rate_hz)
+        return filter_recording(raw, document.analysis.filters, rate)
+
     @model_update
     def restore_recording(
-        self, raw: pd.DataFrame, document: RecordingDocument, *, recording_file: str | None = None
+        self,
+        raw: pd.DataFrame,
+        document: RecordingDocument,
+        *,
+        recording_file: str | None = None,
+        filtered: pd.DataFrame | None = None,
     ) -> None:
-        """Compute from raw samples before publishing any loaded settings or plots."""
+        """Compute from raw samples before publishing any loaded settings or plots.
+
+        Pass the result of filter_loaded_recording to reuse samples filtered off the
+        GUI thread.
+        """
         document.recording.validate_frame(raw)
 
         settings = document.analysis
@@ -312,8 +354,12 @@ class AppModel(Model):
         metadata = document.metadata
         if recording_file is not None:
             metadata["recording_file"] = recording_file
-        state = self._with_layout(state, metadata, document.config)
-        filtered = filter_recording(raw, filters, state.rate_hz)
+        state = self._with_layout(state, metadata, document.setup)
+        if filtered is None:
+            filtered = filter_recording(raw, filters, state.rate_hz)
+        else:
+            _check_same_timeline(raw, filtered)
+            filtered = _frame_snapshot(filtered)
         state = replace(state, filtered=filtered, filters=filters, applied=filters)
         self.analysis.restore(settings)
         self._raw_unsaved = False
@@ -321,18 +367,14 @@ class AppModel(Model):
         self._commit(state, Change.RECORDING | Change.FILTER | Change.ANALYSIS)
 
     @staticmethod
-    def _with_layout(state: _Recording, metadata: dict, config: dict) -> _Recording:
+    def _with_layout(state: _Recording, metadata: dict, setup: RecordedSetup) -> _Recording:
         """Invalidate clock-dependent samples when attaching a different clock."""
-        if not isinstance(metadata, dict) or not isinstance(config, dict):
-            raise TypeError("Recording metadata and configuration must be objects.")
+        if not isinstance(metadata, dict) or not isinstance(setup, RecordedSetup):
+            raise TypeError("Recording metadata must be an object and the setup a RecordedSetup.")
 
         rate = None
         if state.raw is not None:
-            try:
-                rate = recording_sample_rate(state.raw, metadata.get("sample_rate_hz"))
-            except (TypeError, ValueError):
-                # Median correction and continuous preview also work without a clock.
-                pass
+            rate = _recorded_sample_rate(state.raw, metadata.get("sample_rate_hz"))
 
         applied = state.applied
         previous = state.rate_hz
@@ -346,17 +388,26 @@ class AppModel(Model):
             state,
             rate_hz=rate,
             metadata=copy.deepcopy(metadata),
-            config=copy.deepcopy(config),
+            setup=setup,
         )
 
     @model_update
-    def update_recording_metadata(self, metadata: dict, config: dict) -> None:
+    def update_recording_metadata(
+        self, metadata: dict, setup: RecordedSetup | dict | None = None
+    ) -> None:
         """Attach metadata and notify consumers of the new layout once."""
-        self._commit(self._with_layout(self._state, metadata, config), Change.LAYOUT)
+        state = self._with_layout(self._state, metadata, RecordedSetup.coerce(setup))
+        self._commit(state, Change.LAYOUT)
 
     @model_update
-    def mark_recording_saved(self, metadata: dict) -> None:
-        """A save can add file details, but cannot silently change the recording layout."""
+    def mark_recording_saved(
+        self, metadata: dict, analysis: AnalysisSettings | None = None
+    ) -> None:
+        """A save can add file details, but cannot silently change the recording layout.
+
+        Pass the analysis settings written to the file. A filter job that completes
+        while the file is being written then still counts as an unsaved change.
+        """
         details = self._state.metadata | copy.deepcopy(metadata)
 
         layout_keys = (
@@ -376,12 +427,13 @@ class AppModel(Model):
 
         # The archived setup may differ from the current Design and Record tabs.
         self._raw_unsaved = False
-        self._saved_analysis = self.recording_settings()
+        self._saved_analysis = analysis if analysis is not None else self.recording_settings()
         if self.filter_config == self._saved_analysis.filters:
             self._saved_filters = self.filter_config
-        if self._state.config.get("stim_config") == self.stim_config.to_dict():
+        recorded = self._state.setup
+        if recorded.design == self.stim_config:
             self.mark_design_saved()
-        if self._state.config.get("protocol_config") == asdict(self._state.protocol):
+        if recorded.protocol == self._state.protocol:
             self._saved_protocol = self._state.protocol
 
         if details != self._state.metadata:
@@ -396,15 +448,7 @@ class AppModel(Model):
         if state.raw is None:
             raise ValueError("Cannot apply filters without a recording.")
 
-        raw = state.raw
-        if (
-            not raw.columns.equals(df.columns)
-            or not raw.index.equals(df.index)
-            or ("t_(s)" in raw and not raw["t_(s)"].equals(df["t_(s)"]))
-        ):
-            raise ValueError(
-                "Filtered data must retain the recording channels and timeline."
-            )
+        _check_same_timeline(state.raw, df)
 
         changes = Change(0)
         if applied_config is not None and applied_config != state.filters:

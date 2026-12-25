@@ -2,6 +2,7 @@
 
 import json
 import os
+from dataclasses import FrozenInstanceError, replace
 from threading import Event, get_ident
 from unittest.mock import Mock
 
@@ -21,7 +22,10 @@ from app.feature.filter.filters import filter_recording
 from app.feature.nidaq.capture_plan import DeviceLimits
 from app.feature.nidaq.nidaq_model import NidaqModel
 from app.feature.stimulus.stimulus import Stimulus
+from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
+from app.shared.recorded_setup import RecordedSetup
+from tests.settings_helpers import import_settings
 from tools.worm_recording_gen import gen_dummy_recording
 
 
@@ -32,24 +36,21 @@ def test_preset_import_cannot_replace_recorded_settings():
     layout = model.recording_layout()
 
     # Stale recording keys in a preset must never reassign channels or sample timing.
-    model.import_state({
-        "protocol_config": model.export_state()["protocol_config"],
-        "recording_metadata": {"sample_rate_hz": 1},
-        "recording_config": {},
-    })
+    model.import_state(protocol=model.protocol_config)
     assert model.recording_layout() is layout
     assert model.recording_metadata == payload["metadata"]
-    assert model.recording_config == payload["recording_config"]
+    assert model.recording_setup == RecordedSetup.coerce(payload["recording_config"])
 
 
 def test_import_publishes_one_consistent_state_without_mutating_input():
     model = AppModel()
     other = AppModel()
-    assert model.stim_config.stim.pulses is not other.stim_config.stim.pulses
-    assert (
-        model.protocol_config.selected_pins is not other.protocol_config.selected_pins
-    )
-    assert model.filter_config is not other.filter_config
+    # Immutable settings can be shared between models without copies.
+    for config in (model.stim_config, model.protocol_config, model.filter_config):
+        with pytest.raises(FrozenInstanceError):
+            config.sample_rate_divider = 2
+    assert isinstance(model.protocol_config.selected_pins, tuple)
+    assert isinstance(other.stim_config.stim.pulses, tuple)
 
     state = model.export_state()
     state["stim_config"]["n_steps"] = 3
@@ -65,16 +66,18 @@ def test_import_publishes_one_consistent_state_without_mutating_input():
     ):
         signal.connect(lambda: seen.append(model.export_state()))
 
-    model.import_state(state)
+    import_settings(model, state)
     assert seen == [state] * 3
-    model.import_state(state)
+    import_settings(model, state)
     assert json.dumps(state) == original
 
     before = len(seen)
-    state["protocol_config"]["sample_rate_divider"] = 16
-    state["stim_config"]["pulses"] = [{"invalid": True}]
-    with pytest.raises(TypeError):
-        model.import_state(state)
+    # An invalid design rejects the whole import, including the valid protocol.
+    with pytest.raises(ValueError):
+        model.import_state(
+            design=StimulusConfig(0.01, 3.0, [], n_steps=0),
+            protocol=replace(model.protocol_config, sample_rate_divider=16),
+        )
     assert len(seen) == before
     assert model.protocol_config.sample_rate_divider == 8
 
@@ -535,7 +538,7 @@ def test_combined_import_draws_record_preview_once_using_the_output_clock(
     state = model.export_state()
     state["stim_config"]["n_steps"] = 2
     state["protocol_config"]["sample_rate_divider"] = 4
-    model.import_state(state)
+    import_settings(model, state)
 
     draw.assert_called_once()
     assert draw.call_args.args[1] == 500_000
@@ -545,7 +548,8 @@ def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
     model = AppModel()
     raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin": [1.0, 2.0]})
     metadata = {"column_to_pin": {"pin": 1}}
-    model.update_recording(raw, metadata, {"run": [1]})
+    setup = RecordedSetup(protocol=ProtocolConfig(0, 1, [1]))
+    model.update_recording(raw, metadata, setup)
     samples = model.filtered_data_df
     assert samples is not None
     assert np.shares_memory(raw["pin"].to_numpy(), samples["pin"].to_numpy())
@@ -555,13 +559,16 @@ def test_recording_and_settings_are_isolated_without_copying_sample_buffers():
     samples.loc[1, "pin"] = 4.0
     metadata["column_to_pin"]["pin"] = 3
     model.recording_metadata["column_to_pin"]["pin"] = 5
-    model.recording_config["run"].clear()
-    model.protocol_config.selected_pins.clear()
+    # Settings are immutable, so the model can share them without copying.
+    with pytest.raises(FrozenInstanceError):
+        model.recording_setup.protocol.selected_pins = ()
+    with pytest.raises(AttributeError):
+        model.protocol_config.selected_pins.clear()
     assert model.raw_data_df is not None and model.filtered_data_df is not None
     assert model.raw_data_df["pin"].tolist() == [1, 2]
     pd.testing.assert_frame_equal(model.filtered_data_df, model.raw_data_df)
     assert model.recording_metadata["column_to_pin"] == {"pin": 1}
-    assert model.recording_config == {"run": [1]}
+    assert model.recording_setup is setup
     assert model.protocol_config.selected_pins
 
 
@@ -580,7 +587,9 @@ def test_invalid_recording_or_filter_result_keeps_previous_snapshot():
     with pytest.raises(ValueError):
         model.update_filtered_data(raw.assign(**{"t_(s)": [0.0, 0.02]}))
     with pytest.raises(ValueError):
-        model.import_state({"stim_config": settings["stim_config"] | {"n_steps": 0}})
+        import_settings(model, {"stim_config": settings["stim_config"] | {"n_steps": 0}})
+    with pytest.raises(ValueError, match="Unknown recording configuration"):
+        model.update_recording(raw, {}, {"run": [1]})
     with pytest.raises(ValueError):
         model.mark_recording_saved({"sample_rate_hz": 2000})
 
@@ -883,5 +892,5 @@ def test_record_tab_reserves_lower_half_without_sampling(window, monkeypatch):
 
     state = window.app_model.export_state()
     state["stim_config"]["n_steps"] = 2
-    window.app_model.import_state(state)
+    import_settings(window.app_model, state)
     sample.assert_not_called()

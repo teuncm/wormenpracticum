@@ -4,6 +4,7 @@ from PySide6.QtCore import Signal
 from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout
 
 from app.feature.analysis.analysis_model import AnalysisModel
+from app.feature.analysis.analysis_names import Analysis
 from app.feature.analysis.analysis_settings import DEFAULT_MEASUREMENTS, Threshold
 from app.feature.analysis.stimulus_peaks import Measurement
 from app.shared.view_helpers import Blocker
@@ -14,13 +15,13 @@ class MeasurementSelector(QComboBox):
 
     changed = Signal()
 
-    def __init__(self, form: QFormLayout, analysis: str):
+    def __init__(self, form: QFormLayout, analysis: Analysis):
         super().__init__()
         self.analysis = analysis
         self._model: AnalysisModel | None = None
         self._choices = tuple(Measurement)
         for choice in self._choices:
-            if analysis == "speed" and choice is Measurement.PEAK_TO_PEAK:
+            if analysis == Analysis.SPEED and choice is Measurement.PEAK_TO_PEAK:
                 self.addItem("Average peak")
             else:
                 self.addItem(choice.value)
@@ -44,12 +45,12 @@ class MeasurementSelector(QComboBox):
         self.threshold_enabled.toggled.connect(self._edit_threshold)
         self.threshold_spin.valueChanged.connect(self._edit_threshold)
         hint = "Show only values below the threshold for Minimum and above it for all other measurements."
-        if analysis == "speed":
+        if analysis == Analysis.SPEED:
             hint += " Average peak uses the peak-to-peak voltage for this comparison."
         self.threshold_enabled.setToolTip(hint)
         self.threshold_spin.setToolTip(hint)
 
-        if analysis == "speed":
+        if analysis == Analysis.SPEED:
             self.setToolTip("Average peak uses the midpoint of the maximum and minimum times.")
         else:
             self.setToolTip("Peak-to-peak is the maximum voltage minus the minimum voltage.")
@@ -86,7 +87,7 @@ class MeasurementSelector(QComboBox):
         else:
             self._model.set_threshold(self.analysis, threshold)
 
-    def _threshold_changed(self, analysis: str, threshold: Threshold) -> None:
+    def _threshold_changed(self, analysis: Analysis, threshold: Threshold) -> None:
         if analysis == self.analysis:
             self._restore_threshold(threshold)
             self.changed.emit()
@@ -97,7 +98,7 @@ class MeasurementSelector(QComboBox):
         else:
             self._model.set_measurement(self.analysis, self.measurement)
 
-    def _restore(self, analysis: str, choice: Measurement) -> None:
+    def _restore(self, analysis: Analysis, choice: Measurement) -> None:
         if analysis == self.analysis:
             with Blocker(self):
                 self.setCurrentIndex(self._choices.index(choice))

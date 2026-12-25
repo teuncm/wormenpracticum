@@ -343,7 +343,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert len(bars) == 16
         assert all(bar.yData[0] == original_range[1, 0] for bar in bars)
         assert view.get_selected_stim_channels() == (1, 2)
-        assert view.to_config().selected_pins == list(range(1, 17))
+        assert view.to_config().selected_pins == tuple(range(1, 17))
         assert all(button.isChecked() for button in view.recording_buttons)
         assert view.actual_sample_rate_hz == 15_625
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
@@ -385,7 +385,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         assert changes.count() == 4
         assert model.protocol_config.stimulation_pair == (5, 1)
         assert negative.currentData() == 1
-        assert model.protocol_config.selected_pins == list(range(3, 17))
+        assert model.protocol_config.selected_pins == tuple(range(3, 17))
         assert view.ui.pushButton.isEnabled()
         assert view.plotWidget.listDataItems() == bars
         np.testing.assert_allclose(view.plotWidget.viewRange(), original_range)
@@ -402,7 +402,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         select_free.click()
         assert changes.count() == 6
         assert model.protocol_config.stimulation_pair == (5, 1)
-        assert model.protocol_config.selected_pins == [2, 3, 4, *range(6, 17)]
+        assert model.protocol_config.selected_pins == (2, 3, 4, *range(6, 17))
         assert view.actual_sample_rate_hz == 250_000 / 14
         assert all(
             button.text() == str(pin)
@@ -415,7 +415,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         select_stimulated.click()
         assert changes.count() == 7
         assert model.protocol_config.stimulation_pair == (5, 1)
-        assert model.protocol_config.selected_pins == [1, 5]
+        assert model.protocol_config.selected_pins == (1, 5)
         assert view.actual_sample_rate_hz == 125_000
         assert [i for i, button in enumerate(view.recording_buttons, 1) if button.isChecked()] == [1, 5]
 
@@ -429,7 +429,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         expected_colors = ["#c92a2a", "#1971c2"] + ["#2f9e44"] * 14
         for bar, color in zip(bars, expected_colors):
             assert bar.opts["pen"].color() == pg.mkColor(color)
-        assert model.protocol_config.selected_pins == list(range(1, 17))
+        assert model.protocol_config.selected_pins == tuple(range(1, 17))
         assert all(button.isChecked() for button in view.recording_buttons)
         assert [item.isVisible() for item in view._recording_segments] == [True] * 2 + [False] * 14
         assert view.actual_sample_rate_hz == 250_000 / 16
@@ -450,7 +450,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
         for bar, color in zip(bars, expected_colors):
             expected_pen_color = pg.mkColor(color) if color != "gray" else line_color
             assert bar.opts["pen"].color() == expected_pen_color
-        assert model.protocol_config.selected_pins == []
+        assert model.protocol_config.selected_pins == ()
         assert view.actual_sample_rate_hz is None
         assert view.ui.actualSampleRateLabel.text() == "—"
         assert not view.ui.pushButton.isEnabled()
@@ -462,7 +462,7 @@ def test_pin_colors_and_selection_keep_plot_range_stable(monkeypatch):
             button = view.recording_buttons[pin - 1]
             assert button.isEnabled()
             QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-            assert model.protocol_config.selected_pins == selected
+            assert model.protocol_config.selected_pins == tuple(selected)
             assert all(
                 view.recording_buttons[number - 1].isChecked()
                 for number in selected

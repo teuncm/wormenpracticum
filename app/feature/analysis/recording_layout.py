@@ -7,10 +7,9 @@ from itertools import accumulate
 import numpy as np
 import pandas as pd
 
-from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.analysis.display_selection import display_pin_numbers
-from app.feature.stimulus.stimulus_config import StimulusConfig
 from app.feature.stimulus.stimulus_generator import StimulusGenerator
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.recording_metadata import recording_pin_channels, stimulus_layout
 
 
@@ -113,11 +112,14 @@ class RecordingLayout:
     size: int | list[int]
     count: int
     rate: float
-    config: dict
+    setup: RecordedSetup
     error: str
     sampled_peaks: tuple[float, ...] | None = None
     stimulation_rate: float | None = None
     output_step: int | None = None
+    # The recorded clock and pin spacing, which may be absent in older recordings.
+    sample_rate_hz: float | None = None
+    pin_spacing_mm: float | None = None
 
     @cached_property
     def boundaries(self) -> tuple[int, ...]:
@@ -141,7 +143,10 @@ class RecordingLayout:
 
     @classmethod
     def from_recording(
-        cls, data: pd.DataFrame | None, metadata: dict, config: dict
+        cls,
+        data: pd.DataFrame | None,
+        metadata: dict,
+        setup: RecordedSetup | dict | None = None,
     ) -> "RecordingLayout":
         channels = ()
         if data is not None and not data.empty and "t_(s)" in data:
@@ -168,20 +173,20 @@ class RecordingLayout:
             size,
             count,
             rate,
-            config,
+            RecordedSetup.coerce(setup),
             error,
             tuple(peaks) if peaks is not None else None,
             metadata.get("stimulation_rate_hz"),
             metadata.get("output_samples_per_stimulus"),
+            metadata.get("sample_rate_hz"),
+            metadata.get("pin_spacing_mm"),
         )
 
-    @cached_property
+    @property
     def stimulation_pair(self) -> tuple[int, int] | None:
         """Use the protocol captured with the recording, independent of later edits."""
-        protocol = self.config.get("protocol_config")
-        if not protocol:
-            return None
-        return ProtocolConfig(**protocol).stimulation_pair
+        protocol = self.setup.protocol
+        return protocol.stimulation_pair if protocol is not None else None
 
     @cached_property
     def pin_channels(self) -> dict[str, int]:
@@ -204,10 +209,10 @@ class RecordingLayout:
             raise ValueError(self.error)
         if self.sampled_peaks is not None:
             return self.sampled_peaks
-        if "stim_config" not in self.config:
+        saved = self.setup.design
+        if saved is None:
             return (None,) * self.count
 
-        saved = StimulusConfig.from_dict(self.config["stim_config"])
         generator = StimulusGenerator(saved)
         rate = self.stimulation_rate or self.rate
         if len(generator.stims) != self.count or saved.stim.n_samples(rate) != (
@@ -246,8 +251,8 @@ class RecordingLayout:
 
 
 def split_stimulus_responses(
-    data: pd.DataFrame, column: str, metadata: dict, config: dict
+    data: pd.DataFrame, column: str, metadata: dict, setup: RecordedSetup | dict | None
 ) -> list[StimulusResponse]:
     """Use recorded sample boundaries and settings, never the live designer state."""
-    layout = RecordingLayout.from_recording(data, metadata, config)
+    layout = RecordingLayout.from_recording(data, metadata, setup)
     return layout.responses(data["t_(s)"].to_numpy(), data[column].to_numpy())

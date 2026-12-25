@@ -209,6 +209,6 @@ class DebugView(QWidget):
             "stim_config": asdict(self.app_model.stim_config),
             "protocol_config": asdict(self.app_model.protocol_config),
             "filter_config": asdict(self.app_model.filter_config),
-            "recording_config": self.app_model.recording_config,
+            "recording_config": self.app_model.recording_setup.to_dict(),
             "recording_metadata": self.app_model.recording_metadata,
         }

@@ -5,6 +5,7 @@ from types import MappingProxyType
 
 from PySide6.QtCore import QObject, Signal
 
+from app.feature.analysis.analysis_names import Analysis, Dimension, DisplayOption
 from app.feature.analysis.analysis_settings import (
     DEFAULT_MEASUREMENTS,
     AnalysisSettings,
@@ -36,19 +37,19 @@ class AnalysisModel(Model):
 
     def __init__(self, parent: QObject):
         super().__init__(parent)
-        self._selection = {"pins": "", "stimuli": ""}
-        self._available: dict[str, tuple[int, ...] | range] = {"pins": (), "stimuli": ()}
-        self._focus: dict[str, int | None] = {"pins": None, "stimuli": None}
+        self._selection = {Dimension.PINS: "", Dimension.STIMULI: ""}
+        self._available: dict[Dimension, tuple[int, ...] | range] = {Dimension.PINS: (), Dimension.STIMULI: ()}
+        self._focus: dict[Dimension, int | None] = {Dimension.PINS: None, Dimension.STIMULI: None}
         self._options = {
-            "detection_bounds": True,
-            "detection_lines": False,
-            "stimulus_onsets": False,
-            "minimum": True,
-            "maximum": True,
-            "clipping": False,
-            "hover_cursor": True,
-            "grid": False,
-            "unsmoothed": False,
+            DisplayOption.DETECTION_BOUNDS: True,
+            DisplayOption.DETECTION_LINES: False,
+            DisplayOption.STIMULUS_ONSETS: False,
+            DisplayOption.MINIMUM: True,
+            DisplayOption.MAXIMUM: True,
+            DisplayOption.CLIPPING: False,
+            DisplayOption.HOVER_CURSOR: True,
+            DisplayOption.GRID: False,
+            DisplayOption.UNSMOOTHED: False,
         }
         self._pin_spacing_mm = DEFAULT_PIN_SPACING_MM
         self._zoom_position = 0
@@ -59,18 +60,18 @@ class AnalysisModel(Model):
 
     def set_available(self, pins: tuple[int, ...], stimulus_count: int) -> None:
         """Resolve saved focus before the parent publishes the new recording."""
-        self._available = {"pins": pins, "stimuli": range(1, stimulus_count + 1)}
+        self._available = {Dimension.PINS: pins, Dimension.STIMULI: range(1, stimulus_count + 1)}
         for dimension, text in self._selection.items():
             self._focus[dimension] = focused_display_id(
                 text, self._available[dimension], self._focus[dimension]
             )
 
-    def focus(self, dimension: str) -> int | None:
+    def focus(self, dimension: Dimension) -> int | None:
         return self._focus[dimension]
 
     @model_update
     def set_bounds(
-        self, analysis: str, bounds: tuple[float | None, float | None]
+        self, analysis: Analysis, bounds: tuple[float | None, float | None]
     ) -> None:
         value = DetectionBounds(*bounds)
         if self._bounds[analysis] != value:
@@ -81,42 +82,42 @@ class AnalysisModel(Model):
     def snapshot(self, filters: FilterConfig) -> AnalysisSettings:
         return AnalysisSettings(
             filters,
-            self._selection["pins"],
-            self._selection["stimuli"],
+            self._selection[Dimension.PINS],
+            self._selection[Dimension.STIMULI],
             {
                 name: DetectionSettings(mode, *self._bounds[name], threshold=self._thresholds[name])
                 for name, mode in self._measurements.items()
             },
-            focused_pin=self.focus("pins"),
-            focused_stimulus=self.focus("stimuli"),
+            focused_pin=self.focus(Dimension.PINS),
+            focused_stimulus=self.focus(Dimension.STIMULI),
         )
 
     def restore(self, settings: AnalysisSettings) -> None:
         """Stage analysis choices for the parent model's single recording notification."""
-        self._selection = {"pins": settings.pins, "stimuli": settings.stimuli}
-        self._focus = {"pins": settings.focused_pin, "stimuli": settings.focused_stimulus}
+        self._selection = {Dimension.PINS: settings.pins, Dimension.STIMULI: settings.stimuli}
+        self._focus = {Dimension.PINS: settings.focused_pin, Dimension.STIMULI: settings.focused_stimulus}
         for name, item in settings.detection.items():
             self._measurements[name] = item.measurement
             self._thresholds[name] = item.threshold
             self._bounds[name] = DetectionBounds(item.start_ms, item.end_ms)
 
-    def bounds(self, analysis: str) -> DetectionBounds:
+    def bounds(self, analysis: Analysis) -> DetectionBounds:
         return self._bounds[analysis]
 
-    def measurement(self, analysis: str) -> Measurement:
+    def measurement(self, analysis: Analysis) -> Measurement:
         return self._measurements[analysis]
 
-    def threshold(self, analysis: str) -> Threshold:
+    def threshold(self, analysis: Analysis) -> Threshold:
         return self._thresholds[analysis]
 
     @model_update
-    def set_threshold(self, analysis: str, threshold: Threshold) -> None:
+    def set_threshold(self, analysis: Analysis, threshold: Threshold) -> None:
         if self._thresholds[analysis] != threshold:
             self._thresholds[analysis] = threshold
             self.threshold_changed.emit(analysis, threshold)
 
     @model_update
-    def set_measurement(self, analysis: str, measurement: Measurement) -> None:
+    def set_measurement(self, analysis: Analysis, measurement: Measurement) -> None:
         """Keep each analysis's measurement independent of shared display choices."""
         if self._measurements[analysis] != measurement:
             self._measurements[analysis] = measurement
@@ -149,11 +150,11 @@ class AnalysisModel(Model):
             self.zoom_changed.emit(position)
 
     @property
-    def selection(self) -> MappingProxyType[str, str]:
+    def selection(self) -> MappingProxyType[Dimension, str]:
         return MappingProxyType(self._selection)
 
     @property
-    def options(self) -> MappingProxyType[str, bool]:
+    def options(self) -> MappingProxyType[DisplayOption, bool]:
         return MappingProxyType(self._options)
 
     @property
@@ -161,7 +162,7 @@ class AnalysisModel(Model):
         return self._pin_spacing_mm
 
     @model_update
-    def select(self, dimension: str, text: str, *, origin: object = None) -> None:
+    def select(self, dimension: Dimension, text: str, *, origin: object = None) -> None:
         """Publish a validated range. Its editor already handles its own redraw."""
         if self._selection[dimension] != text:
             parse_display_selection(text, (), strict=False)
@@ -172,7 +173,7 @@ class AnalysisModel(Model):
             self.selection_changed.emit(dimension, text, origin)
 
     @model_update
-    def set_option(self, name: str, enabled: bool) -> None:
+    def set_option(self, name: DisplayOption, enabled: bool) -> None:
         if self._options[name] != enabled:
             self._options[name] = enabled
             self.option_changed.emit(name, enabled)

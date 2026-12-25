@@ -165,9 +165,9 @@ def test_execute_concatenated_buffer(monkeypatch, duration, divider, pins, hold_
         "duration_s": n_samples / rate,
         "column_to_pin": channels,
     }
-    assert config["stim_config"] == generator.config.to_dict()
-    assert config["protocol_config"]["sample_rate_divider"] == divider
-    assert config["protocol_config"]["hold_negative_at_zero"] is hold_zero
+    assert config.design == generator.config
+    assert config.protocol.sample_rate_divider == divider
+    assert config.protocol.hold_negative_at_zero is hold_zero
 
 
 @pytest.mark.parametrize(
@@ -202,7 +202,7 @@ def test_run_requires_device_discovery(available):
 
     if available:
         controller.run()
-        controller.execute.assert_called_once_with()
+        controller.execute.assert_called_once_with(None)
     else:
         with pytest.raises(RuntimeError, match="No device available"):
             controller.run()
@@ -342,7 +342,7 @@ def test_fractional_scans_survive_recording_round_trip(tmp_path):
     loaded = read_recording(path)
     assert not isinstance(loaded, str)
     raw, saved = loaded
-    restored = RecordingLayout.from_recording(raw, saved.metadata, saved.config)
+    restored = RecordingLayout.from_recording(raw, saved.metadata, saved.setup)
     responses = restored.responses(raw["t_(s)"].to_numpy(), raw["ai2_(V)"].to_numpy())
     assert restored.voltages == (0.5,) * 10
     for index, response in enumerate(responses):

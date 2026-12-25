@@ -11,6 +11,7 @@ from app.feature.acquisition.protocol_config import ProtocolConfig
 from app.feature.analysis.analysis_settings import AnalysisSettings
 from app.feature.analysis.recording_layout import RecordingLayout
 from app.feature.stimulus.stimulus_config import StimulusConfig
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.recording_metadata import (
     RecordingMetadata,
     recording_duration_s,
@@ -84,13 +85,8 @@ class RecordingDocument:
         return details
 
     @property
-    def config(self) -> dict:
-        config = {}
-        if self.design is not None:
-            config["stim_config"] = self.design.to_dict()
-        if self.protocol is not None:
-            config["protocol_config"] = asdict(self.protocol)
-        return config
+    def setup(self) -> RecordedSetup:
+        return RecordedSetup(self.design, self.protocol)
 
     def to_dict(self) -> dict:
         document = {
@@ -139,17 +135,7 @@ class RecordingDocument:
             facts["sample_rate_hz"] = rate
             facts["duration_s"] = recording_duration_s(total_samples, rate)
 
-        config = layout.config
-        design = (
-            StimulusConfig.from_dict(config["stim_config"])
-            if "stim_config" in config
-            else None
-        )
-        protocol = (
-            ProtocolConfig(**config["protocol_config"])
-            if "protocol_config" in config
-            else None
-        )
+        design, protocol = layout.setup.design, layout.setup.protocol
         if design and not layout.error and "stimulus_peak_voltages_v" not in facts:
             facts["stimulus_peak_voltages_v"] = list(layout.voltages)
         return cls(

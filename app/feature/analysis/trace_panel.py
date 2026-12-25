@@ -101,7 +101,7 @@ class AnalysisTracePanel(QObject):
     def configure_recording(
         self,
         data: pd.DataFrame | None,
-        metadata: dict,
+        sample_rate_hz: float | None,
         channels: Sequence[str],
         *,
         refit_amplitude: bool,
@@ -110,7 +110,7 @@ class AnalysisTracePanel(QObject):
         """Fit display scales for a new recording and keep them on filter refreshes."""
         self.cursor.hide()
         if refit_amplitude:
-            set_sample_zoom_limit(self.plot, data, metadata)
+            set_sample_zoom_limit(self.plot, data, sample_rate_hz)
             if self.scale_v is None and not preserve_range and data is not None and channels:
                 count = len(channels) if self._stacked else 1
                 self.zoom.fit_amplitude(data, channels, count)

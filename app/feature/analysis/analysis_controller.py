@@ -9,17 +9,13 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QTabWidget
 
 from app.app_model import AppModel, Change
+from app.feature.analysis.analysis_names import Analysis, Dimension, DisplayOption
 from app.feature.analysis.analysis_settings import DetectionBounds
-from app.feature.analysis.analyze_view_io import AnalyzeIOView
-from app.feature.analysis.analyze_view_speed import AnalyzeSpeedView
-from app.feature.analysis.analyze_view_tetanus import AnalyzeTetanusView
-from app.feature.analysis.preview_view import PreviewView
+from app.feature.analysis.recording_view import RecordingView
 from app.feature.analysis.vertical_scale import default_total_amplitude
 from app.feature.filter.unsmoothed_recording import UnsmoothedRecording
 from app.shared.deferred_tab_draw import DeferredTabDraw
 from app.shared.view_helpers import Blocker
-
-RecordingView = PreviewView | AnalyzeIOView | AnalyzeSpeedView | AnalyzeTetanusView
 
 
 class DrawUpdate(Flag):
@@ -36,6 +32,20 @@ class DrawUpdate(Flag):
     ZOOM = auto()
     DISPLAY = auto()
     UNSMOOTHED = auto()
+
+
+# What to redraw when a shared display choice changes.
+OPTION_UPDATES = {
+    DisplayOption.DETECTION_BOUNDS: DrawUpdate.GUIDES,
+    DisplayOption.DETECTION_LINES: DrawUpdate.GUIDES,
+    DisplayOption.STIMULUS_ONSETS: DrawUpdate.GUIDES,
+    DisplayOption.MINIMUM: DrawUpdate.MARKERS,
+    DisplayOption.MAXIMUM: DrawUpdate.MARKERS,
+    DisplayOption.CLIPPING: DrawUpdate.CLIPPING,
+    DisplayOption.HOVER_CURSOR: DrawUpdate.DISPLAY,
+    DisplayOption.GRID: DrawUpdate.DISPLAY,
+    DisplayOption.UNSMOOTHED: DrawUpdate.UNSMOOTHED,
+}
 
 
 class AnalysisSession:
@@ -66,7 +76,7 @@ class AnalysisSession:
         """Share corrected channels across tabs and changes to smoothing strength."""
         config = self.model.applied_filter_config
         if (
-            not self.model.analysis.options["unsmoothed"]
+            not self.model.analysis.options[DisplayOption.UNSMOOTHED]
             or config is None
             or config.smoothing_method is None
         ):
@@ -111,7 +121,7 @@ class AnalysisSession:
             update = DrawUpdate.SAMPLES
         elif changes & Change.SAVE_DETAILS:
             for controller in self._controllers:
-                if isinstance(controller.view, PreviewView):
+                if controller.view.shows_recording_metadata:
                     controller.request(DrawUpdate.SAVE_DETAILS)
             return
         else:
@@ -138,29 +148,29 @@ class AnalysisSession:
         )
         controller.restore_analysis()
 
-        if not isinstance(view, PreviewView):
-            view.measurement_selector.bind(analysis)
+        selector, editor = view.measurement_selector, view.region_editor
+        if selector is not None and editor is not None:
+            selector.bind(analysis)
             analysis.bounds_changed.connect(controller.sync_bounds)
-            view.region_editor.bounds_edited.connect(
-                partial(analysis.set_bounds, view.measurement_selector.analysis)
-            )
+            editor.bounds_edited.connect(partial(analysis.set_bounds, selector.analysis))
 
-        if isinstance(view, AnalyzeSpeedView):
-            analysis.pin_spacing_changed.connect(view.set_pin_spacing)
-            view.set_pin_spacing(analysis.pin_spacing_mm)
+        analysis.pin_spacing_changed.connect(view.set_pin_spacing)
+        view.set_pin_spacing(analysis.pin_spacing_mm)
 
         for name, (action, _) in controller.options.items():
             action.toggled.connect(partial(analysis.set_option, name))
 
-    def _selection_changed(self, dimension: str, text: str, origin: object) -> None:
+    def _selection_changed(self, dimension: Dimension, text: str, origin: object) -> None:
         """Update the other editors now, deferring only their expensive drawings."""
         for controller in self._controllers:
             if controller is not origin:
                 controller.view.set_shared_selection(dimension, text)
-                controller.request(DrawUpdate.PINS if dimension == "pins" else DrawUpdate.STIMULI)
+                controller.request(
+                    DrawUpdate.PINS if dimension == Dimension.PINS else DrawUpdate.STIMULI
+                )
 
-    def _option_changed(self, name: str, enabled: bool) -> None:
-        if name == "unsmoothed" and not enabled:
+    def _option_changed(self, name: DisplayOption, enabled: bool) -> None:
+        if name == DisplayOption.UNSMOOTHED and not enabled:
             self._discard_overlay()
         for controller in self._controllers:
             if name in controller.options:
@@ -185,26 +195,10 @@ class AnalysisController:
         )
         self._pending = DrawUpdate(0)
 
-        self.options: dict[str, tuple[QAction, DrawUpdate]] = {}
-        if isinstance(view, PreviewView):
-            self.options["stimulus_onsets"] = (
-                view.show_stimulus_onsets,
-                DrawUpdate.GUIDES,
-            )
-        else:
-            options = view.display_options
-            self.options.update(
-                detection_bounds=(options.detection_bounds, DrawUpdate.GUIDES),
-                detection_lines=(options.detection_lines, DrawUpdate.GUIDES),
-                stimulus_onsets=(options.stimulus_onsets, DrawUpdate.GUIDES),
-                minimum=(options.minimum, DrawUpdate.MARKERS),
-                maximum=(options.maximum, DrawUpdate.MARKERS),
-            )
-        self.options["clipping"] = (view.trace_clipping.action, DrawUpdate.CLIPPING)
-        self.options["hover_cursor"] = (view.trace_panel.show_cursor, DrawUpdate.DISPLAY)
-        self.options["grid"] = (view.trace_panel.show_grid, DrawUpdate.DISPLAY)
-
-        self.options["unsmoothed"] = (view.trace_panel.show_unsmoothed, DrawUpdate.UNSMOOTHED)
+        self.options: dict[DisplayOption, tuple[QAction, DrawUpdate]] = {
+            name: (action, OPTION_UPDATES[name])
+            for name, action in view.display_actions().items()
+        }
 
         # Each page has one activation callback, regardless of its number of options.
         page = view.parentWidget() if tabs is not None else None
@@ -218,19 +212,20 @@ class AnalysisController:
         analysis = self.session.model.analysis
         for dimension, text in analysis.selection.items():
             view.set_shared_selection(dimension, text)
-        if not isinstance(view, PreviewView):
-            name = view.measurement_selector.analysis
-            view.measurement_selector.restore(analysis.measurement(name), analysis.threshold(name))
-            view.region_editor.restore(analysis.bounds(name))
+        selector, editor = view.measurement_selector, view.region_editor
+        if selector is not None and editor is not None:
+            name = selector.analysis
+            selector.restore(analysis.measurement(name), analysis.threshold(name))
+            editor.restore(analysis.bounds(name))
 
-    def sync_bounds(self, analysis: str, bounds: DetectionBounds) -> None:
+    def sync_bounds(self, analysis: Analysis, bounds: DetectionBounds) -> None:
         """Reflect external changes without echoing the originating editor's edit."""
-        view = self.view
-        if isinstance(view, PreviewView) or view.measurement_selector.analysis != analysis:
+        selector, editor = self.view.measurement_selector, self.view.region_editor
+        if selector is None or editor is None or selector.analysis != analysis:
             return
 
-        if view.region_editor.guide_bounds_ms != bounds:
-            view.region_editor.restore(bounds)
+        if editor.guide_bounds_ms != bounds:
+            editor.restore(bounds)
             self.request(DrawUpdate.BOUNDS | DrawUpdate.GUIDES)
 
     def sync_zoom(self, position: int) -> None:
@@ -267,7 +262,7 @@ class AnalysisController:
                     action.setChecked(options[name])
 
         clipping = view.trace_clipping
-        enabled = options["clipping"]
+        enabled = options[DisplayOption.CLIPPING]
         clip_changed = clipping.action.isChecked() != enabled
         if clip_changed:
             # A full redraw replaces every trace. Skip clipping the outgoing samples.
@@ -282,7 +277,7 @@ class AnalysisController:
 
         refit = pending & (DrawUpdate.RECORDING | DrawUpdate.SELECTION)
         if (
-            isinstance(view, PreviewView)
+            view.shows_recording_metadata
             and pending & DrawUpdate.SAVE_DETAILS
             and not refit
         ):
@@ -300,14 +295,13 @@ class AnalysisController:
                 stack.refresh_overlays()
 
         if full:
-            if isinstance(view, AnalyzeSpeedView):
-                view.focused_stimulus = model.analysis.focus("stimuli")
-            elif not isinstance(view, PreviewView):
-                view.focused_pin = model.analysis.focus("pins")
+            if view.focus_dimension is not None:
+                view.set_focus(model.analysis.focus(view.focus_dimension))
+            # The layout carries the typed recording facts. Only a metadata table needs a copy.
             view.set_data(
                 model.filtered_data_df,
-                model.recording_metadata,
-                model.recording_config,
+                model.recording_metadata if view.shows_recording_metadata else None,
+                model.recording_setup,
                 layout=model.recording_layout(),
                 preserve_range=not refit,
                 preserve_x=bool(pending & DrawUpdate.PINS)
@@ -316,14 +310,10 @@ class AnalysisController:
             )
             return
 
-        if isinstance(view, PreviewView):
-            if pending & DrawUpdate.GUIDES:
-                view.update_stimulus_onsets()
-        else:
-            if pending & DrawUpdate.GUIDES:
-                view.update_guide_lines()
-            # Changing clipping already moves the markers to their displayed positions.
-            if pending & DrawUpdate.BOUNDS:
-                view.refresh_measurements()
-            elif pending & DrawUpdate.MARKERS and not clip_changed:
-                view.update_peak_markers()
+        if pending & DrawUpdate.GUIDES:
+            view.update_guides()
+        # Changing clipping already moves the markers to their displayed positions.
+        if pending & DrawUpdate.BOUNDS:
+            view.refresh_measurements()
+        elif pending & DrawUpdate.MARKERS and not clip_changed:
+            view.update_peak_markers()

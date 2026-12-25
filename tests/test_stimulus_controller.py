@@ -35,7 +35,7 @@ def test_loaded_stimulus_uses_preferred_voltage_limit(saved_limit, user_limit):
         pulses=[Pulse(amp_v=2.0, start_s=0.0, dur_s=0.002)],
     )
 
-    model.import_state({"stim_config": config.to_dict()})
+    model.import_state(design=config)
 
     samples, _ = model.stim_generator.sample_at_idx(10000, 0)
     assert model.stim_config.limit_v == user_limit

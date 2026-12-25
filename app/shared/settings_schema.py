@@ -92,7 +92,7 @@ def decode_design(data: dict) -> StimulusConfig:
 
 def _shift_pins(value: int | list[int], offset: int) -> int | list[int]:
     """Keep incomplete protocol drafts editable while numbering all saved pins from 1."""
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [pin + offset for pin in value]
     return value + offset
 
@@ -102,7 +102,7 @@ def encode_protocol(protocol: ProtocolConfig) -> dict:
         "positive_pin": _shift_pins(protocol.positive_channel, 1),
         "negative_pin": _shift_pins(protocol.negative_channel, 1),
         "hold_negative_at_zero": protocol.hold_negative_at_zero,
-        "recording_pins": protocol.selected_pins,
+        "recording_pins": list(protocol.selected_pins),
         "sample_rate_divider": protocol.sample_rate_divider,
     }
 

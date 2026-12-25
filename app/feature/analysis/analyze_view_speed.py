@@ -1,5 +1,5 @@
 import pandas as pd
-from PySide6.QtCore import Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from app.feature.analysis.analysis_names import Analysis, Dimension, DisplayOption
 from app.feature.analysis.display_options import AnalysisDisplayOptions
 from app.feature.analysis.measurement_selector import MeasurementSelector
 from app.feature.analysis.range_selection_editor import (
@@ -15,6 +16,7 @@ from app.feature.analysis.range_selection_editor import (
     insert_selection_form,
 )
 from app.feature.analysis.recording_layout import RecordingLayout, StimulusResponse
+from app.feature.analysis.recording_view import RecordingView
 from app.feature.analysis.region_selection import (
     DetectionRegionEditor,
     PinExtremum,
@@ -27,6 +29,7 @@ from app.feature.analysis.region_selection import (
 from app.feature.analysis.trace_panel import AnalysisTracePanel
 from app.shared.constants import DEFAULT_PIN_SPACING_MM
 from app.shared.plot_navigation import HorizontalViewBox
+from app.shared.recorded_setup import RecordedSetup
 from app.shared.view_helpers import (
     Blocker,
     create_plot_widget,
@@ -38,10 +41,10 @@ from app.shared.view_helpers import (
 from app.ui.generated.analyze_speed_window import Ui_AnalyzeSpeedWindow
 
 
-class AnalyzeSpeedView(QWidget):
+class AnalyzeSpeedView(RecordingView):
     """Compare one stimulus across physical pins with a shared voltage scale."""
 
-    display_selection_changed = Signal(str, str)
+    focus_dimension = Dimension.STIMULI
 
     def __init__(self):
         super().__init__()
@@ -73,7 +76,7 @@ class AnalyzeSpeedView(QWidget):
             form=self.ui.selectionLayout,
         )
         timing_controls.insertRow(2, self.pins_error)
-        self.measurement_selector = MeasurementSelector(timing_controls, "speed")
+        self.measurement_selector = MeasurementSelector(timing_controls, Analysis.SPEED)
         self.measurement_selector.changed.connect(self._update_peak_timing)
 
         setup_ui_custom(self)
@@ -116,7 +119,6 @@ class AnalyzeSpeedView(QWidget):
         self._pin_numbers: dict[str, int] = {}
         self._physical_pins: set[int] = set()
         self.focused_stimulus: int | None = None
-        self._metadata = {}
         self._responses = []
         self._pin_responses: list[tuple[StimulusResponse, int, int]] = []
         self._extrema: list[PinExtremum] = []
@@ -128,19 +130,27 @@ class AnalyzeSpeedView(QWidget):
         self.display_options.minimum.toggled.connect(self.update_peak_markers)
         self.display_options.maximum.toggled.connect(self.update_peak_markers)
         self.region_editor.changed.connect(self.refresh_measurements)
-        self.region_editor.changed.connect(self.update_guide_lines)
-        self.display_options.stimulus_onsets.toggled.connect(self.update_guide_lines)
-        self.display_options.detection_bounds.toggled.connect(self.update_guide_lines)
-        self.display_options.detection_lines.toggled.connect(self.update_guide_lines)
+        self.region_editor.changed.connect(self.update_guides)
+        self.display_options.stimulus_onsets.toggled.connect(self.update_guides)
+        self.display_options.detection_bounds.toggled.connect(self.update_guides)
+        self.display_options.detection_lines.toggled.connect(self.update_guides)
         plot_scene(self.plot_widget).sigMouseClicked.connect(
             self._set_region_from_click
         )
         self.set_data(None)
 
+
+    def tab_actions(self) -> dict[DisplayOption, QAction]:
+        return self.display_options.by_name
+
+    def set_focus(self, number: int | None) -> None:
+        self.focused_stimulus = number
+
     def set_pin_spacing(self, spacing_mm: float) -> None:
         """Recalculate the timing plot distances for the selected pin spacing."""
         self._preferred_spacing_mm = spacing_mm
-        if "pin_spacing_mm" in self._metadata or self._pin_spacing_mm == spacing_mm:
+        recorded = self._layout.pin_spacing_mm if self._layout is not None else None
+        if recorded is not None or self._pin_spacing_mm == spacing_mm:
             return
 
         self._pin_spacing_mm = spacing_mm
@@ -150,7 +160,7 @@ class AnalyzeSpeedView(QWidget):
         self,
         data: pd.DataFrame | None,
         metadata: dict | None = None,
-        config: dict | None = None,
+        setup: RecordedSetup | dict | None = None,
         *,
         preserve_range: bool = False,
         preserve_x: bool = False,
@@ -160,9 +170,13 @@ class AnalyzeSpeedView(QWidget):
         """Use saved stimulus boundaries and retain selection on filter refreshes."""
         previous_index = max(0, self.ui.stimulusComboBox.currentIndex())
         self._data = data
-        self._metadata = metadata or {}
-        self._pin_spacing_mm = self._metadata.get("pin_spacing_mm", self._preferred_spacing_mm)
-        layout = layout or RecordingLayout.from_recording(data, self._metadata, config or {})
+        layout = layout or RecordingLayout.from_recording(data, metadata or {}, setup)
+        # Recordings that saved their pin spacing keep it, regardless of the preference.
+        self._pin_spacing_mm = (
+            layout.pin_spacing_mm
+            if layout.pin_spacing_mm is not None
+            else self._preferred_spacing_mm
+        )
         if layout is self._layout and preserve_range:
             # Filtering leaves selectors, timestamps and stimulus guides in place.
             self.plot_stimulus(preserve_range=True)
@@ -198,7 +212,7 @@ class AnalyzeSpeedView(QWidget):
             self.ui.stimulusComboBox.setEnabled(bool(self._responses))
 
         self.trace_panel.configure_recording(
-            data, metadata or {}, self._channels,
+            data, layout.sample_rate_hz, self._channels,
             refit_amplitude=refit_amplitude, preserve_range=preserve_range,
         )
 
@@ -206,19 +220,19 @@ class AnalyzeSpeedView(QWidget):
         self.plot_stimulus(preserve_range=preserve_range, preserve_x=preserve_x)
 
     def _pin_selection_changed(self, text: str) -> None:
-        self.display_selection_changed.emit("pins", text)
+        self.display_selection_changed.emit(Dimension.PINS, text)
         self.plot_stimulus(preserve_x=True)
 
     def set_shared_selection(self, dimension: str, text: str) -> None:
         """Receive a selection without emitting another selection change."""
-        if dimension == "pins":
+        if dimension == Dimension.PINS:
             self._pin_selection.receive(text)
 
     def _stimulus_changed(self, index: int) -> None:
         """Redraw when the selected stimulus changes."""
         if index >= 0:
             self.focused_stimulus = index + 1
-            self.display_selection_changed.emit("stimuli", str(self.focused_stimulus))
+            self.display_selection_changed.emit(Dimension.STIMULI, str(self.focused_stimulus))
             self.plot_stimulus(preserve_x=True)
 
     def plot_stimulus(self, *, preserve_range: bool = False, preserve_x: bool = False) -> None:
@@ -275,14 +289,14 @@ class AnalyzeSpeedView(QWidget):
 
         self._measure_extrema()
         self.trace_panel.update_vertical_scale(fit_axis=not preserve_range)
-        self.update_guide_lines()
+        self.update_guides()
         self._update_peak_timing(preserve_range=preserve_range, preserve_x=preserve_x)
         set_optional_text(self.ui.recordingStatusLabel, "")
         self.trace_clipping.set_plot_title(f"Stimulus {index + 1} — {len(channels)} pins")
         if preserve_range:
             return
 
-        duration = max(float(times[-1]), 1 / self._metadata["sample_rate_hz"])
+        duration = max(float(times[-1]), 1 / self._layout.sample_rate_hz)
         if self._layout is not None and self._layout.step_duration_s is not None:
             duration = window.duration_s
         self.trace_panel.fit_timeline(0, duration, preserve_x=preserve_x)
@@ -411,10 +425,10 @@ class AnalyzeSpeedView(QWidget):
             event, self.plot_widget.getViewBox(), self._local_stimulus_time
         )
 
-    def update_guide_lines(self) -> None:
+    def update_guides(self) -> None:
         """Draw guides for the currently selected stimulus on its local timeline."""
         index = self.ui.stimulusComboBox.currentIndex()
-        rate = self._metadata.get("sample_rate_hz")
+        rate = self._layout.sample_rate_hz if self._layout is not None else None
         if (
             not self.curves
             or not self._responses

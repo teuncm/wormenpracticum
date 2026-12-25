@@ -1,3 +1,4 @@
+from app.feature.analysis.analysis_names import Analysis
 from app.feature.analysis.single_pin_view import SinglePinAnalysisView
 from app.feature.analysis.tetanus_response_plot import TetanusResponsePlot
 from app.ui.generated.analyze_tetanus_window import Ui_AnalyzeTetanusWindow
@@ -7,7 +8,7 @@ class AnalyzeTetanusView(SinglePinAnalysisView):
     """Track peak voltage over successive stimuli on one pin."""
 
     def __init__(self) -> None:
-        super().__init__(Ui_AnalyzeTetanusWindow(), "tetanus")
+        super().__init__(Ui_AnalyzeTetanusWindow(), Analysis.TETANUS)
         self.response_plot = TetanusResponsePlot()
         self._setup_plots(self.response_plot, "tetanusPlotSplitter")
 

@@ -13,7 +13,7 @@ def test_artifact_and_traveling_response(tmp_path):
     recording = read_recording(path)
     assert not isinstance(recording, str), recording
     data, result = recording
-    metadata, config = result.metadata, result.config
+    metadata, config = result.metadata, result.setup
     layout = RecordingLayout.from_recording(data, metadata, config)
     assert layout.physical_pins == set(range(1, 17))
     assert layout.count == 10

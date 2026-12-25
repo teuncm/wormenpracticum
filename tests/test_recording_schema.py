@@ -61,7 +61,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         assert len(original[0]) == 2
 
         # A preset change does not replace the filters already applied to the traces.
-        model.import_state({"filter_config": vars(FilterConfig(0, False, False))})
+        model.import_state(filters=FilterConfig(0, False, False))
         controller.save_recording()
         result = data_io.read_recording(path)
         assert not isinstance(result, str), result
@@ -171,6 +171,6 @@ def test_protocol_rejects_repeated_pins_within_each_group(invalid):
         "positive_pin": 1, "negative_pin": 2,
         "recording_pins": [1, 2], "sample_rate_divider": 1,
     }
-    assert decode_protocol(protocol).selected_pins == [1, 2]
+    assert decode_protocol(protocol).selected_pins == (1, 2)
     with pytest.raises(ValueError, match="only once"):
         decode_protocol(protocol | invalid)

@@ -53,13 +53,13 @@ def create_analysis_trace_plot(
 
 
 def set_sample_zoom_limit(
-    plot: pg.PlotWidget, data: pd.DataFrame | None, metadata: dict
+    plot: pg.PlotWidget, data: pd.DataFrame | None, recorded_rate_hz: float | None
 ) -> None:
     """Keep the visible time span at least twenty sample periods when possible."""
     rate = None
     if data is not None and not data.empty:
         try:
-            rate = recording_sample_rate(data, metadata.get("sample_rate_hz"))
+            rate = recording_sample_rate(data, recorded_rate_hz)
         except (ValueError, TypeError):
             pass
     limit_sample_zoom(plot.getViewBox(), rate)

@@ -61,7 +61,7 @@ def test_saved_io_sweep_gives_a_threshold_of_point_six_volts(tmp_path):
     result = data_io.read_recording(path)
     assert not isinstance(result, str), result
     data, recording = result
-    metadata, config = recording.metadata, recording.config
+    metadata, config = recording.metadata, recording.setup
 
     responses = split_stimulus_responses(data, "ai0_(V)", metadata, config)
     voltages = [response.stimulus_voltage_v for response in responses]

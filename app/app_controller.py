@@ -1,8 +1,8 @@
-import dataclasses
 from functools import partial
 from pathlib import Path
 from typing import cast
 
+import pandas as pd
 from nidaqmx.errors import Error as NidaqError
 from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtGui import QCloseEvent
@@ -29,6 +29,7 @@ from app.feature.preferences.preferences_view import PreferencesView
 from app.feature.stimulus.stimulus_controller import StimulusController
 from app.feature.stimulus.stimulus_view import StimulusView
 from app.shared import data_dialog, data_io
+from app.shared.background import run_in_background
 from app.shared.constants import (
     DEFAULT_ANALYSIS_SCALE_V,
     DEFAULT_FILTER_CONFIG,
@@ -51,6 +52,20 @@ from app.shared.settings_schema import (
     encode_protocol,
 )
 from app.shared.view_helpers import Blocker, confirmation_box, info_box, set_font_size
+
+
+def _read_and_filter_recording(
+    path: Path,
+) -> tuple[pd.DataFrame, RecordingDocument, pd.DataFrame] | str:
+    """Parse and filter a recording on the background worker."""
+    result = data_io.read_recording(path)
+    if isinstance(result, str):
+        return result
+    raw, document = result
+    try:
+        return raw, document, AppModel.filter_loaded_recording(raw, document)
+    except (ValueError, TypeError, OverflowError) as error:
+        return f"Could not restore recording. {error}"
 
 
 class AppController:
@@ -331,7 +346,7 @@ class AppController:
     def run_protocol(self):
         """Send the configured sequence and report recording errors to the student."""
         try:
-            self.nidaq_controller.run()
+            self.nidaq_controller.run(partial(run_in_background, parent=self.app_view))
         except (NidaqError, RuntimeError, ValueError, OSError, MemoryError) as exc:
             reason = str(exc) or "Insufficient memory. Shorten the design or increase the divider."
             self.update_nidaq_label(failure=reason.splitlines()[0][:140])
@@ -451,12 +466,17 @@ class AppController:
             self._show_file_error("Save recording", f"Could not prepare settings. {error}", path)
             return
 
-        error = data_io.write_recording(path, raw, document)
+        error = run_in_background(
+            data_io.write_recording, path, raw, document,
+            label=f"Saving {path.name}…", parent=self.app_view,
+        )
         if error:
             self._show_file_error("Save recording", error, path)
             return
 
-        model.mark_recording_saved(document.metadata | {"recording_file": path.name})
+        model.mark_recording_saved(
+            document.metadata | {"recording_file": path.name}, document.analysis
+        )
         self._remember_recording(path)
         self.app_view.set_recording_name(path.name)
         self._show_saved_file("Recording saved", path)
@@ -483,7 +503,10 @@ class AppController:
         path = Path(filename).absolute()
         if not path.suffix:
             path = path.with_suffix(".csv")
-        error = data_io.export_csv(path, data)
+        error = run_in_background(
+            data_io.export_csv, path, data,
+            label=f"Exporting {path.name}…", parent=self.app_view,
+        )
         if error:
             self._show_file_error(operation, error, path)
             return
@@ -510,7 +533,10 @@ class AppController:
             return
 
         path = Path(filename).absolute()
-        result = data_io.read_recording(path)
+        result = run_in_background(
+            _read_and_filter_recording, path,
+            label=f"Loading {path.name}…", parent=self.app_view,
+        )
         if isinstance(result, str):
             self._show_file_error("Load recording", result, path)
             return
@@ -523,9 +549,11 @@ class AppController:
         ):
             return
 
-        raw, document = result
+        raw, document, filtered = result
         try:
-            self.app_model.restore_recording(raw, document, recording_file=path.name)
+            self.app_model.restore_recording(
+                raw, document, recording_file=path.name, filtered=filtered
+            )
         except (ValueError, TypeError, OverflowError) as error:
             self._show_file_error("Load recording", f"Could not restore recording. {error}", path)
             return
@@ -622,10 +650,7 @@ class AppController:
         ):
             return
         self.app_model.import_state(
-            {
-                "protocol_config": dataclasses.asdict(DEFAULT_PROTOCOL_CONFIG),
-                "filter_config": dataclasses.asdict(DEFAULT_FILTER_CONFIG),
-            }
+            protocol=DEFAULT_PROTOCOL_CONFIG, filters=DEFAULT_FILTER_CONFIG
         )
 
     def clear_recording(self):
@@ -674,14 +699,14 @@ class AppController:
             check_version(state)
             if state_name == "design":
                 design = decode_design(state["design"])
-                self.app_model.import_state({"stim_config": design.to_dict()})
+                self.app_model.import_state(design=design)
                 self.app_model.mark_design_saved()
                 self.stimulus_controller.history.clear()
             else:
-                self.app_model.import_state({
-                    "protocol_config": dataclasses.asdict(decode_protocol(state["protocol"])),
-                    "filter_config": dataclasses.asdict(decode_filters(state["filters"])),
-                })
+                self.app_model.import_state(
+                    protocol=decode_protocol(state["protocol"]),
+                    filters=decode_filters(state["filters"]),
+                )
                 self.app_model.mark_protocol_saved()
         except (KeyError, TypeError, ValueError, OverflowError) as error:
             self._show_file_error(operation, f"Invalid settings. {error}", filename)
