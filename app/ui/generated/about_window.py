@@ -79,10 +79,12 @@ class Ui_AboutWindow(object):
 "\u2022 Polar"
                         "ity inversion reverses the voltage sign on all pins\n"
 "\u2022 Gaussian smoothing uses a centred kernel with standard deviation in ms\n"
+"\u2022 Subtract from original returns the input signal minus its Gaussian-smoothed version\n"
 "\u2022 Median correction subtracts each channel's median voltage\n"
 "\n"
 "Filter pipeline\n"
-"Original data \u2192 Polarity inversion \u2192 Gaussian smoothing \u2192 Median correction \u2192 Filtered data\n"
+"Original data \u2192 Polarity inversion \u2192 Gaussian smoothing \u2192 Optional subtraction\n"
+"\u2192 Median correction \u2192 Filtered data\n"
 "Disabled filters are skipped.", None))
         self.projectLinksLabel.setText(QCoreApplication.translate("AboutWindow", u"<a href=\"https://github.com/teuncm/wormenpracticum/issues\">Report a bug</a> \u00b7 <a href=\"https://github.com/teuncm/wormenpracticum\">GitHub project</a>", None))
     # retranslateUi

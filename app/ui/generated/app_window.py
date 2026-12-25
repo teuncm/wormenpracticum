@@ -28,6 +28,8 @@ class Ui_AppWindow(object):
         self.actionFiltering.setObjectName(u"actionFiltering")
         self.actionClear_data = QAction(AppWindow)
         self.actionClear_data.setObjectName(u"actionClear_data")
+        self.actionClear_filter = QAction(AppWindow)
+        self.actionClear_filter.setObjectName(u"actionClear_filter")
         self.actionLoad_data = QAction(AppWindow)
         self.actionLoad_data.setObjectName(u"actionLoad_data")
         self.actionSave_data = QAction(AppWindow)
@@ -113,6 +115,7 @@ class Ui_AppWindow(object):
         self.menuEdit.addSeparator()
         self.menuEdit.addAction(self.actionReset_stimulus)
         self.menuEdit.addAction(self.actionClear_data)
+        self.menuEdit.addAction(self.actionClear_filter)
         self.menuEdit.addSeparator()
         self.menuEdit.addAction(self.actionPreferences)
         self.menuHelp.addAction(self.actionAbout)
@@ -128,8 +131,9 @@ class Ui_AppWindow(object):
 
     def retranslateUi(self, AppWindow):
         AppWindow.setWindowTitle(QCoreApplication.translate("AppWindow", u"Wormenpracticum", None))
-        self.actionFiltering.setText(QCoreApplication.translate("AppWindow", u"Filtering...", None))
+        self.actionFiltering.setText(QCoreApplication.translate("AppWindow", u"Filter...", None))
         self.actionClear_data.setText(QCoreApplication.translate("AppWindow", u"Clear recording", None))
+        self.actionClear_filter.setText(QCoreApplication.translate("AppWindow", u"Clear filter", None))
         self.actionLoad_data.setText(QCoreApplication.translate("AppWindow", u"Load recording...", None))
         self.actionSave_data.setText(QCoreApplication.translate("AppWindow", u"Save recording...", None))
         self.actionExport_raw_data.setText(QCoreApplication.translate("AppWindow", u"Export raw data as CSV...", None))

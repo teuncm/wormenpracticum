@@ -49,7 +49,7 @@ presets use the same version and field definitions.
 | `recording` | Recording time, device, timing, sample counts, pin spacing, column mapping and sampled output peaks |
 | `design` | Stimulus duration, voltage limit, stimulus count, pulses and per-stimulus increments |
 | `protocol` | Positive and negative stimulation pins, recording pins and sample rate divider |
-| `analysis` | Applied filters, pin and stimulus selections, detection bounds and measurement method for each analysis |
+| `analysis` | Applied filters, pin and stimulus selections, detection bounds, threshold and measurement method for each analysis |
 | `simulation` | Generator and parameters for synthetic examples only |
 
 Pin numbers are one-based. The CSV column `ai2_(V)` normally corresponds to

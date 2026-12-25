@@ -379,7 +379,7 @@ def test_preview_and_analysis_tabs_share_applicable_view_options():
         assert [
             tabs.tabText(index) for index in range(tabs.count())
             if tabs.isTabVisible(index)
-        ] == ["1. Design", "2. Record", "3. Preview", "4a. IO", "4b. Speed", "4c. Tetanus"]
+        ] == ["1. Design", "2. Record", "3. Overview", "4a. IO", "4b. Speed", "4c. Tetanus"]
         assert visible_actions() == [view.ui.actionDebug]
 
         view.set_current_tab(preview)
@@ -777,7 +777,11 @@ def test_record_button_runs_protocol_and_reports_errors(monkeypatch, error):
     controller.nidaq_model.set_discovery_state("Dev9", "Dev9", DeviceLimits(250000, 250000, 0, 833333, 0))
     controller.nidaq_controller.run = MagicMock(side_effect=error)
     try:
+        controller.app_view.set_current_tab(controller.protocol_view)
         controller.protocol_view.ui.pushButton.click()
+
+        expected = controller.preview_view if error is None else controller.protocol_view
+        assert controller.app_view.ui.tabWidget.currentWidget() is expected.parentWidget()
         controller.nidaq_controller.run.assert_called_once_with()
         assert messages == ([] if error is None else [f"Recording failed: {error}"])
         assert controller.protocol_view.ui.actualSampleRateLabel.text() == "15.625 kHz"
@@ -1020,7 +1024,8 @@ def test_new_recording_requires_confirmation(monkeypatch, confirm):
 
 
 @pytest.mark.parametrize(
-    "action_name", ["actionReset_stimulus", "actionReset_protocol", "actionClear_data"]
+    "action_name",
+    ["actionReset_stimulus", "actionReset_protocol", "actionClear_data", "actionClear_filter"],
 )
 def test_cancel_edit_action_preserves_state(monkeypatch, action_name):
     app = QApplication.instance() or QApplication([])
@@ -1053,6 +1058,67 @@ def test_cancel_edit_action_preserves_state(monkeypatch, action_name):
         assert model.recording_metadata == {"run": 3}
     finally:
         controller.app_view.deleteLater()
+        app.processEvents()
+
+
+def test_clear_design_skips_redundant_undo_steps_at_custom_limit(reset_messages):
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    model = controller.app_model
+    history = controller.stimulus_controller.history
+    try:
+        model.set_stimulus_voltage_limit(0.75)
+        default = model.stim_config
+        edited = StimulusConfig(0.01, 0.75, [], n_steps=3)
+        history.edit(edited)
+        controller.stimulus_view.stimulus_cards.select_step(2)
+        controller.app_view.ui.actionReset_stimulus.trigger()
+        assert model.stim_config == default
+        assert controller.stimulus_view.stimulus_cards.current_step == 0
+
+        controller.app_view.ui.actionReset_stimulus.trigger()
+        history.undo()
+        assert model.stim_config == edited
+    finally:
+        controller.app_view.deleteLater()
+        app.processEvents()
+
+
+def test_clear_filter_preserves_recording_and_discards_draft(reset_messages):
+    app = QApplication.instance() or QApplication([])
+    controller = AppController()
+    model = controller.app_model
+    ui = controller.app_view.ui
+    controls = controller.filter_controller.controls
+    raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin1": [0.1, 0.2]})
+
+    try:
+        assert ui.actionFiltering.text() == "Filter..."
+        actions = ui.menuEdit.actions()
+        assert actions[actions.index(ui.actionClear_data) + 1] == ui.actionClear_filter
+        assert ui.actionClear_filter.text() == "Clear filter"
+
+        model.update_recording(raw, {"run": 3})
+        config = FilterConfig(0, False, False, invert_polarity=True)
+        model.update_filtered_data(raw.assign(pin1=-raw.pin1), applied_config=config)
+        controls.auto_apply.setChecked(False)
+        controls.smoothing_enabled.click()
+        controls.gaussian_sigma.setValue(0.5)
+        controls.subtract_smoothed.click()
+        assert controller.filter_controller.has_unapplied_changes()
+
+        ui.actionClear_filter.trigger()
+        assert model.filter_config == controls.to_config() == DEFAULT_FILTER_CONFIG
+        assert model.applied_filter_config is None
+        assert not controller.filter_controller.has_unapplied_changes()
+        assert not controls.auto_apply.isChecked()
+        assert not controls.subtract_smoothed.isChecked()
+        assert controls.gaussian_sigma.value() == 0.025
+        assert model.recording_metadata == {"run": 3}
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw)
+        pd.testing.assert_frame_equal(model.raw_data_df, raw)
+    finally:
+        controller.app_view.close()
         app.processEvents()
 
 

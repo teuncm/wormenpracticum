@@ -52,6 +52,7 @@ class TetanusResponsePlot(QWidget):
         measurements: list[StimulusPeaks],
         *,
         mode: Measurement,
+        threshold_v: float | None = None,
         pin: int | None = None,
         recording_loaded: bool = True,
         preserve_range: bool = False,
@@ -74,7 +75,7 @@ class TetanusResponsePlot(QWidget):
         times = []
         for measurement in measurements:
             peak = mode.measure(measurement.extrema)
-            if peak is None:
+            if peak is None or not mode.passes_threshold(peak[1], threshold_v):
                 continue
 
             time_s, voltage_v = peak

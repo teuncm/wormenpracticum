@@ -152,6 +152,7 @@ class HorizontalTabBar(QTabBar):
 class AppView(QMainWindow):
     new_recording_requested = Signal()
     data_clear_requested = Signal()
+    filter_clear_requested = Signal()
     data_load_requested = Signal()
     raw_export_requested = Signal()
     filtered_export_requested = Signal()
@@ -200,6 +201,7 @@ class AppView(QMainWindow):
         self.ui.actionExport_filtered_data.triggered.connect(self.filtered_export_requested.emit)
         self.ui.actionNew.triggered.connect(self.new_recording_requested.emit)
         self.ui.actionClear_data.triggered.connect(self.data_clear_requested.emit)
+        self.ui.actionClear_filter.triggered.connect(self.filter_clear_requested.emit)
         self.ui.actionSave_data.triggered.connect(self.data_save_requested.emit)
         self.ui.actionLoad_stimulus.triggered.connect(self.stimulus_load_requested.emit)
         self.ui.actionSave_stimulus.triggered.connect(self.stimulus_save_requested.emit)

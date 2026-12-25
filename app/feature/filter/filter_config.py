@@ -24,8 +24,14 @@ class FilterConfig:
     gaussian_sigma_ms: float = 0.0
     high_pass_cutoff_hz: float = 0.0
     invert_polarity: bool = False
+    subtract_smoothed: bool = False
 
     def __post_init__(self) -> None:
+        if not isinstance(self.subtract_smoothed, bool):
+            raise TypeError("Subtract from original must be a boolean.")
+        if self.subtract_smoothed and not self.gaussian_sigma_ms:
+            raise ValueError("Subtract from original requires Gaussian smoothing.")
+
         for value in (
             self.low_pass_cutoff_hz,
             self.high_pass_cutoff_hz,

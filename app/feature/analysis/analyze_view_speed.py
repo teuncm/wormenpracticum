@@ -344,6 +344,7 @@ class AnalyzeSpeedView(QWidget):
         for peak in self._extrema:
             extrema.setdefault(peak.rank, {})[peak.kind] = (peak.time_s, peak.voltage_v)
         mode = self.measurement_selector.measurement
+        threshold_v = self.measurement_selector.threshold_v
         timing = []
         distances = {}
         for _, pin, rank in self._pin_responses:
@@ -352,7 +353,8 @@ class AnalyzeSpeedView(QWidget):
             distance_mm = (pin - 1) * self._pin_spacing_mm
             distances[pin] = distance_mm
             measured = mode.measure(extrema.get(rank, {}))
-            if measured is not None:
+            # Compare the voltage, even though the plotted coordinate is time.
+            if measured is not None and mode.passes_threshold(measured[1], threshold_v):
                 x, y = distance_mm / 1000, measured[0]
                 timing.append({"pos": (x, y), "data": pin})
 

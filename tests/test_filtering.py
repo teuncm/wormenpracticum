@@ -10,6 +10,7 @@ import shiboken6
 from PySide6.QtCore import QEventLoop, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
+from scipy.ndimage import gaussian_filter1d
 from scipy.signal import butter, sosfiltfilt
 
 from app.app_model import AppModel
@@ -37,6 +38,9 @@ def test_gaussian_editor_disables_the_whole_parameter_row():
         assert view.windowTitle() == "Filter options"
         assert controls.apply_button.text() == "Apply"
         assert controls.smoothing_enabled.text() == "Enable Gaussian smoothing"
+        assert controls.subtract_smoothed.text() == "Subtract from original"
+        form = controls.layout()
+        assert form.indexOf(controls.subtract_smoothed) == form.indexOf(controls.smoothing_enabled) + 1
         assert controls.auto_apply.text() == "Auto"
         button = controls.apply_button.geometry()
         checkbox = controls.auto_apply.geometry()
@@ -60,16 +64,46 @@ def test_gaussian_editor_disables_the_whole_parameter_row():
                 label,
                 controls.gaussian_sigma,
                 controls.gaussian_slider,
+                controls.subtract_smoothed,
             ):
                 assert widget.isVisible()
                 assert widget.isEnabled() == enabled
             if enabled:
                 controls.gaussian_slider.setValue(200)
                 assert controls.to_config() == FilterConfig(0, False, False, 0.1)
+                controls.subtract_smoothed.click()
+                assert controls.to_config().subtract_smoothed
+            else:
+                assert not controls.to_config().subtract_smoothed
     finally:
         view.close()
         view.deleteLater()
         app.processEvents()
+
+
+@pytest.mark.parametrize("correct", [False, True])
+def test_subtract_smoothed_uses_each_original_segment_before_median_correction(correct):
+    raw = pd.DataFrame({
+        "t_(s)": np.arange(7) / 1000,
+        "pin1": [2., 2., 8., 2., 2., 2., 2.],
+        "pin2": [1., 3., 1., np.nan, 7., 7., 5.],
+    })
+    original = raw.copy()
+    config = FilterConfig(
+        0, False, correct, gaussian_sigma_ms=1, invert_polarity=True, subtract_smoothed=True
+    )
+    result = filter_recording(raw, config, 1000)
+
+    for pin, segments in (("pin1", [slice(None)]), ("pin2", [slice(3), slice(4, None)])):
+        expected = -original[pin].to_numpy()
+        for segment in segments:
+            expected[segment] -= gaussian_filter1d(expected[segment], sigma=1)
+        if correct:
+            expected -= np.nanmedian(expected)
+        np.testing.assert_allclose(result[pin], expected)
+
+    pd.testing.assert_series_equal(result["t_(s)"], original["t_(s)"])
+    pd.testing.assert_frame_equal(raw, original)
 
 
 def test_filter_window_fits_visible_controls_and_wrapped_messages():
@@ -124,6 +158,52 @@ def test_gaussian_slider_spans_four_decades_at_any_sample_rate():
                 controls.gaussian_sigma.setValue(0.025)
                 controls.gaussian_sigma.setValue(sigma)
                 assert slider.value() == position
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
+@pytest.mark.parametrize("operation", ["clear_filter", "new_recording"])
+def test_all_editors_reset_cached_filter_values(operation):
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, controls)
+    try:
+        model.update_recording(pd.DataFrame({"pin1": [1.0, 3.0]}))
+        model.update_filter_config(FilterConfig(0, False, False, gaussian_sigma_ms=0.5))
+        controls.subtract_smoothed.click()
+        getattr(model, operation)()
+
+        assert not controller.has_unapplied_changes()
+        assert not controls.smoothing_enabled.isChecked()
+        assert not controls.subtract_smoothed.isChecked()
+        assert controls.gaussian_sigma.value() == 0.025
+        assert not controller._live_update.isActive()
+    finally:
+        controls.deleteLater()
+        app.processEvents()
+
+
+def test_enabling_auto_applies_pending_manual_edits():
+    app = QApplication.instance() or QApplication([])
+    model = AppModel()
+    controls = FilterControls()
+    controller = FilterController(model, controls)
+    raw = pd.DataFrame({"pin1": [1.0, 3.0, 5.0]})
+
+    try:
+        model.update_recording(raw)
+        controls.auto_apply.setChecked(False)
+        controls.remove_dc.click()
+        assert controls.apply_button.isEnabled()
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw)
+
+        controls.auto_apply.setChecked(True)
+        _wait_until(lambda: model.applied_filter_config == controls.to_config())
+        assert not controller.has_unapplied_changes()
+        pd.testing.assert_frame_equal(model.raw_data_df, raw)
+        pd.testing.assert_frame_equal(model.filtered_data_df, raw - 3.0)
     finally:
         controls.deleteLater()
         app.processEvents()
@@ -271,7 +351,8 @@ def test_filter_controls_keep_slider_and_checkbox_positions():
         app.processEvents()
 
 
-def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
+@pytest.mark.parametrize("clear_filter", [False, True])
+def test_live_filter_discards_result_after_replacement_or_clear(monkeypatch, clear_filter):
     app = QApplication.instance() or QApplication([])
     model = AppModel()
     controls = FilterControls()
@@ -294,8 +375,12 @@ def test_live_filter_discards_result_after_recording_replacement(monkeypatch):
         running = controller._running
         assert running is not None
 
-        replacement = pd.DataFrame({"pin1": [4.0, 5.0]})
-        model.update_recording(replacement, {}, {})
+        if clear_filter:
+            replacement = model.raw_data_df
+            controller.clear_filter()
+        else:
+            replacement = pd.DataFrame({"pin1": [4.0, 5.0]})
+            model.update_recording(replacement, {}, {})
         release.set()
         running[1].result(timeout=3)
         controller._poll_result()

@@ -371,7 +371,7 @@ def test_start_maximized_overrides_saved_geometry_on_next_launch(monkeypatch):
             app.processEvents()
 
 
-def test_layout_is_restored_after_restart():
+def test_restart_opens_design_and_restores_window_and_splitters():
     app = QApplication.instance() or QApplication([])
     controller = AppController()
     controller.app_view.set_current_tab(controller.analyze_speed_view)
@@ -382,6 +382,8 @@ def test_layout_is_restored_after_restart():
     controller.app_view.setGeometry(20, 40, 700, 600)
     app.processEvents()
     geometry = controller.app_view.geometry()
+    # Older installs may still have the previous session's tab in settings.
+    controller.settings.setValue("layout/tab", "4b. Speed")
     splitter.setSizes([100, 300])
     sizes = splitter.sizes()
     controller.app_view.close()
@@ -390,10 +392,12 @@ def test_layout_is_restored_after_restart():
     restored = AppController()
     try:
         tabs = restored.app_view.ui.tabWidget
-        assert tabs.tabText(tabs.currentIndex()) == "4b. Speed"
         restored.app_view.show()
         app.processEvents()
+        assert tabs.tabText(tabs.currentIndex()) == "1. Design"
         assert restored.app_view.geometry() == geometry
+        restored.app_view.set_current_tab(restored.analyze_speed_view)
+        app.processEvents()
         restored_splitter = restored.app_view.findChild(QSplitter, "speedPlotSplitter")
         assert restored_splitter.sizes() == sizes
         restored.app_view.set_current_tab(restored.analyze_io_view)

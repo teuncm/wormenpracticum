@@ -49,6 +49,7 @@ class IOResponsePlot(QWidget):
         measurements: list[StimulusPeaks],
         *,
         mode: Measurement,
+        threshold_v: float | None = None,
         pin: int | None = None,
         has_bounds: bool,
         preserve_range: bool = False,
@@ -64,10 +65,14 @@ class IOResponsePlot(QWidget):
             and isfinite(voltage)
         ]
         points = []
+        below_threshold = False
         if has_bounds:
             for measurement, voltage in measured:
                 measured_point = mode.measure(measurement.extrema)
                 if measured_point is not None:
+                    if not mode.passes_threshold(measured_point[1], threshold_v):
+                        below_threshold = True
+                        continue
                     points.append(
                         {
                             "pos": (voltage, measured_point[1]),
@@ -79,6 +84,8 @@ class IOResponsePlot(QWidget):
             message = ""
         elif not measured:
             message = "Recorded stimulation voltages are required."
+        elif below_threshold:
+            message = "No responses pass the threshold."
         else:
             message = "No finite responses in the detection window."
 

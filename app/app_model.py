@@ -269,6 +269,19 @@ class AppModel(Model):
         self.update_recording(None)
 
     @model_update
+    def clear_filter(self) -> None:
+        """Restore unfiltered samples and filter defaults in one model update."""
+        state = self._state
+        # Always notify the editor, even if only an unapplied draft changed.
+        changes = Change.FILTER
+        if state.filtered is not state.raw:
+            changes |= Change.SAMPLES
+        self._commit(
+            replace(state, filters=DEFAULT_FILTER_CONFIG, filtered=state.raw, applied=None),
+            changes,
+        )
+
+    @model_update
     def update_recording(
         self,
         df: pd.DataFrame | None,

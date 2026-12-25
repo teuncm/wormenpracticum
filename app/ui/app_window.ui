@@ -81,6 +81,7 @@
     <addaction name="separator"/>
     <addaction name="actionReset_stimulus"/>
     <addaction name="actionClear_data"/>
+    <addaction name="actionClear_filter"/>
     <addaction name="separator"/>
     <addaction name="actionPreferences"/>
    </widget>
@@ -103,12 +104,17 @@
   </widget>
   <action name="actionFiltering">
    <property name="text">
-    <string>Filtering...</string>
+    <string>Filter...</string>
    </property>
   </action>
   <action name="actionClear_data">
    <property name="text">
     <string>Clear recording</string>
+   </property>
+  </action>
+  <action name="actionClear_filter">
+   <property name="text">
+    <string>Clear filter</string>
    </property>
   </action>
   <action name="actionLoad_data">

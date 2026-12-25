@@ -102,7 +102,7 @@ class AppController:
         self.app_view.clear_tabs()
         self.app_view.add_tab(self.stimulus_view, "1. Design")
         self.app_view.add_tab(self.protocol_view, "2. Record")
-        self.app_view.add_tab(self.preview_view, "3. Preview")
+        self.app_view.add_tab(self.preview_view, "3. Overview")
         self.app_view.add_tab(self.analyze_io_view, "4a. IO")
         self.app_view.add_tab(self.analyze_speed_view, "4b. Speed")
         self.app_view.add_tab(self.analyze_tetanus_view, "4c. Tetanus")
@@ -179,7 +179,7 @@ class AppController:
                 splitter.setSizes(sizes)
 
     def restore_layout(self) -> None:
-        """Restore the window geometry, plot splitters, and last workflow tab."""
+        """Restore geometry and plot splitters while leaving Design selected."""
         geometry = self.settings.value("layout/geometry")
         if isinstance(geometry, QByteArray) and not geometry.isEmpty():
             self.app_view.restoreGeometry(geometry)
@@ -192,31 +192,14 @@ class AppController:
             for splitter in self._analysis_splitters:
                 splitter.restoreState(state)
 
-        tab_name = self.settings.value("layout/tab")
-        # Accept the previous tab labels with a bullet or a plain space.
-        if isinstance(tab_name, str):
-            tab_name = tab_name.replace(" • ", ". ", 1)
-            if ". " not in tab_name:
-                tab_name = tab_name.replace(" ", ". ", 1)
-            if tab_name == "1. Stimulus":
-                tab_name = "1. Design"
-        tabs = self.app_view.ui.tabWidget
-        for index in range(tabs.count()):
-            if tabs.tabText(index) == tab_name and tabs.isTabVisible(index):
-                tabs.setCurrentIndex(index)
-                break
-
     def save_layout(self) -> None:
-        """Remember the window geometry, plot splitters, and current tab."""
+        """Remember the window geometry and shared plot splitter position."""
         self.settings.setValue("layout/geometry", self.app_view.saveGeometry())
         splitter = next(
             (item for item in self._analysis_splitters if item.isVisible()),
             self.analyze_io_view.plot_splitter,
         )
         self.settings.setValue("layout/splitters/analysis", splitter.saveState())
-        tabs = self.app_view.ui.tabWidget
-        if tabs.currentIndex() >= 0:
-            self.settings.setValue("layout/tab", tabs.tabText(tabs.currentIndex()))
 
     def _recent_recordings(self) -> list[str]:
         stored = self.settings.value("files/recent_recordings", [])
@@ -313,6 +296,7 @@ class AppController:
 
         self.app_view.new_recording_requested.connect(self.new_recording)
         self.app_view.data_clear_requested.connect(self.clear_recording)
+        self.app_view.filter_clear_requested.connect(self.clear_filter)
         self.app_view.stimulus_load_requested.connect(self.load_stimulus_state)
         self.app_view.stimulus_save_requested.connect(self.save_stimulus_state)
         self.app_view.stimulus_reset_requested.connect(self.reset_stimulus_state)
@@ -354,6 +338,7 @@ class AppController:
             info_box(message=f"Recording failed: {reason}", title="Recording failed").exec()
         else:
             self.update_nidaq_label()
+            self.app_view.set_current_tab(self.preview_view)
 
     def start(self):
         """Start the application by showing the main view."""
@@ -651,6 +636,14 @@ class AppController:
         ):
             return
         self.app_model.clear_recording()
+
+    def clear_filter(self) -> None:
+        """Discard applied and pending filter settings after confirmation."""
+        if self._confirm(
+            "Clear filter",
+            "Disable all filters and discard pending filter edits? The recording will be preserved.",
+        ):
+            self.filter_controller.clear_filter()
 
     def save_named_state(self, state_name: str, sections: dict):
         """Use the same versioned sections for presets and recorded settings."""

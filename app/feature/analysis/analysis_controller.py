@@ -73,7 +73,9 @@ class AnalysisSession:
             self._discard_overlay()
             return None
 
-        correction = replace(config, gaussian_sigma_ms=0, low_pass_cutoff_hz=0)
+        correction = replace(
+            config, gaussian_sigma_ms=0, low_pass_cutoff_hz=0, subtract_smoothed=False
+        )
         if self._unsmoothed is None or self._unsmoothed.config != correction:
             raw = self.model.raw_data_df
             if raw is None:
@@ -218,7 +220,7 @@ class AnalysisController:
             view.set_shared_selection(dimension, text)
         if not isinstance(view, PreviewView):
             name = view.measurement_selector.analysis
-            view.measurement_selector.restore(analysis.measurement(name))
+            view.measurement_selector.restore(analysis.measurement(name), analysis.threshold(name))
             view.region_editor.restore(analysis.bounds(name))
 
     def sync_bounds(self, analysis: str, bounds: DetectionBounds) -> None:

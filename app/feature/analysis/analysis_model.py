@@ -10,6 +10,7 @@ from app.feature.analysis.analysis_settings import (
     AnalysisSettings,
     DetectionBounds,
     DetectionSettings,
+    Threshold,
 )
 from app.feature.analysis.display_selection import (
     focused_display_id,
@@ -31,6 +32,7 @@ class AnalysisModel(Model):
     scale_changed = Signal()
     bounds_changed = Signal(str, object)
     measurement_changed = Signal(str, object)
+    threshold_changed = Signal(str, object)
 
     def __init__(self, parent: QObject):
         super().__init__(parent)
@@ -52,6 +54,7 @@ class AnalysisModel(Model):
         self._zoom_position = 0
         self._manual_scale_v: float | None = None
         self._measurements = DEFAULT_MEASUREMENTS.copy()
+        self._thresholds = {name: Threshold() for name in DEFAULT_MEASUREMENTS}
         self._bounds = {name: DetectionBounds() for name in DEFAULT_MEASUREMENTS}
 
     def set_available(self, pins: tuple[int, ...], stimulus_count: int) -> None:
@@ -81,7 +84,7 @@ class AnalysisModel(Model):
             self._selection["pins"],
             self._selection["stimuli"],
             {
-                name: DetectionSettings(mode, *self._bounds[name])
+                name: DetectionSettings(mode, *self._bounds[name], threshold=self._thresholds[name])
                 for name, mode in self._measurements.items()
             },
             focused_pin=self.focus("pins"),
@@ -94,6 +97,7 @@ class AnalysisModel(Model):
         self._focus = {"pins": settings.focused_pin, "stimuli": settings.focused_stimulus}
         for name, item in settings.detection.items():
             self._measurements[name] = item.measurement
+            self._thresholds[name] = item.threshold
             self._bounds[name] = DetectionBounds(item.start_ms, item.end_ms)
 
     def bounds(self, analysis: str) -> DetectionBounds:
@@ -101,6 +105,15 @@ class AnalysisModel(Model):
 
     def measurement(self, analysis: str) -> Measurement:
         return self._measurements[analysis]
+
+    def threshold(self, analysis: str) -> Threshold:
+        return self._thresholds[analysis]
+
+    @model_update
+    def set_threshold(self, analysis: str, threshold: Threshold) -> None:
+        if self._thresholds[analysis] != threshold:
+            self._thresholds[analysis] = threshold
+            self.threshold_changed.emit(analysis, threshold)
 
     @model_update
     def set_measurement(self, analysis: str, measurement: Measurement) -> None:

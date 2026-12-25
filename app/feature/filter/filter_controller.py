@@ -46,12 +46,8 @@ class FilterController(QObject):
         self._publishing: FilterConfig | None = None
         self._draft_revision = 0
 
-        # Disabled filters store zero in the protocol. Retain the last
-        # successful parameter values when switching method or bypassing it.
-        self._last_low_pass_cutoff = DEFAULT_LOW_PASS_CUTOFF_HZ
-        self._last_high_pass_cutoff = DEFAULT_HIGH_PASS_CUTOFF_HZ
-        self._last_gaussian_sigma = DEFAULT_GAUSSIAN_SIGMA_MS
-        self._smoothing_method = controls.selected_method
+        self._initial_method = controls.selected_method
+        self._reset_parameters()
 
         self._pending_request: _FilterRequest | None = None
         self._generation = 0
@@ -76,6 +72,20 @@ class FilterController(QObject):
         app_model.state_changed.connect(self._model_changed)
         self.update_recording()
 
+    def _reset_parameters(self) -> None:
+        """Restore the editor values that disabled filters omit from the model."""
+        self._last_low_pass_cutoff = DEFAULT_LOW_PASS_CUTOFF_HZ
+        self._last_high_pass_cutoff = DEFAULT_HIGH_PASS_CUTOFF_HZ
+        self._last_gaussian_sigma = DEFAULT_GAUSSIAN_SIGMA_MS
+        self._smoothing_method = self._initial_method
+
+    def clear_filter(self) -> None:
+        """Reset the editor and let the filter change invalidate outstanding jobs."""
+        self._reset_parameters()
+        if self._has_channels:
+            self.controls.show_status("")
+        self.app_model.clear_filter()
+
     def has_unapplied_changes(self) -> bool:
         """Compare with the editor's visible settings, including any queued edit."""
         return self.controls.to_config() != self._editor_baseline
@@ -95,6 +105,10 @@ class FilterController(QObject):
     def _set_auto_apply(self, enabled: bool) -> None:
         if not enabled:
             self._cancel_pending_update()
+        elif self.has_unapplied_changes():
+            # Auto disables Apply, so pick up edits made while it was off.
+            self._schedule_filter_update()
+
         self.controls.set_auto_apply(enabled)
         self._show_applied_settings()
 
@@ -125,6 +139,13 @@ class FilterController(QObject):
 
         config = self.controls.to_config()
         method = self.controls.selected_method
+
+        # A manual Apply may already be processing this draft when Auto is enabled.
+        if self._running is not None and self._pending_request is None:
+            request, _ = self._running
+            if request.generation == self._generation and request.draft_revision == self._draft_revision:
+                return
+
         if (
             config.smoothing_method is None
             and config == self.app_model.filter_config
@@ -233,6 +254,7 @@ class FilterController(QObject):
         # Avoid snapping the slider back to a rounded spinbox value during a drag.
         if (
             controls.to_config() == config
+            and controls.subtract_smoothed.isChecked() == config.subtract_smoothed
             and controls.selected_method == self._smoothing_method
             and controls.cutoff.value() == self._last_low_pass_cutoff
             and controls.high_pass_cutoff.value() == self._last_high_pass_cutoff

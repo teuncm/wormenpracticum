@@ -44,6 +44,8 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         controller.app_view.set_current_tab(speed)
         set_detection_bounds(speed, 1.234567, 15)
         speed.measurement_selector.setCurrentIndex(1)
+        speed.measurement_selector.threshold_enabled.click()
+        speed.measurement_selector.threshold_spin.setValue(0.02)
         speed.pins_selector.setText("3, 7")
         speed.pins_selector.editingFinished.emit()
         speed.ui.stimulusComboBox.setCurrentIndex(1)
@@ -51,7 +53,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         model.analysis.select("pins", "7")
         model.analysis.select("pins", "3, 7")
         config = FilterConfig(
-            0, False, True, gaussian_sigma_ms=0.25, invert_polarity=True
+            0, False, True, gaussian_sigma_ms=0.25, invert_polarity=True, subtract_smoothed=True
         )
         filtered = filter_recording(raw, config, facts["sample_rate_hz"])
         model.update_filtered_data(filtered, applied_config=config)
@@ -67,6 +69,7 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         assert saved["analysis"]["focused_stimulus"] == 2
         assert saved["analysis"]["focused_pin"] == 7
         assert saved["analysis"]["filters"]["median_correction"]
+        assert saved["analysis"]["filters"]["subtract_smoothed"]
         assert saved["analysis"]["detection"]["speed"]["start_ms"] == 1.234567
         assert saved["recording"]["stimulus_peak_voltages_v"] == [0.09, 0.18, 0.27]
         assert saved["protocol"]["positive_pin"] == 1
@@ -89,6 +92,8 @@ def test_analysis_round_trip(tmp_path, monkeypatch, set_detection_bounds):
         controller.load_recording(str(path))
         controller.app_view.set_current_tab(speed)
         assert speed.measurement_selector.measurement == Measurement.MINIMUM
+        assert speed.measurement_selector.threshold_v == 0.02
+        assert controller.analyze_io_view.measurement_selector.threshold_v is None
         assert speed.region_editor.bounds_ms == (1.234567, 15)
         assert speed.ui.stimulusComboBox.currentIndex() == 1
         assert speed.pins_selector.text() == "3, 7"

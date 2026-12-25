@@ -15,6 +15,7 @@ class AnalyzeTetanusView(SinglePinAnalysisView):
         self.response_plot.set_peaks(
             self._response_peaks,
             mode=self.measurement_selector.measurement,
+            threshold_v=self.measurement_selector.threshold_v,
             pin=self.selected_pin,
             recording_loaded=self._data is not None,
             preserve_range=preserve_range,

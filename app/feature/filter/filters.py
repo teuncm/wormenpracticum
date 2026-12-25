@@ -65,7 +65,11 @@ def filter_recording(
         if coefficients is not None:
             samples = _apply_zero_phase(coefficients, samples)
         if smoothing is not None:
-            samples = smoothing(samples)
+            smoothed = smoothing(samples)
+            if config.subtract_smoothed:
+                # Reuse the Gaussian output buffer for the residual on each channel.
+                np.subtract(samples, smoothed, out=smoothed)
+            return smoothed
         return samples
 
     # One contiguous row per channel so SciPy can filter every channel in a single call.

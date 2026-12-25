@@ -101,6 +101,10 @@ class FilterControls(QWidget):
         self._recording_available = False
 
         self.smoothing_enabled = QCheckBox("Enable smoothing")
+        self.subtract_smoothed = QCheckBox("Subtract from original")
+        self.subtract_smoothed.setToolTip(
+            "Subtract the Gaussian-smoothed signal from its input on each pin."
+        )
         self.smoothing_type = QComboBox()
         self.smoothing_type.addItems(("Butterworth low-pass", "Gaussian smoothing"))
 
@@ -158,6 +162,7 @@ class FilterControls(QWidget):
         settings = QFormLayout(self)
         settings.setContentsMargins(0, 0, 0, 0)
         settings.addRow(self.smoothing_enabled)
+        settings.addRow(self.subtract_smoothed)
         settings.addRow("Filter type", self.smoothing_type)
 
         # Keep the panels in the same order as the method selector.
@@ -211,7 +216,9 @@ class FilterControls(QWidget):
         self.high_pass_cutoff.valueChanged.connect(self.settings_changed)
         self.gaussian_slider.valueChanged.connect(self._gaussian_dragged)
         self.gaussian_sigma.valueChanged.connect(self._gaussian_sigma_changed)
-        for checkbox in (self.suppress_50hz, self.remove_dc, self.invert_polarity):
+        for checkbox in (
+            self.suppress_50hz, self.remove_dc, self.invert_polarity, self.subtract_smoothed
+        ):
             checkbox.toggled.connect(self.settings_changed)
 
     def set_config(
@@ -240,6 +247,7 @@ class FilterControls(QWidget):
             self.cutoff,
             self.high_pass_cutoff,
             self.gaussian_sigma,
+            self.subtract_smoothed,
             self.suppress_50hz,
             self.remove_dc,
         ):
@@ -254,6 +262,7 @@ class FilterControls(QWidget):
                 config.high_pass_cutoff_hz or inactive_high_pass
             )
             self.invert_polarity.setChecked(config.invert_polarity)
+            self.subtract_smoothed.setChecked(config.subtract_smoothed)
             self.gaussian_sigma.setValue(
                 config.gaussian_sigma_ms or inactive_gaussian_sigma
             )
@@ -324,6 +333,7 @@ class FilterControls(QWidget):
         butterworth = enabled and method == SmoothingMethod.BUTTERWORTH
 
         self.smoothing_type.setEnabled(enabled)
+        self.subtract_smoothed.setEnabled(enabled and method == SmoothingMethod.GAUSSIAN)
         # Disable the entire panel so the form label follows its spinbox and slider.
         self._smoothing_parameters.setEnabled(enabled)
         self._low_pass.setEnabled(butterworth)
@@ -370,6 +380,9 @@ class FilterControls(QWidget):
             if self.high_pass_enabled.isChecked()
             else 0.0,
             invert_polarity=self.invert_polarity.isChecked(),
+            subtract_smoothed=(
+                method == SmoothingMethod.GAUSSIAN and self.subtract_smoothed.isChecked()
+            ),
             suppress_50hz=self.suppress_50hz.isChecked(),
             remove_dc_offset=self.remove_dc.isChecked(),
             gaussian_sigma_ms=self.gaussian_sigma.value()

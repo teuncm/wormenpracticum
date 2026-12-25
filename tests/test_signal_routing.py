@@ -401,6 +401,51 @@ def test_reentrant_slot_edits_follow_the_complete_current_notification():
     ]
 
 
+def test_recording_and_analysis_share_one_notification_order():
+    model = AppModel()
+    model.update_recording(pd.DataFrame({"a": [1.0]}))
+    observed = []
+
+    def select_after_clear(change):
+        if change & Change.RECORDING:
+            model.analysis.select("pins", "3")
+
+    model.state_changed.connect(select_after_clear)
+    model.recording_changed.connect(
+        lambda: observed.append(("cleared", model.analysis.selection["pins"]))
+    )
+    model.analysis.selection_changed.connect(
+        lambda *_: observed.append(("selected", model.analysis.selection["pins"]))
+    )
+    model.clear_recording()
+    assert observed == [("cleared", ""), ("selected", "3")]
+
+    # A reset requested by the first analysis subscriber must also wait for the rest.
+    model.analysis.selection_changed.connect(lambda *_: model.new_recording())
+    model.analysis.selection_changed.connect(
+        lambda *_: observed.append(("before reset", model.analysis.selection["pins"]))
+    )
+    model.state_changed.disconnect(select_after_clear)
+    model.analysis.select("pins", "4")
+    assert observed[-2:] == [("before reset", "4"), ("cleared", "")]
+
+
+def test_failed_layout_does_not_change_the_recording_save_point():
+    model = AppModel()
+    raw = pd.DataFrame({"t_(s)": [0.0, 0.001], "pin": [1.0, 2.0]})
+    model.update_recording(raw)
+    model.mark_recording_saved({})
+    layout = model.recording_layout()
+    events = QSignalSpy(model.state_changed)
+
+    with pytest.raises(TypeError):
+        model.update_recording(raw, {"stimulus_peak_voltages_v": 1.0})
+
+    assert model.recording_layout() is layout
+    assert not model.unsaved_changes()
+    assert events.count() == 0
+
+
 @pytest.mark.usefixtures("enable_record_preview")
 def test_record_preview_samples_once_per_design_independent_of_input_clock(window, monkeypatch):
     model = window.app_model

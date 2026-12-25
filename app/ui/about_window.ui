@@ -54,10 +54,12 @@ Pulse shape
 Filter types (SciPy)
 • Polarity inversion reverses the voltage sign on all pins
 • Gaussian smoothing uses a centred kernel with standard deviation in ms
+• Subtract from original returns the input signal minus its Gaussian-smoothed version
 • Median correction subtracts each channel's median voltage
 
 Filter pipeline
-Original data → Polarity inversion → Gaussian smoothing → Median correction → Filtered data
+Original data → Polarity inversion → Gaussian smoothing → Optional subtraction
+→ Median correction → Filtered data
 Disabled filters are skipped.</string>
      </property>
     </widget>

@@ -146,6 +146,45 @@ def test_tetanus_plots_the_selected_measurement(analysis_view):
     assert size > 4
 
 
+@pytest.mark.parametrize("analysis_view", [AnalyzeIOView, AnalyzeTetanusView], indirect=True)
+def test_threshold_only_removes_secondary_points(analysis_view):
+    model, view, _ = analysis_view
+    data, metadata, config = _biphasic_recording(POSITIVE, NEGATIVE)
+    model.update_recording(data, metadata, config)
+    _select_window_after_artifact(view, metadata)
+
+    plot = view.response_plot
+    points = plot.response_points if isinstance(view, AnalyzeIOView) else plot.points
+    markers = view.peak_markers.getData()
+    selector = view.measurement_selector
+    spin = selector.threshold_spin
+    assert not spin.isEnabled()
+    assert spin.value() == 0.01
+    selector.threshold_enabled.click()
+    spin.stepUp()
+    assert spin.value() == 0.02
+    spin.stepDown()
+    assert spin.value() == 0.01
+
+    for mode, threshold, expected in (
+        (Measurement.MAXIMUM, 0.2, [0.5]),
+        (Measurement.MINIMUM, -0.3, [-0.4]),
+        (Measurement.ABSOLUTE, 0.3, [0.5, 0.4]),
+        (Measurement.PEAK_TO_PEAK, 0.6, [0.7]),
+    ):
+        selector.setCurrentText(mode.value)
+        spin.setValue(threshold)
+        np.testing.assert_allclose(points.getData()[1], expected)
+        np.testing.assert_array_equal(view.peak_markers.getData(), markers)
+
+    spin.setValue(1)
+    assert not points.getData()[0].size
+    selector.threshold_enabled.click()
+    np.testing.assert_allclose(points.getData()[1], EXPECTED[Measurement.PEAK_TO_PEAK])
+    pd.testing.assert_frame_equal(model.filtered_data_df, data)
+    pd.testing.assert_frame_equal(model.raw_data_df, data)
+
+
 @pytest.mark.parametrize("analysis_view", [AnalyzeSpeedView], indirect=True)
 def test_speed_times_the_selected_measurement(analysis_view, set_detection_bounds):
     model, view, _ = analysis_view
@@ -190,6 +229,14 @@ def test_speed_times_the_selected_measurement(analysis_view, set_detection_bound
         distances_m, arrival_s = view.timing_points.getData()
         np.testing.assert_allclose(distances_m, [0, 0.021])
         np.testing.assert_allclose(arrival_s * 1000, expected[measurement])
+
+    # Average peak compares the voltage span, while retaining the midpoint time.
+    selector.threshold_enabled.click()
+    assert not view.timing_points.getData()[0].size
+    selector.threshold_spin.setValue(0)
+    np.testing.assert_allclose(
+        view.timing_points.getData()[1] * 1000, expected[Measurement.PEAK_TO_PEAK]
+    )
 
 
 @pytest.mark.parametrize(

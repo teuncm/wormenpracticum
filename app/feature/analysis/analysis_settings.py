@@ -38,10 +38,24 @@ class DetectionBounds(NamedTuple):
 
 
 @dataclass(frozen=True)
+class Threshold:
+    """Keep the signed voltage when thresholding is switched off."""
+
+    enabled: bool = False
+    voltage_v: float = 0.01
+
+    def __post_init__(self):
+        if not isinstance(self.enabled, bool):
+            raise TypeError("Threshold enabled must be a boolean.")
+        number(self.voltage_v, "Detection threshold")
+
+
+@dataclass(frozen=True)
 class DetectionSettings:
     measurement: Measurement
     start_ms: float | None = None
     end_ms: float | None = None
+    threshold: Threshold = Threshold()
 
     def __post_init__(self):
         DetectionBounds(self.start_ms, self.end_ms).validate()
@@ -78,6 +92,8 @@ class AnalysisSettings:
                     "measurement": item.measurement.name.lower(),
                     "start_ms": item.start_ms,
                     "end_ms": item.end_ms,
+                    "threshold_enabled": item.threshold.enabled,
+                    "threshold_v": item.threshold.voltage_v,
                 }
                 for key, item in self.detection.items()
             },
@@ -94,7 +110,8 @@ class AnalysisSettings:
         for name in DEFAULT_MEASUREMENTS:
             item = data["detection"][name]
             mode = Measurement[str(item["measurement"]).upper()]
-            detection[name] = DetectionSettings(mode, item["start_ms"], item["end_ms"])
+            threshold = Threshold(item.get("threshold_enabled", False), item.get("threshold_v", 0.01))
+            detection[name] = DetectionSettings(mode, item["start_ms"], item["end_ms"], threshold)
         return cls(
             decode_filters(data["filters"]), data["pins"], data["stimuli"], detection,
             data.get("focused_pin"), data.get("focused_stimulus"),
